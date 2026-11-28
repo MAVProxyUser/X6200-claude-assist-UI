@@ -1277,6 +1277,19 @@ band key or D's SCAN or LISTEN hand it back, in the style chosen here. A tap on 
 A from stopping elsewhere for 10 s; a second tap stops on it, held. The style and its settings are kept over
 restarts; a radio updated from before them starts in BROWSE (it was SEMI-AUTO) or SAMPLER (AUTO-SCAN).
 
+**A scan started lets go of the signal A was on.** A's F1 (or SCAN CFG's SWEEP) starting a scan with A stopped on a
+signal, held or not, leaves it and scans at once; before, a held one (a turn of the VFO holds it) kept the scan
+waiting for good. **F1 turning the scan off keeps it**: A stays on the signal it stopped on (the OSD says so) till it
+goes quiet as the style says, or SCAN CFG's F2 GO ON.
+
+**The dial set from outside the Sentry** (the remote page's frequency, TCI, an app) **moves A's place there**, as a
+band key does: A watches the picture at the new dial in SCAN CFG's style, and after a lock comes back there. A lock A
+had is let go, and a scan or the sweep stops there, as for a turn of the VFO, but A keeps its style rather than going
+MANUAL (the OSD says **DIAL SET**). Before, A kept its old place: AUTO stopped only on what the old place's picture
+had, and as a lock ended it tuned the radio back to the old place, away from where the dial was set. A turn of the
+VFO (the remote's knob too) is MANUAL as before; while G shows, C plays a log entry, G is armed or E's emergency scan
+runs, the dial is theirs and A's place stays.
+
 ### C LOG
 
 Every signal A's and B's scans locked on, the newest (or the latest heard again) first: A's locks (AUTO, or the
@@ -11198,8 +11211,9 @@ channel list, 3 EMERGENCY's, 4 GMRS's 22), `ghz` (G's SDR channel, 0 none), `gar
 (why it may not send there, "" it may), `sdr` (an SDR there), `fsel` (F's chosen item, "" off F), `gmp` (F's GMRS panel
 open), `gmhz` (its chosen channel, 0 on the tones), `gmrx` (where its F1 tunes: 0 nowhere, 1 B's SDR, 2 the radio's
 own through the WR12), `glamp` (G's lamp's word while G shows: `ON AIR`, `LOCKED`, `ARMED`, `DMR`, a digital
-voice's name, `SIGNAL` or `QUIET`; "" off G), `dsel` (D's chosen band, `40 M`; "" off D) and `esel` (E's chosen
-type, `NOAA ALERTS`; "" off E); all zero while the Sentry is closed. `nifog?` answers `nifog {...}`: F's
+voice's name, `SIGNAL` or `QUIET`; "" off G), `dsel` (D's chosen band, `40 M`; "" off D), `esel` (E's chosen
+type, `NOAA ALERTS`; "" off E), `alock` (the frequency A is stopped on, 0 none), `aheld` (that lock held) and
+`aplace` (A's place: where it looks and comes back to after a lock); all zero while the Sentry is closed. `nifog?` answers `nifog {...}`: F's
 [NIFOG](#nifog) as the screen has it, `open`, `page` (the PDF's numbering), `y` (px down it) and `maxy`, `cap`
 (its caption), `where` (the line under the page), `legend` and `keys` (the F keys' boxes); zero and empty while
 it is closed or the Sentry is (the bench's tools/bench/orch_nifog.py). `ghostnet?` answers `ghostnet {...}`: F's

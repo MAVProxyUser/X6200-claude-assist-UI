@@ -60,6 +60,10 @@ void app_sentry_sdr_state(app_sentry_sdr_t *out);
 /* Any thread: the rows A's history has drawn for the time on the air (dim, at the rows' pace) since the GUI started:
  * the bench's a-tx-rows counts them over an over */
 uint32_t app_sentry_tx_rows(void);
+/* A's lock and place for the remote's state (any thread; the LVGL thread publishes them every 50 ms while the Sentry
+ * is open, all zero while it is not): the frequency A is stopped on (0 no lock), 1 when that lock is held, and A's
+ * place, where it looks and comes back to after a lock (0 none yet) */
+void app_sentry_a_state(int32_t *lock, int32_t *held, int32_t *place);
 /* F's NIFOG for the remote's "nifog?" (any thread; the LVGL thread publishes it every 50 ms while the Sentry is open,
  * all zero while it is not): open or not, the page (the PDF's numbering), how far down it (px) and the most it goes,
  * and the words as the screen has them: the caption, the line under the page, the legend, the F keys' boxes */

@@ -1032,6 +1032,9 @@ static const char *scan_word(bool full) {
 static routine_t routine;
 static int32_t   cursor_hz;
 static int64_t   anchor;
+/* The dial as the Sentry itself last put it (tune and its two others): a dial found elsewhere was set from outside it,
+ * the remote page, TCI, an app (a_dial_check) */
+static int32_t   a_dial_own;
 static int       sweep_i = -1;
 static uint32_t  sweep_next;
 static int       scan_a_band = -1;      /* SCAN: the band swept end to end, and when it moves on (0: from its low end) */
@@ -1056,6 +1059,23 @@ static struct {
     float    heard_s, con, peak;
 } trk;
 static bool trk_prio;                   /* A's lock is on SCAN CFG's PRIORITY channel (a_prio_step) */
+
+/* A's lock and place for the remote's state (app_sentry_a_state): the LVGL thread's copy each 50 ms (rtl_timer_cb) */
+static atomic_int a_pub_lock, a_pub_held, a_pub_place;
+
+static void a_publish(void) {
+    atomic_store(&a_pub_lock, trk.on ? trk.id.tune_hz : 0);
+    atomic_store(&a_pub_held, trk.on && trk.held);
+    atomic_store(&a_pub_place, (int32_t)anchor);
+}
+
+void app_sentry_a_state(int32_t *lock, int32_t *held, int32_t *place) {
+    bool open = app_sentry_page() != 0;
+
+    *lock  = open ? atomic_load(&a_pub_lock) : 0;
+    *held  = open ? atomic_load(&a_pub_held) : 0;
+    *place = open ? atomic_load(&a_pub_place) : 0;
+}
 
 static struct { int32_t hz; uint32_t ms; } visited[VISITED];
 
@@ -5469,6 +5489,7 @@ static void rtl_timer_cb(lv_timer_t *t) {
     (void)t;
     rtl_scan_step();
     sdr_publish(false);                 /* B and G for the remote's state */
+    a_publish();                        /* A's lock and place for it too */
     nf_publish();                       /* F's NIFOG for the remote's "nifog?" */
     gn_publish();                       /* F's GHOSTNET page for "ghostnet?" */
     trib_publish();                     /* F's TRIBAL KNOWLEDGE for "tribal?" */
@@ -7191,6 +7212,7 @@ static bool tune(int32_t hz, int mode) {
     }
     main_screen_set_freq(hz);
     if (mode >= 0 && !main_screen_mode_locked()) cparam_i_set(cfg_cur_mode, mode);
+    a_dial_own = cparam_i_get(cfg_fg_freq);
     return true;
 }
 
@@ -7295,9 +7317,13 @@ static void a_scan_hop(uint32_t now) {
 static void a_scan_set(bool on) {
     if (!on) {
         if (routine == ROUT_SCAN) set_routine(ROUT_BAND);
-        static char t[80];
+        static char t[160];
 
-        snprintf(t, sizeof(t), "THE %s STAYS ON THE %d KHZ AT THE DIAL.", BOARD_NAME, VIEW_HZ / 1000);
+        if (trk.on && !trk_prio)
+            snprintf(t, sizeof(t), "A STAYS ON THE SIGNAL IT STOPPED ON (SCAN CFG'S F2 GOES ON), THEN ON THE %d KHZ AT "
+                     "THE DIAL.", VIEW_HZ / 1000);
+        else
+            snprintf(t, sizeof(t), "THE %s STAYS ON THE %d KHZ AT THE DIAL.", BOARD_NAME, VIEW_HZ / 1000);
         osd("SCAN OFF", t, -1);
         return;
     }
@@ -7476,10 +7502,43 @@ static bool a_prio_step(uint32_t now) {
     return true;
 }
 
+/* The dial set from outside the Sentry (the remote page's frequency, TCI, an app): A's place moves there, as a band key
+ * moves it. A watches the picture at the new dial and comes back there after a lock, not to the old place (it tuned
+ * the radio back there as a lock ended, and AUTO locked only on what the old place's picture had: 2026-11-28). A lock
+ * it had is let go; a scan or the sweep stops there, as a turn of the VFO stops it, and A keeps SCAN CFG's style (no
+ * MANUAL). Not while A leaves the dial to another (MANUAL, G, C's log playing, armed, E's emergency scan) */
+static void a_dial_check(void) {
+    int32_t d = cparam_i_get(cfg_fg_freq);
+
+    if (d == a_dial_own) return;
+    a_dial_own = d;
+    if (scr == SCR_WALKIE || smode == MODE_MAN || g_armed || emer_scan || (scr == SCR_LOG && g_onx >= 0)) return;
+    bool lock = trk.on && !trk_prio, scan = routine != ROUT_BAND;
+
+    if (scan) set_routine(ROUT_BAND);
+    anchor = dial_centre();             /* not the picture's centre: that is still the old place's for a frame or two */
+    if (lock) {
+        int64_t a = anchor;
+
+        anchor = 0;                     /* track_end tunes back to the place: the dial is there already */
+        track_end();
+        anchor = a;
+    }
+    if (!lock && !scan) return;
+    static char t[220];
+
+    snprintf(t, sizeof(t), "THE DIAL WAS SET FROM OUTSIDE THE SENTRY (THE REMOTE, AN APP): %sA WATCHES THE %d KHZ AT "
+             "THE DIAL NOW, IN SCAN CFG'S STYLE.%s", scan ? "A'S SCAN STOPS THERE, AS FOR A TURN OF THE VFO. "
+                                                         : "A LET GO OF THE SIGNAL IT WAS ON. ",
+             VIEW_HZ / 1000, scan ? " F1 SCANS AGAIN." : "");
+    osd("DIAL SET", t, -1);
+}
+
 /* AUTO: lock on the strongest target not ignored nor seen lately, in the routine's place; SWEEP hops on */
 static void sentry_step(void) {
     uint32_t now = lv_tick_get();
 
+    a_dial_check();
     if (scr == SCR_WALKIE) return;      /* G shows: the dial is its channel's; A's scan, sweep and lock wait */
     if (!(scr == SCR_LOG && g_onx >= 0) && a_prio_step(now)) return;
     if (trk.on) {
@@ -7523,7 +7582,8 @@ static void sentry_step(void) {
 }
 
 static void set_mode(sysmode_t m) {
-    smode = m;
+    smode       = m;
+    a_dial_own  = cparam_i_get(cfg_fg_freq);    /* the dial as it is now A's own (a turn of the VFO a frame ago too) */
     if (m == MODE_AUTO) {
         anchor     = centre ? centre : dial_centre();
         sweep_next = 0;
@@ -7557,6 +7617,16 @@ static void set_routine(routine_t r) {
     sweep_next  = 0;
     scan_a_next = 0;
     if (r != ROUT_SWEEP) anchor = centre ? centre : dial_centre();
+    /* the dial as it is now A's own: a turn of the VFO just before F1, not yet seen by a_dial_check (no frame since),
+     * was taken for a set from outside and stopped the scan F1 had just started (sentry-a-place, 2026-11-28) */
+    a_dial_own = cparam_i_get(cfg_fg_freq);
+    /* A scan or the sweep started: a lock A had is let go, a held one too (a turn of the VFO holds it), or the scan
+     * waited behind it for good (sentry_step tracks a lock first). Turned off, A stays on it: SCAN CFG's F2 goes on.
+     * The priority channel's is a_prio_step's own */
+    if (r != ROUT_BAND && trk.on && !trk_prio) {
+        track_end();
+        scan_a_next = sweep_next = 0;
+    }
     show_screen();
 }
 
@@ -7935,6 +8005,7 @@ static void open_tune_cb(lv_timer_t *t) {
     }
     main_screen_set_freq(open_hz);
     if (open_mode >= 0 && !main_screen_mode_locked()) cparam_i_set(cfg_cur_mode, open_mode);
+    a_dial_own = cparam_i_get(cfg_fg_freq);
     rx_setup_apply(open_hz, open_agc);
     sql_open_for_cw();
 }
@@ -11300,6 +11371,7 @@ static bool wa_back(bool always) {
     if (wa_hold()) return false;
     if (always || llabs((int64_t)cparam_i_get(cfg_fg_freq) - wa_left_hz) <= 1000) {
         if (cfg_memory_load(MEM_SENTRY_ID)) main_screen_set_freq(cparam_i_get(cfg_fg_freq));   /* the screens told */
+        a_dial_own = cparam_i_get(cfg_fg_freq);
     }
     wa_drop();
     return true;
@@ -12870,6 +12942,7 @@ static void construct_cb(lv_obj_t *parent) {
     if (g_sel >= nhits) g_sel = 0;
     nbins = 0;
     centre = anchor = 0;
+    a_dial_own = cparam_i_get(cfg_fg_freq);     /* the dial it opens on is no move from outside */
     cursor_hz = 0;
     memset(&trk, 0, sizeof(trk));
     trk_prio = false;

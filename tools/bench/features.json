@@ -967,6 +967,32 @@
   "manual_ref": "## The Sentry"
  },
  {
+  "id": "sentry-a-place-follows-dial",
+  "area": "sentry-A",
+  "feature": "A dial set from outside the Sentry (the remote page's frequency, TCI, an app) moves A's place there: A watches the picture at the new dial in its style and comes back there after a lock; a lock A had is let go, a scan or the sweep stops there (A keeps SCAN CFG's style, not MANUAL); the remote's state says alock, aheld, aplace",
+  "radios": [
+   "x6100",
+   "x6200"
+  ],
+  "needs": "none",
+  "how_to_confirm": "'open sentry A' in BROWSE: 'set freq' elsewhere and 'aplace' reads the new dial; F1 (scan running), 'set freq' in the band: s.rout 0 and 'freq' stays; MFK on a signal ('alock' set), 'set freq' away: 'alock' 0 and 'freq' stays where set (orch sentry-a-place).",
+  "suite_has": null,
+  "manual_ref": "### SCAN CFG"
+ },
+ {
+  "id": "sentry-a-scan-lets-go-of-lock",
+  "area": "sentry-A",
+  "feature": "A's F1 (or SCAN CFG's SWEEP) starting a scan lets go of a lock A was on, held ones too (a turn of the VFO holds it), and scans at once; F1 turning the scan off keeps the lock (the OSD says A stays on it)",
+  "radios": [
+   "x6100",
+   "x6200"
+  ],
+  "needs": "none",
+  "how_to_confirm": "'open sentry A' on a band with a signal in view: MFK ('alock' set), knob main 1 ('aheld' 1, MANUAL), key F1: 'alock' 0, s.rout 2 and 'freq' moves on (orch sentry-a-place).",
+  "suite_has": null,
+  "manual_ref": "### SCAN CFG"
+ },
+ {
   "id": "sentry-vol-sql-rfg-knob",
   "area": "sentry-common",
   "feature": "VOL knob: volume; push squelch, push RF gain, push volume; back to volume 5 s after the last turn; on B they are the SDR's",

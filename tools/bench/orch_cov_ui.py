@@ -510,6 +510,206 @@ def t_sentry_now(o):
 
 
 
+# ---- sentry-a-place: A's place follows a dial set from outside the Sentry; a scan started lets go of A's lock ----
+# The owner's two questions of 2026-11-28 (F1 off and A's lock, a remote dial set and A's place), left to the logic:
+# a dial set from the remote moves A's place (before, A kept the old one: AUTO stopped only on what the old place's
+# picture had, and a lock's end tuned the radio back there), lets go of a lock and stops a scan there; F1 starting a
+# scan lets go of a lock, a held one too (before, the scan waited behind it for good). Receive only, in BROWSE (a lock
+# only by the MFK's push: it never ends by itself), C LOG put back after. The lock needs a signal in a band (F1 scans
+# the dial's band): the first of LOCK_TRY whose push locks (the X6100, 2026-11-28 12:01: its own 50.1021 MHz, 27.1981
+# in CB, broadcasters at 9.595, 11.790 and 0.702 MHz; nothing at 50.3, 28.4, 15.4, 7.35 or 1.0)
+PLACE_AT = (14200000, 14150000, 14250000)       # 20 m: A's place before, set, and set while scanning
+LOCK_TRY = (50100000, 27185000, 9600000, 11800000, 700000)
+LOCK_AWAY_HZ = 200000                           # the dial set this far off a lock (in the band still, or past it)
+
+
+def _a(r):
+    return {k: r.state.get(k) for k in ("freq", "alock", "aheld", "aplace")}
+
+
+def _until(r, cond, secs):
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        if cond(r.state):
+            return True
+        time.sleep(0.1)
+    return cond(r.state)
+
+
+def _stays(r, hz, secs):
+    """The dial on hz all of secs"""
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        if int(r.state.get("freq") or 0) != hz:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def _a_place_one(o, n, r, res):
+    """sentry-a-place on radio n (the other waits on 14.200 USB, declared apart): True, False, or None when no signal
+    in LOCK_TRY gave A a lock (its lock steps not run)"""
+    import suite_air_c as ac
+    import suite_cover_b as cb
+    h = r.host
+    out = res.setdefault(n, {})
+    g = cb.gstate(h)
+    dwell = g.get("s.dwell", 2000) / 1000
+    f0, f1, f2 = PLACE_AT
+    with o.step(f"{n}: a dial set moves A's place ({f0 / 1e6:.3f} -> {f1 / 1e6:.3f})") as s:
+        bench.ensure(r, {"freq": f0, "mode": 2})
+        _until(r, lambda st: abs(int(st.get("aplace") or 0) - f0) <= 1500, 3.0)
+        p0 = _a(r)["aplace"]
+        r.send(f"set freq {f1}")
+        moved = _until(r, lambda st: abs(int(st.get("aplace") or 0) - f1) <= 1500, 3.0)
+        stays = _stays(r, f1, 2.0)
+        out["place"] = {"before": p0, "after": _a(r)["aplace"], "dial_stayed": stays}
+        if not (moved and stays):
+            raise Refused(f"{n}: A's place {p0} -> {_a(r)['aplace']} after the dial was set to {f1} (wanted it there), "
+                          f"the dial stayed {stays}")
+        s.confirm(f"A's place {p0} -> {_a(r)['aplace']}, the dial stayed")
+    with o.step(f"{n}: A's F1 scans 20 m; a dial set ({f2 / 1e6:.3f}) stops the scan there") as s:
+        start = int(r.state.get("freq") or 0)
+        bench.tap(r, "F1")
+        hopped = _until(r, lambda st: int(st.get("freq") or 0) != start, dwell + 3.0)
+        on = cb.gwait(h, lambda g: g.get("s.rout") == 2, 5).get("s.rout")
+        r.send(f"set freq {f2}")
+        off = cb.gwait(h, lambda g: g.get("s.rout") == 0, 5).get("s.rout")
+        _until(r, lambda st: int(st.get("freq") or 0) == f2, 2.0)
+        stays = _stays(r, f2, 2 * dwell + 1.0)
+        a = _a(r)
+        out["scan"] = {"hopped": hopped, "routine_on": on, "routine_after_set": off, "dial_stayed": stays,
+                       "place": a["aplace"]}
+        if off != 0:
+            cb.gwait(h, lambda g: g.get("s.rout") == 0, 1)
+            bench.tap(r, "F1")              # the scan off again for the steps after
+            cb.gwait(h, lambda g: g.get("s.rout") == 0, 5)
+        if not (hopped and on == 2 and off == 0 and stays and abs(int(a["aplace"] or 0) - f2) <= 1500):
+            raise Refused(f"{n}: F1 scanning {hopped} (routine {on}); the dial set to {f2}: routine {off} (0 wanted), "
+                          f"the dial stayed {stays} {2 * dwell + 1:.0f} s, A's place {a['aplace']}")
+        s.confirm(f"scanning (the dial moved), routine 2; set {f2}: routine 0, the dial stayed "
+                  f"{2 * dwell + 1:.0f} s, A's place {a['aplace']}")
+    lock_hz = at = None
+    with o.step(f"{n}: a signal for A's MFK to lock on, in a band ({', '.join(f'{x / 1e6:g}' for x in LOCK_TRY)})"
+                ) as s:
+        old = [hz for hz, _, _ in ac.log_rows(h)]
+        tried = []
+        for f in LOCK_TRY:
+            if not cb.tunes(r.name, f) or any(abs(f - x) < 30000 for x in old):
+                continue                    # a C LOG entry there would only count up (the put-back can't undo that)
+            r.send(f"set freq {f}")
+            _until(r, lambda st, f=f: int(st.get("freq") or 0) == f, 2.0)
+            time.sleep(2.5)                 # the new dial's picture
+            bench.tap(r, "MFK")
+            got = _until(r, lambda st: int(st.get("alock") or 0) != 0, 2.0)
+            tried.append(f"{f / 1e6:g} {'LOCK ' + str(r.state.get('alock')) if got else 'nothing'}")
+            if got:
+                lock_hz, at = int(r.state.get("alock")), f
+                break
+        out["lock_tries"] = tried
+        s.confirm(f"locked on {lock_hz} (the dial set to {at})" if lock_hz else
+                  f"no signal there for A to lock on ({'; '.join(tried) or 'none free of C LOG entries'}): its lock "
+                  f"steps not run")
+    if not lock_hz:
+        return None
+    with o.step(f"{n}: a dial set {LOCK_AWAY_HZ // 1000} kHz off lets go of A's lock; the dial stays where set") as s:
+        away = at + LOCK_AWAY_HZ
+        r.send(f"set freq {away}")
+        let_go = _until(r, lambda st: int(st.get("alock") or 0) == 0, 3.0)
+        _until(r, lambda st: int(st.get("freq") or 0) == away, 2.0)
+        stays = _stays(r, away, 4.0)        # before: the lock stayed on, and in AUTO its end tuned the radio back
+        a = _a(r)
+        out["set_lets_go"] = {"let_go": let_go, "dial_stayed": stays, "place": a["aplace"]}
+        if not (let_go and stays and abs(int(a["aplace"] or 0) - away) <= 1500):
+            raise Refused(f"{n}: the dial set to {away} with A locked on {lock_hz}: the lock let go {let_go} (alock "
+                          f"{a['alock']}), the dial stayed {stays}, A's place {a['aplace']}")
+        s.confirm(f"the lock let go, the dial stayed on {away}, A's place {a['aplace']}")
+    with o.step(f"{n}: A locked again on {lock_hz}, the VFO turned (MANUAL: the lock held), F1: the lock let go "
+                f"and the band scanned") as s:
+        r.send(f"set freq {at}")
+        _until(r, lambda st: int(st.get("freq") or 0) == at, 2.0)
+        time.sleep(2.5)
+        bench.tap(r, "MFK")
+        if not _until(r, lambda st: int(st.get("alock") or 0) != 0, 2.0):
+            raise Refused(f"{n}: A's MFK did not lock on {lock_hz} again ({_a(r)})")
+        r.send("knob main 1")               # by hand: MANUAL, the lock held (the case the scan waited behind)
+        held = _until(r, lambda st: int(st.get("aheld") or 0) == 1, 2.0)
+        here = int(r.state.get("freq") or 0)
+        bench.tap(r, "F1")
+        let_go = _until(r, lambda st: int(st.get("alock") or 0) == 0, 3.0)
+        on = cb.gwait(h, lambda g: g.get("s.rout") == 2, 5).get("s.rout")
+        hopped = _until(r, lambda st: abs(int(st.get("freq") or 0) - here) > 3000, dwell + 3.0)
+        bench.tap(r, "F1")
+        off = cb.gwait(h, lambda g: g.get("s.rout") == 0, 5).get("s.rout")
+        out["f1_lets_go"] = {"held": held, "let_go": let_go, "routine": on, "hopped": hopped, "off": off}
+        if not (held and let_go and on == 2 and hopped and off == 0):
+            raise Refused(f"{n}: locked on {lock_hz}, the VFO: held {held}; F1: the lock let go {let_go}, routine {on}, "
+                          f"the dial moved on {hopped}; F1 again: routine {off}")
+        s.confirm(f"held {held}; F1: the lock let go, routine 2, the dial moved on from {here}; F1 again: off")
+    return True
+
+
+def t_sentry_a_place(o):
+    """On each radio in turn (the other on 14.200 USB, declared apart), receive only, in BROWSE: a dial set from the
+    remote moves A's place (the state's aplace) and stops A's scan there; A's MFK locked on a signal in a band, a dial
+    set off it lets go of the lock and the dial stays where set; locked again and held by a turn of the VFO, F1 lets go
+    of it and scans the band. C LOG put back after; both end on page A, alike"""
+    import suite_air_c as ac
+    import suite_cover_b as cb
+    res, ok, ran, said = {}, True, 0, []
+    for n, r in o.r.items():
+        if "aplace" not in r.state:
+            raise Refused(f"{n}: its GUI's state has no aplace (A's place): a GUI from before 2026-11-28")
+    for n, r in _both(o):
+        other = H.B if n == H.A else H.A
+        h = r.host
+        why = cb.a_idle(r, h)
+        if why:
+            said.append(f"{n}: {why}: not run there")
+            continue
+        before = cb.log_text(h)
+        with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED, "filter": bench.STEPPED,
+                          "agc": bench.STEPPED, "zoom": bench.STEPPED},
+                         f"sentry-a-place on {n}: its dial set, scanned and locked by the test, {other} waits on 14.200 "
+                         f"USB"):
+            o.changing += 1
+            try:
+                bench.ensure(o.r[other], {"freq": 14200000, "mode": 2})
+                bench.open_page(r, "A")
+                time.sleep(1.0)
+                try:
+                    got = _a_place_one(o, n, r, res)
+                except Refused as e:
+                    got, ok = False, False
+                    said.append(str(e))
+                if got:
+                    ran += 1
+                    said.append(f"{n}: place, scan stop, lock let go by a dial set and by F1, all as wanted")
+                elif got is None:
+                    ran += 1
+                    said.append(f"{n}: place and scan stop as wanted; no signal for a lock ({res[n].get('lock_tries')})")
+                if cb.gstate(h).get("s.rout", 0) != 0:
+                    bench.tap(r, "F1")
+                    cb.gwait(h, lambda g: g.get("s.rout") == 0, 5)
+                r.send(f"set freq {cb.quiet_hz(r)}")    # no lock while C LOG is put back
+                time.sleep(1.5)
+                cl = []
+                back = ac.c_log_back(r, h, before, cl)
+                res[n]["c_log_back"] = back
+                if not back:
+                    ok = False
+                    said.append(f"{n}: C LOG not put back ({'; '.join(cl)})")
+            finally:
+                o.changing -= 1
+    oa.home_both(o)
+    locked = [n for n in res if "f1_lets_go" in res[n]]
+    if ok and not ran:
+        return None, "; ".join(said), res
+    if ok and not locked:
+        return None, "; ".join(said) + " (no radio had a signal to lock on: the lock steps not run)", res
+    return ok, "; ".join(said), res
+
+
 # ---- Settings > Info's cards (settings-info-firmware, settings-info-power-box) ----
 
 def t_settings_info(o):
@@ -659,6 +859,7 @@ COVERS = {
                            "main-screen-status-wifi-icon"], []),
     "ui-settings-kept": ([], [f for f, _, _ in KEPT] + ["tx-ranges-choice"]),
     "ui-sentry-now": (["scancfg-now-box", "sentry-now-sun"], []),
+    "sentry-a-place": (["sentry-a-place-follows-dial", "sentry-a-scan-lets-go-of-lock"], ["sentry-vfo-manual"]),
     "ui-settings-info": (["settings-info-firmware", "settings-info-power-box"], []),
     "ui-qth-channel": (["settings-general-callsign-qth", "main-screen-channel-name"], []),
     "ui-c-f": (["c-log-what-it-was", "f-system-spectrogram"], []),
@@ -680,6 +881,9 @@ def tests(Test, A, B):
              "outside 1-5 refused", t_settings_kept, 40),
         Test("ui-sentry-now", "both", "SCAN CFG's NOW box names A's radio; page D's rows say NOW (OPEN, CLOSED, ... or "
              "n SIG)", t_sentry_now, 40),
+        Test("sentry-a-place", "both, one at a time", "receive only, BROWSE: a dial set from the remote moves A's place "
+             "and stops its scan there; A locked on a signal by the MFK lets go at a dial set, the dial staying put; "
+             "held by the VFO, F1 lets go of it and scans; C LOG put back", t_sentry_a_place, 600),
         Test("ui-settings-info", "both", "Settings > Info: the FIRMWARE card with the version (the X6200's PA bias), "
              "the POWER box", t_settings_info, 40),
         Test("ui-qth-channel", "both", "the QTH locator AA00aa shown at the top right; a memory channel's 'CH NAME' on "

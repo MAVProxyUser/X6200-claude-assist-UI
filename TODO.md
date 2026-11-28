@@ -93,8 +93,14 @@ scan left it (the anchor; a dial set from the remote does not move it) with any 
 from its first hop: with the carrier on, A stopped near its old place (14.0903; 14.0485, 14.0514, 14.1081) and each
 lock's end tuned it back there. The HOLD step now lets A's lock go (SCAN CFG's F2 twice) and makes A's place the
 band's first view (F1 on, its first hop, F1 off) before its carrier: run 54, locked on 14.036, held 7 s past the
-carrier, went on in 0.3 s. Whether F1 off should let go of A's lock, and whether a dial set from the remote should
-move A's place, are the owner's. Also in the test now: C LOG read till it has the second push (its file read too soon
+carrier, went on in 0.3 s. Both questions were left to the logic (the owner, 11-28: "make your best educated
+decision"): a dial set from outside the Sentry (remote, TCI, an app) now moves A's place, lets go of a lock and stops
+a scan or the sweep there (A keeps its style, no MANUAL); F1 or SWEEP starting a scan lets go of a lock, a held one
+too (a turn of the VFO held it, and the scan waited behind it for good); F1 off keeps it (the OSD says so). The
+remote's state has alock, aheld, aplace. orch sentry-a-place passes its five steps on the X6100 (its body run alone,
+11-28 12:10: the X6200 was off, its battery run down, and orch needs both); found on the way and fixed: a turn of the
+VFO a frame before F1 was taken for an outside set and stopped the scan F1 had started. Open: the X6200's GUI with
+it (built, not installed) and orch sentry-a-place on both. Also in the test now: C LOG read till it has the second push (its file read too soon
 said it once, 3 runs in 4); the styles gone round on suite_cover_b.quiet_hz, the X6100's 41.75 MHz (orch quiet-hz:
 its own 40.9941 MHz stands 14 dB up in its A's view on 41 MHz, counted up in C LOG by every round since 11-24, n=9);
 if SCANNER's A is still on its carrier 10 s after it (11-27 14:19, 11-28 06:01; no spike at the frames' centre on 20
@@ -105,7 +111,8 @@ sender and as listener (11-28 06:26). The birdie skip has no orch test yet (the 
 45 s before or after it: a test needs a birdie put where the bench's carrier is).
 
 Open, mine: air sentry-lock both ways once the X6200's battery is up (SCANNER's go-on now and then stuck: its
-picture says what A was doing); the
+picture says what A was doing); the X6200's GUI with A's place and lock let-go installed, then orch sentry-a-place on
+both; the
 X6200's trainer adds a dit before an answer (WMK for MMK, older than today's changes); the X6100's trainer misreads
 the start of calls (IK 2DCO heard EK 2KCO); the coverage tests' remaining features (in progress).
 
