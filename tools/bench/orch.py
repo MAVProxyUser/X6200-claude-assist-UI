@@ -131,6 +131,21 @@ def test_code(t):
     return h.hexdigest()[:12]
 
 
+OWNER_KINDS = {"internet": "the internet apps' session", "bt": "the Bluetooth devices on and paired",
+               "gps": "a GPS fix (the Bluetooth GPS on)", "hands": "someone at the radio for the steps it asks",
+               "hackrf": "the HackRF cabled to the X6200 (the hackrf profile)"}
+
+
+def owner_gate(kind, what):
+    """A test that needs the owner (OWNER_KINDS: their internet session, the Bluetooth devices, the GPS, hands at the
+    radio, the HackRF's cable) refused until they make ~/.config/x6x00-bench/owner_ok_KIND: the run marks it NOT RUN,
+    its last real result kept, never a fail (the words "needs the owner's word")"""
+    if kind not in OWNER_KINDS:
+        raise ValueError(f"owner_gate: no kind {kind!r}")
+    if not os.path.exists(os.path.join(bench.STATE, f"owner_ok_{kind}")):
+        raise Refused(f"needs the owner's word: {what} ({OWNER_KINDS[kind]}: owner_ok_{kind} not there)")
+
+
 def store_load():
     return bench.load_json(STORE, {})
 
@@ -5389,6 +5404,30 @@ def coverage_all():
     with open(os.path.join(run.dir, "results.json"), "w") as f:
         json.dump(run.results, f, indent=1)
     suite_more.coverage(run)
+    # "not covered yet" counts a feature with no result: those whose test is written but has not run yet said apart,
+    # with the tests (2026-11-28: the 411 were written in one day and run after)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "features.json")) as fh:
+        fids = {x["id"] for x in json.load(fh)}
+    with open(os.path.join(run.dir, "coverage.md")) as fh:     # the report's own list (the suite's rows count too)
+        not_yet = set(re.findall(r"^- `([^`]+)` \(", fh.read().split("## Not covered yet", 1)[-1], re.M))
+    seen = fids - not_yet
+    written = collections.defaultdict(list)
+    for t in TESTS:
+        full, part = ORCH_COVERS.get(test_base(t.name), ([], []))
+        if isinstance(part, str):           # a list's name (web-pages: WEB_PAGES), as test_features takes it
+            part = list(globals().get(part, []))
+        for fid in list(full) + part:
+            if fid in fids and fid not in seen and t.name not in written[fid]:
+                written[fid].append(t.name)
+    lost = sorted(fids - seen - set(written))
+    with open(os.path.join(run.dir, "coverage.md"), "a") as f:
+        f.write(f"\n## Not covered yet: {len(written)} with a test written, not run yet; {len(lost)} with no test\n\n")
+        for fid in sorted(written):
+            f.write(f"- `{fid}`: {', '.join(written[fid][:4])}\n")
+        for fid in lost:
+            f.write(f"- `{fid}`: NO TEST\n")
+    say(f"coverage: of the features not covered yet, {len(written)} have a test written that has not run, {len(lost)} "
+        f"have none")
     with open(os.path.join(run.dir, "coverage.md"), "a") as f:
         f.write(f"\nFrom {orch_n} of orch's {len(TESTS)} tests' latest results (the suite's own runs before them where "
                 f"orch has not run a check again), each feature by its latest result." +(f" orch's tests that name no feature: {', '.join(no_features)}."
@@ -7645,6 +7684,26 @@ import orch_rx_image as _orx                # noqa: E402
 _orx.H = sys.modules[__name__]
 TESTS += _orx.tests(Test, A, B)
 ORCH_COVERS.update(_orx.COVERS)
+
+# Whose skirt (orch_skirt.py, 2026-11-28): each radio's plain CW carrier in the other's audio, no audio path in it
+import orch_skirt as _osk                   # noqa: E402
+_osk.H = sys.modules[__name__]
+TESTS += _osk.tests(Test, A, B)
+ORCH_COVERS.update(_osk.COVERS)
+
+# Every feature with no test (2026-11-28, the owner: "you were supposed to write ALLL of the tests so we could start
+# debugging them"): the 411 of the coverage report written by area, and the six gated tests' real bodies (they were
+# stubs in orch_cable.py). A test that needs the owner (internet, Bluetooth, GPS, hands, the HackRF's cable, or a
+# risk of its own) is NOT RUN till their owner_ok_* file is there (owner_gate)
+for _mod in ("orch_cov_w_gated", "orch_cov_w_internet", "orch_cov_w_system", "orch_cov_w_network",
+             "orch_cov_w_catsdr", "orch_cov_w_cwtx", "orch_cov_w_sentry", "orch_cov_w_btinput", "orch_cov_w_screens"):
+    _m = __import__(_mod)
+    _m.H = sys.modules[__name__]
+    TESTS += _m.tests(Test, A, B)
+    for _k, (_full, _part) in _m.COVERS.items():    # keyed as the orc looks them up: by the name without its radio
+        _b = test_base(_k)                         # or direction ("btcat-civ x6100" is "btcat-civ"), merged
+        _f0, _p0 = ORCH_COVERS.get(_b, ([], []))
+        ORCH_COVERS[_b] = (sorted(set(_f0) | set(_full)), sorted(set(_p0 if isinstance(_p0, list) else []) | set(_part)))
 
 # The coverage report's gaps (orch_cov_gaps.py, 2026-11-28): tests for the features whose latest result failed for the
 # test's own reasons or that no test covered (On the Air first)

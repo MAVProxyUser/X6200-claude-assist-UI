@@ -7506,12 +7506,20 @@ static bool a_prio_step(uint32_t now) {
  * moves it. A watches the picture at the new dial and comes back there after a lock, not to the old place (it tuned
  * the radio back there as a lock ended, and AUTO locked only on what the old place's picture had: 2026-11-28). A lock
  * it had is let go; a scan or the sweep stops there, as a turn of the VFO stops it, and A keeps SCAN CFG's style (no
- * MANUAL). Not while A leaves the dial to another (MANUAL, G, C's log playing, armed, E's emergency scan) */
+ * MANUAL). Not while A leaves the dial to another (MANUAL, G, C's log playing, armed, E's emergency scan). A move
+ * under A_DIAL_OUTSIDE_HZ is the radio's own after a tune of the Sentry's (CW's pitch as the mode changes, its step):
+ * taken for one from outside, it let go of every CW lock as it began (air sentry-lock's HOLD and SCANNER, both radios,
+ * 2026-11-28) */
+#define A_DIAL_OUTSIDE_HZ 3000
+
 static void a_dial_check(void) {
     int32_t d = cparam_i_get(cfg_fg_freq);
 
     if (d == a_dial_own) return;
+    int32_t moved = d - a_dial_own;
+
     a_dial_own = d;
+    if (moved > -A_DIAL_OUTSIDE_HZ && moved < A_DIAL_OUTSIDE_HZ) return;
     if (scr == SCR_WALKIE || smode == MODE_MAN || g_armed || emer_scan || (scr == SCR_LOG && g_onx >= 0)) return;
     bool lock = trk.on && !trk_prio, scan = routine != ROUT_BAND;
 
@@ -7524,6 +7532,8 @@ static void a_dial_check(void) {
         track_end();
         anchor = a;
     }
+    fprintf(stderr, "sentry: the dial set from outside, %d -> %d Hz: A's place there%s%s\n", d - moved, d,
+            lock ? ", its lock let go" : "", scan ? ", its scan stopped" : "");
     if (!lock && !scan) return;
     static char t[220];
 

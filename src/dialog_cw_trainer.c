@@ -55,6 +55,8 @@
 #include "styles.h"
 #include "theme.h"
 
+#include <pthread.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -252,6 +254,38 @@ dialog_t *dialog_cw_trainer = &dialog;
 
 const char *dialog_cw_trainer_target(void) {
     return target;
+}
+
+/* The hint line's text as last set, for the remote's cfg? cwt_hint (read on the remote's thread: copied under a lock).
+ * The bench read it off the screen before, and the pixel font's 0 read 6 or 46 ("at your 246 WPM", 2026-11-27) */
+static pthread_mutex_t hint_mux = PTHREAD_MUTEX_INITIALIZER;
+static char            hint_txt[200];
+
+static void hint_set(const char *t) {
+    lv_label_set_text(hint, t);
+    pthread_mutex_lock(&hint_mux);
+    snprintf(hint_txt, sizeof(hint_txt), "%s", t);
+    pthread_mutex_unlock(&hint_mux);
+}
+
+static void hint_setf(const char *fmt, ...) {
+    char    b[200];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(b, sizeof(b), fmt, ap);
+    va_end(ap);
+    hint_set(b);
+}
+
+void dialog_cw_trainer_hint(char *out, size_t n) {
+    pthread_mutex_lock(&hint_mux);
+    snprintf(out, n, "%s", active ? hint_txt : "");
+    pthread_mutex_unlock(&hint_mux);
+}
+
+const char *dialog_cw_trainer_heard(void) {
+    return heard;
 }
 
 const char *dialog_cw_trainer_state(void) {
@@ -1223,12 +1257,12 @@ static void refresh_calls(void) {
                 voice_say_text_fmt("Wrong, it was %s, %i W P M%s", sp, next_wpm, fin);
         }
     }
-    if (run_done && rev) lv_label_set_text(hint, "Start: a new run of 50 callsigns");
-    else if (rev && strchr(heard, CWT_NO_CHAR)) lv_label_set_text(hint, CWT_NO_CHAR_SHOWN " = not a character. Right: +1 WPM, wrong: -1 WPM.");
+    if (run_done && rev) hint_set("Start: a new run of 50 callsigns");
+    else if (rev && strchr(heard, CWT_NO_CHAR)) hint_set(CWT_NO_CHAR_SHOWN " = not a character. Right: +1 WPM, wrong: -1 WPM.");
     else if (tx_fixed())
-        lv_label_set_text_fmt(hint, "Key back the callsign at your %i WPM. Right: +1 WPM, wrong: -1 WPM.",
+        hint_setf("Key back the callsign at your %i WPM. Right: +1 WPM, wrong: -1 WPM.",
                               (int)param_i_get(cfg_key_speed));
-    else lv_label_set_text(hint, "Key back the callsign with the paddle. Right: +1 WPM, wrong: -1 WPM.");
+    else hint_set("Key back the callsign with the paddle. Right: +1 WPM, wrong: -1 WPM.");
 
     fmt_num(score, n1, sizeof(n1));
     lv_label_set_text(c_score, n1);
@@ -1272,8 +1306,8 @@ static void refresh_stats(void) {
              c->tries ? (unsigned)(c->right * 100 / c->tries) : 0u, (unsigned)((c->ms + 30000) / 60000));
     lv_label_set_text(st_today, buf);
     if (mode == MODE_COPY)
-        lv_label_set_text(hint, "Last 20 tries per character. Weak ones (red, yellow) come up more often in Copy.");
-    else lv_label_set_text(hint, "Last 20 tries per character. Weak ones (red, yellow) come up more often in Learn.");
+        hint_set("Last 20 tries per character. Weak ones (red, yellow) come up more often in Copy.");
+    else hint_set("Last 20 tries per character. Weak ones (red, yellow) come up more often in Learn.");
 }
 
 /* A line of Learn into the label l, Sent or Heard: its head, the characters as shown in color, then the dits and dahs
@@ -1324,12 +1358,12 @@ static void refresh_copy(void) {
     if (st == ST_READY) {
         lv_label_set_text(big, "Press Start");
         lv_obj_set_style_text_color(big, lv_color_hex(COLOR_HEAD), 0);
-        lv_label_set_text(hint, kbd ? "Start: groups follow each other, type each one on the keyboard"
+        hint_set(kbd ? "Start: groups follow each other, type each one on the keyboard"
                                     : "No keyboard found: plug in a USB or Bluetooth one, or use the MFK on the keys");
     } else if (play_due) {
         lv_label_set_text(big, "Listen...");
         lv_obj_set_style_text_color(big, lv_color_hex(COLOR_NEW), 0);
-        lv_label_set_text(hint, "The radio keys the group (sidetone only)");
+        hint_set("The radio keys the group (sidetone only)");
     } else if (st == ST_PLAYING || st == ST_LISTEN) {
         size_t k = 0;
 
@@ -1340,7 +1374,7 @@ static void refresh_copy(void) {
         }
         lv_label_set_text(big, buf);
         lv_obj_set_style_text_color(big, TC(text), 0);
-        lv_label_set_text(hint, kbd ? "Type what you hear. Enter: done, Backspace: rub out. Replay: hear it again"
+        hint_set(kbd ? "Type what you hear. Enter: done, Backspace: rub out. Replay: hear it again"
                                     : "No keyboard: turn the MFK to a key, press it to enter. Replay: hear it again");
     } else {
         lv_label_set_text(big, last_ok ? "OK" : "WRONG");
@@ -1349,10 +1383,10 @@ static void refresh_copy(void) {
         if (heard[0]) group_line(line2, _("Typed: "), COLOR_OK, heard, heard, typed_ok);
         else lv_label_set_text_fmt(line2, "%s#%06x -#", _("Typed: "), COLOR_BAD);
         if (!last_ok)
-            lv_label_set_text(hint, kbd ? "Replay: hear the right one again. Next or Enter: another group"
+            hint_set(kbd ? "Replay: hear the right one again. Next or Enter: another group"
                                         : "Replay: hear the right one again. Next or MFK press: another group");
-        else if (autoplay) lv_label_set_text(hint, "Next group follows. Pause: stop after this one");
-        else lv_label_set_text(hint, kbd ? "Start or Enter: the next group" : "Start or MFK press: the next group");
+        else if (autoplay) hint_set("Next group follows. Pause: stop after this one");
+        else hint_set(kbd ? "Start or Enter: the next group" : "Start or MFK press: the next group");
     }
 
     snprintf(buf, sizeof(buf), _("Level %i\nScore  %i / %i\nLast %i: %i / %i\nNext level at %i%%"), l, s->right,
@@ -1474,7 +1508,7 @@ static void refresh_ui(void) {
         lv_obj_set_style_text_color(text_lbl, lv_color_hex(text[0] ? theme_hex(TC_text) : COLOR_DIM), 0);
         lv_obj_update_layout(box);
         lv_obj_scroll_to_y(box, LV_COORD_MAX, LV_ANIM_OFF);
-        lv_label_set_text(hint, "No transmission: key train is on. Clear: page 3");
+        hint_set("No transmission: key train is on. Clear: page 3");
         return;
     }
 
@@ -1489,12 +1523,12 @@ static void refresh_ui(void) {
         case ST_READY:
             lv_label_set_text(big, "Press Start");  /* the button's word, as in Calls; up to v0.3.12 "Play" (#264) */
             lv_obj_set_style_text_color(big, lv_color_hex(COLOR_HEAD), 0);
-            lv_label_set_text(hint, "Start: groups follow each other, key each one back with the paddle");
+            hint_set("Start: groups follow each other, key each one back with the paddle");
             break;
         case ST_PLAYING:
             lv_label_set_text(big, "Listen...");
             lv_obj_set_style_text_color(big, lv_color_hex(COLOR_NEW), 0);
-            lv_label_set_text(hint, "The radio keys the group (sidetone only)");
+            hint_set("The radio keys the group (sidetone only)");
             /* The group stays on screen while playing and answering, to memorise it */
             group_line(line1, "Sent:   ", theme_hex(TC_accent), target, target, NULL);
             lv_label_set_text(line2, "");
@@ -1502,7 +1536,7 @@ static void refresh_ui(void) {
         case ST_LISTEN:
             lv_label_set_text(big, heard[0] ? shown : "Your turn");
             lv_obj_set_style_text_color(big, lv_color_hex(heard[0] ? theme_hex(TC_text) : COLOR_NEW), 0);
-            lv_label_set_text(hint, "Key the group with the paddle. Replay: hear it again");
+            hint_set("Key the group with the paddle. Replay: hear it again");
             group_line(line1, "Sent:   ", theme_hex(TC_accent), target, target, NULL);
             if (heard[0]) group_line(line2, "Heard: ", theme_hex(TC_text), shown, heard, NULL);
             break;
@@ -1528,7 +1562,7 @@ static void refresh_ui(void) {
             group_line(line2, "Heard: ", last_ok ? COLOR_OK : COLOR_BAD, shown, heard, NULL);
             snprintf(buf, sizeof(buf), "%s%s", strchr(heard, CWT_NO_CHAR) ? CWT_NO_CHAR_SHOWN " = not a character. " : "",
                      autoplay ? "Next group follows. Pause: stop after this one" : "Start: resume. Skip: another group");
-            lv_label_set_text(hint, buf);
+            hint_set(buf);
             break;
     }
 

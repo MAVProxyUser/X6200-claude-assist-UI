@@ -2,6 +2,8 @@
 
 #include "dialog.h"
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -13,6 +15,10 @@ const char *dialog_cw_trainer_target(void);
 /* Where the round is: "closed" (not open), "due" (Start or Replay pressed, the group a moment away), "ready",
  * "playing" (the group or call keyed), "listen" (your turn), "result". For tests (the remote's cfg? cwt_state) */
 const char *dialog_cw_trainer_state(void);
+/* The hint line's text as shown ("" when closed), and what the trainer heard of the answer ('*' a sign that is not a
+ * character): for tests (the remote's cfg? cwt_hint, cwt_heard), where reading the screen misread the pixel font */
+void        dialog_cw_trainer_hint(char *out, size_t n);
+const char *dialog_cw_trainer_heard(void);
 
 #ifdef __cplusplus
 }

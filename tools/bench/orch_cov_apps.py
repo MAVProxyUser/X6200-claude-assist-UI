@@ -4029,6 +4029,38 @@ def _cwt_start(r):
     return n_start
 
 
+def _cwt_heard(r):
+    """What the trainer heard of the answer (the remote's cfg? cwt_heard: one place a character, '*' a sign that is no
+    character, no spaces): its own verdict is heard == the group"""
+    return re.sub(r"\s+", "", str(bench.cfg_get(r, "cwt_heard", timeout=3) or ""))
+
+
+def _cwt_hint(r):
+    """The trainer's hint line as shown (the remote's cfg? cwt_hint): read off the screen before, its pixel font's 0
+    read 6 or 46 (2026-11-27)"""
+    return str(bench.cfg_get(r, "cwt_hint", timeout=3) or "")
+
+
+# Rounds a trainer test tries for the case it checks (a right answer, a sign that is no character): the X6100's
+# factory base keys TCI CW late with run-ons now and then ('1' heard WA, <AR> heard C, 11-27), the base's timing, not
+# the trainer's (cw-replay-corpus). Each round's verdict is checked against what the trainer heard, whatever it heard
+CWT_TRIES = 4
+# Calls' KEY Speed: the X6100's factory base runs a key-up on 30-80 ms now and then, which at 20 WPM (60 ms dits) makes a
+# dit a dah: four calls of four misheard ('SV8NNV' as SVZNNV, 'JH3HOR' as JH3HOW, 11-28 16:50); at 13 WPM (92 ms) a
+# run-on stays under the decoder's two units. The X6200 keys clean at 20
+CWT_CALLS_WPM = {"x6100": 13, "x6200": 20}
+
+
+def _cwt_judged(n, g, a, h, st0, st):
+    """The trainer's verdict on one round, against what it heard: tries +1, right +1 only when heard == the group"""
+    right = h == g
+    if st.get("tries", 0) != st0.get("tries", 0) + 1 or \
+            st.get("right", 0) != st0.get("right", 0) + (1 if right else 0):
+        raise Refused(f"{n}: {a!r} keyed back to {g!r}, the trainer heard {h!r} ({'right' if right else 'wrong'}): "
+                      f"tries {st0.get('tries')} -> {st.get('tries')}, right {st0.get('right')} -> {st.get('right')}")
+    return right
+
+
 def _cwt_state(r, want, limit, what):
     """Until the trainer's round (the remote's cfg? cwt_state) is one of want: its state then. A few reads a second
     over the bench's own remote connection, nothing over SSH (a new SSH session every 0.5 s, on the radio's CPU, made
@@ -4150,44 +4182,68 @@ def t_cwtrainer_learn(o):
                     with trainer_on(o, n, f"cwtrainer-learn {n}",
                                     {"cwt_level": 2, "cwt_group": 3, "key_speed": 20}) as (r, watch):
                         k = _to_label(r, r"^Start", CWT_NAMES)
-                        st0 = _cwt_stats(r)
                         # no picture while the group plays: the screen's capture (and the banner taken off and put back)
                         # held the radio long enough for the decoder to read 'EÄMM' for KMM (11-26); 'Listen...' last
-                        g, a, st = _cwt_round(o, r, start=True)
-                        if set(g) - set("KM"):
-                            raise Refused(f"{n}: level 2's group decoded {g!r}: not K and M only")
-                        if st.get("tries", 0) != st0.get("tries", 0) + 1 or st.get("right", 0) != st0.get("right", 0) + 1:
-                            raise Refused(f"{n}: answered {a!r} to {g!r}: tries {st0.get('tries')} -> {st.get('tries')}, "
-                                          f"right {st0.get('right')} -> {st.get('right')}")
+                        rounds = []
+                        for _ in range(CWT_TRIES):
+                            st0 = _cwt_stats(r)
+                            g, a, st = _cwt_round(o, r, start=True)
+                            if set(g) - set("KM"):
+                                raise Refused(f"{n}: level 2's group decoded {g!r}: not K and M only")
+                            h = _cwt_heard(r)
+                            rounds.append((g, h))
+                            if _cwt_judged(n, g, a, h, st0, st):
+                                break
+                        else:
+                            raise Refused(f"{n}: the trainer heard none of {CWT_TRIES} answers right ({rounds}), each "
+                                          f"judged by what it heard")
+                        out["rounds"] = rounds
                         lens = {c: (v[0] if isinstance(v, list) else v) for c, v in (st.get("chars") or {}).items()}
                         if any(isinstance(x, int) and x > 20 for x in lens.values()):
                             raise Refused(f"{n}: a character keeps more than its last 20 tries: {lens}")
                         out["right"] = (g, a)
                         s.confirm(str(out))
                         with o.step(f"{n}: the next group answered with a prosign: '<?> = not a character', wrong") as s2:
-                            st0 = _cwt_stats(r)
-                            g2, a2, st2 = _cwt_round(o, r, answer=lambda grp: grp[:-1] + "|AR|")
-                            time.sleep(0.8)
-                            txt = shot_text(o, r, "cw trainer prosign")[1]
-                            if st2.get("tries", 0) != st0.get("tries", 0) + 1 or st2.get("right") != st0.get("right"):
-                                raise Refused(f"{n}: {a2!r} to {g2!r}: tries {st0.get('tries')} -> {st2.get('tries')}, "
-                                              f"right {st0.get('right')} -> {st2.get('right')}")
-                            if not ocr_has(txt, "not a character"):
-                                raise Refused(f"{n}: no 'not a character' on the screen ({' '.join(txt.split())[:140]!r})")
-                            out["prosign"] = (g2, a2)
+                            seen = []
+                            for _ in range(CWT_TRIES):
+                                st0 = _cwt_stats(r)
+                                g2, a2, st2 = _cwt_round(o, r, answer=lambda grp: grp[:-1] + "|AR|")
+                                h2 = _cwt_heard(r)
+                                if _cwt_judged(n, g2, a2, h2, st0, st2):
+                                    raise Refused(f"{n}: {a2!r} to {g2!r} counted right (heard {h2!r})")
+                                hint = _cwt_hint(r)
+                                seen.append((g2, h2, hint[:40]))
+                                if "*" in h2:
+                                    if "not a character" not in hint:
+                                        raise Refused(f"{n}: the trainer heard {h2!r} ('*': no character) and its hint "
+                                                      f"reads {hint!r}")
+                                    break
+                                if "not a character" in hint:
+                                    raise Refused(f"{n}: heard {h2!r} (every place a character), yet the hint reads "
+                                                  f"{hint!r}")
+                            else:
+                                raise Refused(f"{n}: the trainer never heard the prosign as no character in {CWT_TRIES} "
+                                              f"rounds ({seen})")
+                            out["prosign"] = seen
                             s2.confirm(str(out["prosign"]))
                         with o.step(f"{n}: 5 WPM: a group still K and M, keyed back right") as s3:
                             bench.cfg_set(r, "key_speed", 5)
                             bench.cfg_set(r, "cwt_group", 2)
-                            st0 = _cwt_stats(r)
                             time.sleep(1.0)
-                            g3, a3, st3 = _cwt_round(o, r, start=True, speed=5)
-                            if set(g3) - set("KM"):
-                                raise Refused(f"{n}: at 5 WPM the group decoded {g3!r}")
-                            if st3.get("right", 0) <= st0.get("right", 0):
-                                raise Refused(f"{n}: at 5 WPM {a3!r} to {g3!r} not right (stats {st0.get('right')} -> "
-                                              f"{st3.get('right')})")
-                            out["slow"] = (g3, a3)
+                            slow = []
+                            for _ in range(CWT_TRIES):
+                                st0 = _cwt_stats(r)
+                                g3, a3, st3 = _cwt_round(o, r, start=True, speed=5)
+                                if set(g3) - set("KM"):
+                                    raise Refused(f"{n}: at 5 WPM the group decoded {g3!r}")
+                                h3 = _cwt_heard(r)
+                                slow.append((g3, h3))
+                                if _cwt_judged(n, g3, a3, h3, st0, st3):
+                                    break
+                            else:
+                                raise Refused(f"{n}: at 5 WPM the trainer heard none of {CWT_TRIES} answers right "
+                                              f"({slow})")
+                            out["slow"] = slow
                             s3.confirm(str(out["slow"]))
                         with o.step(f"{n}: Start once more: 'Listen...' on the screen before the group") as s4:
                             time.sleep(1.5)
@@ -4209,17 +4265,8 @@ def t_cwtrainer_learn(o):
         home_both(o)
 
 
-def _cwt_hint_20(path):
-    """The trainer's hint line 'Key back the callsign at your 20 WPM. Right: +1 WPM, wrong: -1 WPM.' read on its own
-    (the dim line over the keys, y 392-414): read across the whole screen it was missed, and alone the pixel font's 0
-    reads 6 or 46 ('at your 26 WPM', 'at your 246 WPM', 2026-11-27 pictures): a 2 then only digits a 0 is misread as"""
-    t = " ".join(ocr(path, box=(10, 392, 790, 414), psm=7).split())
-    m = re.search(r"Key back the callsign at your (\d{1,3}) WPM", t)
-    return bool(m) and m.group(1)[0] == "2" and len(m.group(1)) > 1 and all(c in "0468" for c in m.group(1)[1:])
-
-
 def t_cwtrainer_calls(o):
-    """The CW Trainer's Calls on each radio in turn (KEY Speed 20): a call keyed, keyed back by TCI CW with a space
+    """The CW Trainer's Calls on each radio in turn (KEY Speed CWT_CALLS_WPM, 20; the X6100 13): a call keyed, keyed back by TCI CW with a space
     inside it: right, the next call 1 WPM faster (TX speed Follows: KEY Speed follows it); TX speed Fixed (page 2):
     KEY Speed back to 20 and staying there after another right call, the hint 'Key back the callsign at your 20 WPM';
     Follows again and out of Calls: KEY Speed back to 20"""
@@ -4230,7 +4277,8 @@ def t_cwtrainer_calls(o):
             out = {}
             try:
                 with trainer_on(o, n, f"cwtrainer-calls {n}",
-                                {"key_speed": 20, "cwt_tx_fixed": 0}) as (r, watch):
+                                {"key_speed": CWT_CALLS_WPM.get(n, 20), "cwt_tx_fixed": 0}) as (r, watch):
+                    k0 = CWT_CALLS_WPM.get(n, 20)
                     with o.step(f"{n}: Mode to Calls; a call keyed back with a space inside: right, KEY Speed 21") as s:
                         k = _to_label(r, r"^Mode", CWT_NAMES)
                         for _ in range(3):
@@ -4239,36 +4287,60 @@ def t_cwtrainer_calls(o):
                             press(r, k, CWT_NAMES, rest=0.8)
                         if "Calls" not in _label(r, k):
                             raise Refused(f"{n}: Mode reads {_label(r, k)!r}")
-                        g, a, st = _cwt_round(o, r, answer=lambda c: c[:2] + " " + c[2:])
-                        o.st.ev(f"{n}: call {g!r} keyed back as {a!r}", "conf")
-                        # right: the next call 1 WPM faster (wrong: slower). Follows: the next call 1 WPM faster, KEY Speed with it as it starts (start_call)
-                        sp = {}
-                        g1, a1, st1 = _cwt_round(o, r, on_start=lambda: sp.update(
-                            k=wait_cfg(r, "KEY Speed 21 for the next call", lambda v: str(v) == "21", "key_speed", 4)))
-                        out["follows"] = (g, a, g1, a1, cfg(r, "key_speed"))
+                        # right: the next call 1 WPM faster, wrong: 1 slower; Follows: KEY Speed with it as the next
+                        # call starts (start_call). Each round judged by what the trainer heard (the X6100's factory
+                        # keying is now and then misheard: CWT_TRIES), till a right one's +1 is seen
+                        spaced = lambda c: c[:2] + " " + c[2:]
+                        sp = int(str(cfg(r, "key_speed")))
+                        g, a, st = _cwt_round(o, r, answer=spaced)
+                        hist = []
+                        for _ in range(CWT_TRIES):
+                            h = _cwt_heard(r)
+                            right = h == g
+                            want = sp + (1 if right else -1)
+                            o.st.ev(f"{n}: call {g!r} keyed back as {a!r}, the trainer heard {h!r}: KEY Speed {want} "
+                                    f"wanted for the next", "conf")
+                            g1, a1, st1 = _cwt_round(o, r, answer=spaced, on_start=lambda w=want: wait_cfg(
+                                r, f"KEY Speed {w} for the next call ({'right' if w > sp else 'wrong'})",
+                                lambda v, w=w: str(v) == str(w), "key_speed", 4))
+                            hist.append((g, h, want))
+                            sp = want
+                            if right:
+                                break
+                            g, a, st = g1, a1, st1
+                        else:
+                            raise Refused(f"{n}: none of {CWT_TRIES} calls heard right ({hist}): each wrong one's -1 "
+                                          f"held, the +1 not seen")
+                        out["follows"] = (hist, cfg(r, "key_speed"))
                         s.confirm(str(out["follows"]))
-                    with o.step(f"{n}: TX speed Fixed: KEY Speed 20 again, kept after a right call; the hint") as s:
+                    with o.step(f"{n}: TX speed Fixed: KEY Speed {k0} again, kept after a right call; the hint") as s:
                         _to_label(r, r"^TX speed", CWT_NAMES)
                         press_label(r, r"^TX speed", CWT_NAMES, rest=0.8)
-                        if str(cfg(r, "cwt_tx_fixed")) != "1" or str(cfg(r, "key_speed")) != "20":
+                        if str(cfg(r, "cwt_tx_fixed")) != "1" or str(cfg(r, "key_speed")) != str(k0):
                             raise Refused(f"{n}: Fixed: cwt_tx_fixed {cfg(r, 'cwt_tx_fixed')}, KEY Speed "
                                           f"{cfg(r, 'key_speed')}")
-                        hint = _cwt_hint_20(shot(o, r, "cw trainer fixed hint"))
+                        hint, end = "", time.time() + 4
+                        while time.time() < end:
+                            hint = _cwt_hint(r)
+                            if f"Key back the callsign at your {k0} WPM" in hint:
+                                break
+                            time.sleep(0.3)
                         _to_label(r, r"^\(CWT 1", CWT_NAMES)
                         g2, a2, st2 = _cwt_round(o, r)
                         time.sleep(3.0)
-                        if str(cfg(r, "key_speed")) != "20":
+                        if str(cfg(r, "key_speed")) != str(k0):
                             raise Refused(f"{n}: Fixed, KEY Speed moved to {cfg(r, 'key_speed')}")
                         out["fixed"] = (g2, a2, hint)
-                        if not hint:
-                            raise Refused(f"{n}: the hint 'Key back the callsign at your 20 WPM' not read")
+                        if f"Key back the callsign at your {k0} WPM" not in hint:
+                            raise Refused(f"{n}: Fixed: the hint reads {hint!r}, not 'Key back the callsign at your "
+                                          f"{k0} WPM'")
                         s.confirm(str(out["fixed"]))
-                    with o.step(f"{n}: Follows again, Mode on out of Calls: KEY Speed 20, Fixed kept as set") as s:
+                    with o.step(f"{n}: Follows again, Mode on out of Calls: KEY Speed {k0}, Fixed kept as set") as s:
                         press_label(r, r"^TX speed", CWT_NAMES, rest=0.8)
                         k = _to_label(r, r"^Mode", CWT_NAMES)
                         press(r, k, CWT_NAMES, rest=1.0)
                         out["out"] = (cfg(r, "key_speed"), cfg(r, "cwt_tx_fixed"), _label(r, k))
-                        if str(out["out"][0]) != "20":
+                        if str(out["out"][0]) != str(k0):
                             raise Refused(f"{n}: out of Calls KEY Speed {out['out'][0]}")
                         s.confirm(str(out["out"]))
             except Refused as e:     # the other radio still tried: what each did is known

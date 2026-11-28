@@ -113,10 +113,33 @@ backups in /mnt/bench_backups. Not run since: the X6200's battery at 7.2 V, 24 %
 sender and as listener (11-28 06:26). The birdie skip has no orch test yet (the X6100's scan stopped on no birdie in
 45 s before or after it: a test needs a birdie put where the bench's carrier is).
 
-Open, mine: air sentry-lock both ways once the X6200's battery is up (SCANNER's go-on now and then stuck: its
-picture says what A was doing); the
-X6200's trainer adds a dit before an answer (WMK for MMK, older than today's changes); the X6100's trainer misreads
-the start of calls (IK 2DCO heard EK 2KCO); the coverage tests' remaining features (in progress).
+**2026-11-28 evening: every feature has a test** (the owner: "you were supposed to write ALLL of the tests so we
+could start debugging them"). The 411 with none got 336 tests in tools/bench/orch_cov_w_*.py (internet, system,
+network, catsdr, cwtx, sentry, btinput, screens; gated: the six stubs' real bodies, the stubs gone from orch_cable.py):
+914 in all, `orch.py coverage` 411 written and not run, 0 with no test. Those needing the owner are NOT RUN without
+their owner_ok file (orch.owner_gate: internet, bt, gps, hands, hackrf; own files for risky ones: cb_hold, publish,
+sd_fill, lock_hold, hostname, wspr_tx, swr_scan, pota_activation, qrz, rollback_036). Open, mine: run them all
+(`orch.py run`) and debug what fails; the 216 partial features' remaining parts. The owner gave their word 11-28
+15:57 for the cable and the gated tests (qrss_kill, clock, atu_tune, 3min, internet).
+GUI hooks the writers asked for (none required): `focus?` (the MFK's focused row: Settings, Bluetooth, the cluster
+column), `rxwav PATH` (a WAV as an app's receiver audio: Time Signal, NAVTEX, DSC), `cfg? rade_state`, the iradio
+player's state, the main screen's CW line / MFK control, legacy params in `cfg` (font, theme, language, spmode...).
+Found while writing: CI-V `11` reads the attenuator as att x 0x20 but a write stores the raw byte (Icom's `11 20`
+sets 32: a bug, civ-split-step-att fails on it); the Gallery has no "Convert on radio"; the cluster alert's beep
+sounds nothing; JTTY/zello logs miss what the features say.
+The five fails of 11-28: cwtrainer-learn PASSES (judged by what the trainer heard: cfg? cwt_heard, cwt_hint, new
+in the GUI); cwtrainer-calls: the X6100's factory keying misheard 4 calls of 4 at 20 WPM (SV8NNV as SVZNNV), now
+at 13 WPM there (CWT_CALLS_WPM), to run; cw-own-decode x6100>x6200 PASSES (judged against the keying read off its
+sidetone: the factory base keyed 'VKV TEI T', 'VVV TEAT' for 'VVV TEST' before); skirt: orch skirt-carrier says the
+X6100's plain CW carrier is clean in the X6200 (-55..-76 dBc), so the X6100's -34 dBc TCI-tone skirt is its TCI
+audio path (the GUI's, to find); the X6200's CW carrier in the X6100's CW audio reads -23..-27 dBc with 5.7 deg
+wander (the X6200's CW keying or the X6100's CW receive: listen in USB to split them).
+air sentry-lock 11-28 16:22: the outside-dial check let go of CW locks as they began (the radio's own move after a
+tune: fixed, moves under 3 kHz are the radio's, logged 'sentry: the dial set from outside'); the X6200 listening
+(first run that way) never locks SCANNER's carrier at 14.012 and HOLD's place lands on 14.175; the X6100 listening
+goes on 5-8 s after (3 wanted) and HOLD lets go before 7 s: to debug.
+Older, mine: the X6200's trainer adds a dit before an answer (WMK for MMK); the X6100's trainer misreads the start of
+calls (the base's keying, above).
 
 **2026-11-21 to 11-24: the owner's asks, audited 2026-11-24 07:45 UTC** (172 messages, direct and queued, since the
 11-21 audit, checked against git's 177 commits and the orchestrator's results; the older blocks below are kept as

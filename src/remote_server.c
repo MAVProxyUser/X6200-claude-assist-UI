@@ -1787,6 +1787,14 @@ static bool cfg_value(const char *name, char *out, size_t n) {
         snprintf(out, n, "%s", dialog_cw_trainer_state());
         return true;
     }
+    if (!strcmp(name, "cwt_hint")) {            /* read only: the CW Trainer's hint line as shown ("" closed) */
+        dialog_cw_trainer_hint(out, n);
+        return true;
+    }
+    if (!strcmp(name, "cwt_heard")) {           /* read only: what the trainer heard of the answer ('*': not a character) */
+        snprintf(out, n, "%s", dialog_cw_trainer_heard());
+        return true;
+    }
     if (!strcmp(name, "cw_tune_hz")) {          /* read only: the CW tuning bars' offset in Hz (cw_tune_set_freq's: in
                                                  * CW the dial minus the station as the X6100 hears it, a bar per 10
                                                  * Hz), "" when none was lit in the last second: the bench judges the

@@ -885,6 +885,64 @@ def _tone_db(x, fs, hz):
 OWN_DECODE_TEXT = "VVV TEST"
 OWN_DECODE_WPM = 20      # the X6100's factory base keys 25-28 WPM with marks run together ('VVEA', 2026-11-27)
 
+# What a CW over keyed, read from the sender's own clean sidetone by its marks' and gaps' lengths (no decoder): the
+# X6100's factory base keys TCI CW wrongly now and then (its own overs 11-27/28: 'VVEA TEST', 'VVV TEAT', 'VKV TEI T'
+# for 'VVV TEST', its dits 42 ms with 78 ms gaps at 20 WPM), so its decoder is judged against what went out
+import numpy as np                  # noqa: E402
+
+MORSE = {".-": "A", "-...": "B", "-.-.": "C", "-..": "D", ".": "E", "..-.": "F", "--.": "G", "....": "H", "..": "I",
+         ".---": "J", "-.-": "K", ".-..": "L", "--": "M", "-.": "N", "---": "O", ".--.": "P", "--.-": "Q", ".-.": "R",
+         "...": "S", "-": "T", "..-": "U", "...-": "V", ".--": "W", "-..-": "X", "-.--": "Y", "--..": "Z",
+         ".----": "1", "..---": "2", "...--": "3", "....-": "4", ".....": "5", "-....": "6", "--...": "7",
+         "---..": "8", "----.": "9", "-----": "0", "-..-.": "/", "..--..": "?", ".-.-.": "<AR>"}
+
+
+def keyed_text(x, fs=24000, lo=300, hi=1100):
+    """(text, unit_ms, marks, gaps) of the over in x (floats): the tone's pitch the strongest in lo-hi, its envelope
+    in 2 ms steps (10 ms average), a mark where it is within 6 dB of its top; the unit the median of the marks and
+    gaps under 2.2 times the shortest's cluster"""
+    x = np.asarray(x, float)
+    if len(x) < fs // 4:
+        return "", None, [], []
+    X = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    f = np.arange(len(X)) * fs / len(x)
+    m = (f >= lo) & (f <= hi)
+    pitch = float(f[m][np.argmax(X[m])])
+    t = np.arange(len(x)) / fs
+    y = x * np.exp(-2j * np.pi * pitch * t)
+    step = fs // 500
+    env = np.abs(np.convolve(y, np.ones(fs // 100) / (fs // 100), "same"))[::step]
+    db = 20 * np.log10(env + 1e-9)
+    on = db > np.percentile(db, 99) - 6
+    runs, i = [], 0
+    while i < len(on):
+        j = i
+        while j < len(on) and on[j] == on[i]:
+            j += 1
+        runs.append((bool(on[i]), (j - i) * 2))
+        i = j
+    while runs and not runs[0][0]:
+        runs.pop(0)
+    while runs and not runs[-1][0]:
+        runs.pop()
+    marks = [d for s, d in runs if s]
+    gaps = [d for s, d in runs if not s]
+    if not marks:
+        return "", None, marks, gaps
+    short = min(marks + gaps)
+    unit = float(np.median([d for d in marks + gaps if d < 2.2 * max(short, 20)]))
+    out, sym = [], ""
+    for s, d in runs:
+        if s:
+            sym += "-" if d > 2 * unit else "."
+        elif d > 2 * unit:
+            out.append(MORSE.get(sym, "*"))
+            sym = ""
+            if d > 5 * unit:
+                out.append(" ")
+    out.append(MORSE.get(sym, "*"))
+    return "".join(out).strip(), unit, marks, gaps
+
 
 def _encoder_overs(r):
     """How many overs r's GUI keyer has said it keyed since its start ('cw_encoder: N key edges' in its log)"""
@@ -956,12 +1014,27 @@ def t_cw_own_decode(o, s, l):
                 (np.clip(seg, -1, 1) * 32767).astype("<i2").tofile(path)
                 res["audio"] = path
                 res["peak_dbfs"] = round(20 * math.log10(float(np.max(np.abs(seg))) + 1e-9), 1)
-        if OWN_DECODE_TEXT not in text:
-            return False, f"{s}'s own decoder read its {OWN_DECODE_TEXT!r} (KEY Train, {OWN_DECODE_WPM} WPM, VOL " \
-                          f"{res['vol'].get(s)}) as {text!r}; its own audio of it peaked at " \
-                          f"{res.get('peak_dbfs')} dBFS", res
-        return True, f"{s}'s own decoder read {text!r} from the first word (KEY Train, {OWN_DECODE_WPM} WPM, VOL " \
-                     f"{res['vol'].get(s)}; its own audio peaked at {res.get('peak_dbfs')} dBFS)", res
+        # what went out, read from the over's sidetone itself: the decoder is judged against that; the base's own
+        # slips said (a reading with no clean unit, or a place that is no character, falls back on what was sent)
+        keyed = ""
+        if res.get("audio") and len(seg):
+            keyed, unit, _, _ = keyed_text(seg)
+            res["keyed"], res["unit_ms"] = keyed, unit
+            if not unit or unit < 25 or "*" in keyed:
+                keyed = ""
+        want = keyed or OWN_DECODE_TEXT
+        slip = f"; its base keyed {keyed!r} for {OWN_DECODE_TEXT!r} (the base's timing, read off its sidetone)" \
+            if keyed and keyed != OWN_DECODE_TEXT else ""
+        # from the first word: what was keyed starts the decoder's text; a character after the over (the base's
+        # receive audio coming back: 'VVV TEST B', 11-28) is said, not failed, as the test took it before
+        got = " ".join(text.split())
+        if not got.startswith(want):
+            return False, f"{s}'s own decoder read {text!r}, its keying was {want!r} (KEY Train, {OWN_DECODE_WPM} " \
+                          f"WPM, VOL {res['vol'].get(s)}; its own audio peaked at {res.get('peak_dbfs')} dBFS){slip}", res
+        after = got[len(want):].strip()
+        return True, f"{s}'s own decoder read {text!r}, as keyed, from the first word (KEY Train, {OWN_DECODE_WPM} " \
+                     f"WPM, VOL {res['vol'].get(s)}; its own audio peaked at {res.get('peak_dbfs')} dBFS){slip}" + \
+            (f"; {after!r} after the over" if after else ""), res
     except Refused as e:
         return False, str(e), res
     finally:
@@ -1501,14 +1574,6 @@ def t_qrss3(o, s, l):
         if mid is not None:
             _cw_msg_del(S, mid)
         home(o, S)
-
-
-def t_qrss3_key_safety(o, s, l):
-    """QRSS3's key-safety on a crash (the GUI killed mid-dash: the key let go at once) needs the owner's word: killing
-    the GUI on the air is the owner's to allow (features.json). Refused without ~/.config/x6x00-bench/owner_ok_qrss_kill"""
-    if not os.path.exists(os.path.join(bench.STATE, "owner_ok_qrss_kill")):
-        raise Refused("needs the owner's word: a GUI killed mid-dash on the air (owner_ok_qrss_kill not there)")
-    return None, "the owner's word is there; the kill test itself is not written yet", {}
 
 
 # ---- the test beacon (the Bands app and Field Ops' BANDS: dialog_field_test_beacon), Field Ops' CQ ----
@@ -2569,14 +2634,6 @@ def t_js8_look(o, s, l):
         return False, str(e), res
 
 
-def t_js8_time_sync(o, s, l):
-    """Time Sync needs l's clock 1 s off with NTP stopped (then put back): the owner's word first (the radios' clock
-    and NTP; gpsd is fed from them). Refused without ~/.config/x6x00-bench/owner_ok_clock"""
-    if not os.path.exists(os.path.join(bench.STATE, "owner_ok_clock")):
-        raise Refused("needs the owner's word: a radio's clock set 1 s off with NTP stopped (owner_ok_clock)")
-    return None, "the owner's word is there; the clock test itself is not written yet", {}
-
-
 def _same_dial(o, S, L, app):
     """Both apps opened where their memory (/mnt/app_freqs) says, which an app holds (the remote's set freq refused
     under it): on one dial, else Refused; the power set"""
@@ -2941,17 +2998,6 @@ def t_psk_look(o, s, l):
 
 
 # ---- RADE: a recorded over (the hand-mic session's) sent by s's RADE app, decoded by l ----
-
-def t_rade_rx(o, s, l):
-    """RADE V1: s's RADE app sends its recorded over (Rec from the hand mic: the owner's hand-mic session makes one)
-    at its own power; l's RADE shows Sync, SNR and 'last over <call>' (picture), its TCI audio is speech. Refused
-    without a recording on s"""
-    S = o.r[s]
-    have = ssh(S.host, "ls /mnt/rade/*.raw /mnt/rade/*.wav /tmp/rade_over* 2>/dev/null | head -1").strip()
-    if not have:
-        raise Refused(f"{s} has no recorded RADE over: the hand-mic session (Rec) first")
-    return None, f"a recording is there ({have}); the RADE send/decode steps are not written yet", {"file": have}
-
 
 # ---- TX settings: the transverter's limit, the 0 W warning, AGC, CESSB, Moni, the mic, the TX panel ----
 
@@ -3576,14 +3622,6 @@ def t_walkie(o, s, l):
         home(o, S)
 
 
-def t_walkie_atu(o, s, l):
-    """Walkie Talkie's ATU held tunes: the radio's own tuner keys the base's own carrier, which PWR does not hold (over
-    the owner's 1 W on the cable): the owner's word first. Refused without ~/.config/x6x00-bench/owner_ok_atu_tune"""
-    if not os.path.exists(os.path.join(bench.STATE, "owner_ok_atu_tune")):
-        raise Refused("needs the owner's word: the ATU's tune is the base's own carrier, over 1 W (owner_ok_atu_tune)")
-    return None, "the word is there; the tune steps themselves are not written yet", {}
-
-
 G_LAMP_SETTLE_S = 1.0     # the listener's lamp lit this soon into the over (its meter and audio smoothed)
 G_LAMP_QUIET_S = 3.0      # and dark again this soon after it (the hiss after an FM over read SIGNAL for long, 11-26)
 
@@ -3772,14 +3810,6 @@ def t_scancfg_priority(o, s, l):
         except Exception as e:  # noqa: BLE001
             o.st.ev(f"{l}: SCAN CFG not put back: {e}", "bad")
         home(o, L)
-
-
-def t_iradio_tx(o, s, l):
-    """Internet radio stops the moment the radio transmits (its player ends, the header Stopped) and does not resume:
-    needs the internet (the owner's OK for the read-only internet session: owner_ok_internet)"""
-    if not os.path.exists(os.path.join(bench.STATE, "owner_ok_internet")):
-        raise Refused("needs the owner's OK for the internet apps (owner_ok_internet)")
-    return None, "the OK is there; the player steps are not written yet", {}
 
 
 # ---- MSG > Voice: a message played on the air, refused out of the bands ----
@@ -4410,14 +4440,6 @@ def t_panel_ptt(o, s, l):
         home(o, S)
 
 
-def t_panel_3min(o, s, l):
-    """Three minutes on the air at most whatever happens: a 3-minute key-down at 0.1 W is past the Watch's 16 s, the
-    owner's word first (owner_ok_3min)"""
-    if not os.path.exists(os.path.join(bench.STATE, "owner_ok_3min")):
-        raise Refused("needs the owner's word: a 3-minute key-down at 0.1 W into the pads (owner_ok_3min)")
-    return None, "the word is there; the long key test itself is not written yet", {}
-
-
 # ---- PSK Reporter: its report caught on the radio itself ----
 
 PSKR_HOST = "report.pskreporter.info"
@@ -4832,13 +4854,6 @@ SINGLES = [
     ("long-press-busy x6200", t_long_press_busy, 30, ("B", "A"), "AB held 1.5 s on the air is a long press"),
     ("a-tx-rows x6100", t_a_tx_rows, 30, ("A", "B"), "A's on-air rows through a 5 s over and none after, counted"),
     ("a-tx-rows x6200", t_a_tx_rows, 30, ("B", "A"), "A's on-air rows through a 5 s over and none after, counted"),
-    ("qrss3-key-safety", t_qrss3_key_safety, 30, ("B", "A"), "QRSS3's key let go on a crash (the owner's word)"),
-    ("js8-time-sync", t_js8_time_sync, 30, ("A", "B"), "JS8's Time Sync with a clock 1 s off (the owner's word)"),
-    ("iradio-tx", t_iradio_tx, 30, ("A", "B"), "Internet radio stops on TX (the owner's OK for the internet)"),
-    ("walkie-atu", t_walkie_atu, 30, ("A", "B"), "Walkie Talkie's ATU held tunes (the base's own carrier: the "
-     "owner's word)"),
-    ("rade-rx x6100>x6200", t_rade_rx, 60, ("A", "B"), "RADE: a recorded over decoded (the hand-mic session's)"),
-    ("panel-3min", t_panel_3min, 200, ("A", "B"), "three minutes on the air at most (the owner's word)"),
     ("field-update-lists x6100", t_field_update, 300, ("A", "B"), "Field Ops' Update list through the web page: "
      "the ten lists downloaded, counted, nothing left behind"),
     ("field-update-lists x6200", t_field_update, 300, ("B", "A"), "Field Ops' Update list through the web page: "
