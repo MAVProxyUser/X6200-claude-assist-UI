@@ -437,6 +437,13 @@ def main():
     h2 = bench.Radio("simC", {"host": "127.0.0.1", "port": sim.port}, True)
     why = refused(h2.take_control)
     check(why is not None and "local" in why, f"a test's own take refused too ({why})")
+    bench.TAKE_FROM_OPERATOR = True         # but in the orc's runs taken from them (the owner, 2026-11-28)
+    try:
+        why = refused(h2.take_control)
+        check(why is None and h2.ctl_mine and not sim.operator,
+              f"in the orc's run control is taken from the operator ({why or h2.ctl_who})")
+    finally:
+        bench.TAKE_FROM_OPERATOR = False
     h2.close()
     sim.operator = False                    # the operator let it go: bench.py restore puts it back
     sim.send("ctl none 0")

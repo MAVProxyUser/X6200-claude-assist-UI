@@ -1,6 +1,6 @@
 # The bench harness
 
-**The radios are tested through the orchestrator: [ORCH.md](ORCH.md)** (`orch.py`, its console at
+**The radios are tested through the orc, the two-radio orchestrator: [ORC.md](ORC.md)** (`orch.py`, its console at
 http://127.0.0.1:8765/, every test, the scripts it uses, the files it keeps). What follows is the harness underneath
 it (bench.py: the gates, the Watch, the radios through their remotes) and the earlier tools.
 

@@ -546,6 +546,15 @@ def _stays(r, hz, secs):
     return True
 
 
+def _a_lock_on(r, f):
+    """A's MFK pushed with the dial set to f (its picture given 2.5 s first): the lock's frequency, or None"""
+    r.send(f"set freq {f}")
+    _until(r, lambda st: int(st.get("freq") or 0) == f, 2.0)
+    time.sleep(2.5)                         # the new dial's picture
+    bench.tap(r, "MFK")
+    return int(r.state.get("alock")) if _until(r, lambda st: int(st.get("alock") or 0) != 0, 2.0) else None
+
+
 def _a_place_one(o, n, r, res):
     """sentry-a-place on radio n (the other waits on 14.200 USB, declared apart): True, False, or None when no signal
     in LOCK_TRY gave A a lock (its lock steps not run)"""
@@ -593,18 +602,14 @@ def _a_place_one(o, n, r, res):
     with o.step(f"{n}: a signal for A's MFK to lock on, in a band ({', '.join(f'{x / 1e6:g}' for x in LOCK_TRY)})"
                 ) as s:
         old = [hz for hz, _, _ in ac.log_rows(h)]
+        # a C LOG entry there would only count up (the put-back can't undo that)
+        free = [f for f in LOCK_TRY if cb.tunes(r.name, f) and not any(abs(f - x) < 30000 for x in old)]
         tried = []
-        for f in LOCK_TRY:
-            if not cb.tunes(r.name, f) or any(abs(f - x) < 30000 for x in old):
-                continue                    # a C LOG entry there would only count up (the put-back can't undo that)
-            r.send(f"set freq {f}")
-            _until(r, lambda st, f=f: int(st.get("freq") or 0) == f, 2.0)
-            time.sleep(2.5)                 # the new dial's picture
-            bench.tap(r, "MFK")
-            got = _until(r, lambda st: int(st.get("alock") or 0) != 0, 2.0)
-            tried.append(f"{f / 1e6:g} {'LOCK ' + str(r.state.get('alock')) if got else 'nothing'}")
+        for f in free:
+            got = _a_lock_on(r, f)
+            tried.append(f"{f / 1e6:g} {'LOCK ' + str(got) if got else 'nothing'}")
             if got:
-                lock_hz, at = int(r.state.get("alock")), f
+                lock_hz, at = got, f
                 break
         out["lock_tries"] = tried
         s.confirm(f"locked on {lock_hz} (the dial set to {at})" if lock_hz else
@@ -624,14 +629,17 @@ def _a_place_one(o, n, r, res):
             raise Refused(f"{n}: the dial set to {away} with A locked on {lock_hz}: the lock let go {let_go} (alock "
                           f"{a['alock']}), the dial stayed {stays}, A's place {a['aplace']}")
         s.confirm(f"the lock let go, the dial stayed on {away}, A's place {a['aplace']}")
-    with o.step(f"{n}: A locked again on {lock_hz}, the VFO turned (MANUAL: the lock held), F1: the lock let go "
-                f"and the band scanned") as s:
-        r.send(f"set freq {at}")
-        _until(r, lambda st: int(st.get("freq") or 0) == at, 2.0)
-        time.sleep(2.5)
-        bench.tap(r, "MFK")
-        if not _until(r, lambda st: int(st.get("alock") or 0) != 0, 2.0):
-            raise Refused(f"{n}: A's MFK did not lock on {lock_hz} again ({_a(r)})")
+    with o.step(f"{n}: A locked again (on {lock_hz}, or another signal if it has gone), the VFO turned (MANUAL: the "
+                f"lock held), F1: the lock let go and the band scanned") as s:
+        again, relock = None, []            # a CB carrier there 13:37 was gone 3 s later (2026-11-28): the others too
+        for f in [at] + [x for x in free if x != at]:
+            again = _a_lock_on(r, f)
+            relock.append(f"{f / 1e6:g} {'LOCK ' + str(again) if again else 'nothing'}")
+            if again:
+                break
+        out["relock"] = relock
+        if not again:
+            raise Refused(f"{n}: A's MFK found no signal to lock on again ({'; '.join(relock)}; {_a(r)})")
         r.send("knob main 1")               # by hand: MANUAL, the lock held (the case the scan waited behind)
         held = _until(r, lambda st: int(st.get("aheld") or 0) == 1, 2.0)
         here = int(r.state.get("freq") or 0)
@@ -645,7 +653,8 @@ def _a_place_one(o, n, r, res):
         if not (held and let_go and on == 2 and hopped and off == 0):
             raise Refused(f"{n}: locked on {lock_hz}, the VFO: held {held}; F1: the lock let go {let_go}, routine {on}, "
                           f"the dial moved on {hopped}; F1 again: routine {off}")
-        s.confirm(f"held {held}; F1: the lock let go, routine 2, the dial moved on from {here}; F1 again: off")
+        s.confirm(f"locked on {again}; held {held}; F1: the lock let go, routine 2, the dial moved on from {here}; "
+                  f"F1 again: off")
     return True
 
 
@@ -699,6 +708,9 @@ def t_sentry_a_place(o):
                 if not back:
                     ok = False
                     said.append(f"{n}: C LOG not put back ({'; '.join(cl)})")
+                # alike with the other again before the declaration ends: the X6100 left on its quiet 41.75 MHz read
+                # OUT OF SYNC while the X6200's part began (2026-11-28)
+                bench.ensure(r, {"freq": 14200000, "mode": 2})
             finally:
                 o.changing -= 1
     oa.home_both(o)

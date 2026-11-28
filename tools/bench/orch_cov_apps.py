@@ -5249,6 +5249,7 @@ def t_control_local_log(o):
     from the claim this test made, on each radio"""
     res = {}
     o.changing += 1                     # control at 'local' on purpose here: this test's own, taken back below
+    o.own_local += 1                    # and not the operator's: the orc's guard does not take it back meanwhile
     try:
         with o.step("both on page A, 14.200 MHz USB"):
             page_both(o, "A")
@@ -5318,7 +5319,53 @@ def t_control_local_log(o):
         return False, str(e), res
     finally:
         o.changing -= 1
+        o.own_local -= 1
         home_both(o)
+
+
+def t_orc_takes_back(o):
+    """The orc's run takes control back from the radio's operator and runs the test again (the owner, 2026-11-28: "any
+    time you think you need to take control from the operator ... just take it. restart the test"). Its first try: on
+    each radio a VOL detent at the radio (its own input device, as control-local-log, but not marked the test's own):
+    control goes to the radio's operator, the orc's guard takes it back within 8 s and names the VOL knob; the claims
+    left for the orc, which runs this test again. That try finds itself run again for both claims (o.reruns) and makes
+    none. The volume put back by the remote (a detent back would be a claim of its own)"""
+    reruns = list(getattr(o, "reruns", None) or [])
+    if reruns:
+        hit = reruns[-1]
+        miss = [n for n in (H.A, H.B) if f"{n}: control taken at the radio (the VOL knob)" not in hit]
+        if miss:
+            return False, f"run again, but its first try's claims at {', '.join(miss)} not named: {hit[:300]}", \
+                {"reruns": reruns}
+        return True, f"both claims at the radio taken back and the test run again: {hit[:300]}", {"reruns": reruns}
+    res = {}
+    for n in (H.A, H.B):
+        r, out = o.r[n], {}
+        res[n] = out
+        with o.step(f"{n}: the bench holds control; a VOL detent at the radio: control to its operator, the orc takes "
+                    f"it back") as st:
+            r.take_control()
+            v0 = int(r.state.get("vol") or 0)
+            k0 = len(o.operator)
+            time.sleep(0.5)                 # clear of the remote's last injection (150 ms: control_owner.c)
+            ssh(r, _vol_detent_sh(+1), 10)
+            t0 = time.time()
+            while time.time() - t0 < 8 and not (len(o.operator) > k0 and r.ctl_mine):
+                time.sleep(0.2)
+            out.update(hits=o.operator[k0:], back=r.ctl_mine, secs=round(time.time() - t0, 1))
+            try:
+                bench.ensure(r, {"vol": v0})
+            except Refused as e:
+                o.st.ev(f"{n}: the volume not put back after the VOL detent: {e}", "bad")
+            if not (len(o.operator) > k0 and out["back"]):
+                raise Refused(f"{n}: the VOL detent at the radio: the orc's claims {o.operator[k0:]}, control "
+                              f"{r.ctl_who} (mine {r.ctl_mine}) after 8 s")
+            if "(the VOL knob)" not in o.operator[k0]:
+                raise Refused(f"{n}: taken back, but the claim not named the VOL knob: {o.operator[k0]}")
+            st.confirm(f"{o.operator[k0]}; taken back in {out['secs']} s")
+    # this try's word stands only if the orc does not run the test again: then it is the fail
+    return False, f"first try: both claims taken back ({'; '.join(o.operator)}); a fail only if the orc does not run " \
+        f"the test again", res
 
 
 # ---- what each test covers, its rows ----
@@ -5326,6 +5373,7 @@ def t_control_local_log(o):
 COVERS = {
     "sentry-vol-line": ([], ["sentry-vol-line"]),
     "control-local-log": (["control-local-takes-back"], []),
+    "orc-takes-back": ([], ["control-local-takes-back"]),
     "sentry-title-tags": (["sentry-title-remote-tags"], ["sentry-title-battery", "temp-on-screen"]),
     "bands-app": (["bands-app-open", "bands-use-band"], []),
     "timesig-f2": (["timesig-f2-set-clock"], []),
@@ -5399,6 +5447,9 @@ ROWS = [
      "0, 1, 0"),
     ("control-local-log", t_control_local_log, 40, "a VOL detent at each radio (its own input device) takes control "
      "from the bench's remote, and the GUI's log names the VOL knob, the holder before and the remote's last key"),
+    ("orc-takes-back", t_orc_takes_back, 120, "a VOL detent at each radio (the operator's claim, not the test's own): "
+     "the orc's guard takes control back within 8 s naming the VOL knob, and runs the test again (it finds itself run "
+     "again for both claims)"),
     ("timesig-f2", t_timesig, 40, "Time Signal's F2 Set clock: Auto, Off, Auto again, as the button reads"),
     ("channels-api", t_channels_web, 60, "the Memories API: a stale Delete refused, Delete and Undo at its place, a "
      "Save of the frequency alone keeps a 40-byte name and an extra key (the files put back)"),

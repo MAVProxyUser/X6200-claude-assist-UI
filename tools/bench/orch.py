@@ -52,6 +52,8 @@ GUARD_POLL_S = 0.2          # the sync guard's look at both radios
 TRAIL_S = 20.0             # with a violation, both radios' dial, mode, page and app over this long before it
 GUARD_S = 0.6               # a difference lasting this long outside a change: a violation
 STALE_S = 3.0               # no word from a radio this long: its GUI down (planned or not), said on its card
+OPERATOR_RERUNS = 3         # a test the operator's input touched (control taken back from them) runs again, this often
+                            # at most; after that its last result stands, each touch said with it
 SQL_HOLD = 0                # the squelch every test holds: open. The base mutes the received audio while it is closed
                             # (speaker, decoders, TCI; not the spectrum), and the owner, 2026-11-24: "that is all I
                             # care about is signal. I don't want wrong squelch to prevent reception" (10 kept AM audio
@@ -249,7 +251,7 @@ class Status:
 # ---- The console ----
 
 PAGE = """<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Bench console</title><style>
+<title>Orc console</title><style>
 :root{--bg:#0b0b0b;--panel:#161616;--line:#2a2a2a;--ink:#e8e2d0;--dim:#8b8676;--amb:#f2b440;--ok:#5ec27a;--bad:#ff5d5d;--look:#e8c14a}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 ui-monospace,Menlo,Consolas,monospace}
 header{display:flex;flex-wrap:wrap;gap:16px;align-items:baseline;padding:12px 16px;border-bottom:1px solid var(--line)}
@@ -274,7 +276,7 @@ th{color:var(--dim);font-weight:normal}.PASS{color:var(--ok)}.FAIL{color:var(--b
 .jb{font-size:13px;padding:5px 12px;margin:0 6px 0 0}.jb.ok{background:#1d4a2a}.jb.bad{background:#5a1d1d}summary{cursor:pointer;color:var(--dim)}
 .ev .cmd{color:#7d8aa0}.ev .conf{color:#9fd3b0}.ev .radio{color:#d9a35a}label{color:var(--dim);font-size:12px;margin-right:10px}
 </style></head><body>
-<header><h1>Two-radio bench</h1><span id="phase"></span><span id="counts" class="muted"></span><span id="clock" class="muted"></span></header>
+<header><h1>The orc: two-radio bench</h1><span id="phase"></span><span id="counts" class="muted"></span><span id="clock" class="muted"></span></header>
 <main>
 <section class="wide"><h2>Radios</h2><div id="sync"></div><div class="radios" id="radios" style="margin-top:8px"></div></section>
 <section class="wide"><h2>Now</h2><div id="now"></div><div class="bar"><div id="prog" style="width:0"></div></div></section>
@@ -655,7 +657,7 @@ RUN_NAME_RE = re.compile(r"^\d{8}-\d{6}-orch$")
 RUN_FILE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".wav": "audio/wav", ".mp3": "audio/mpeg",
                   ".json": "application/json", ".txt": "text/plain; charset=utf-8", ".log": "text/plain; charset=utf-8",
                   ".raw": "application/octet-stream", ".csv": "text/plain; charset=utf-8"}
-RAW_RATE = 24000            # the runs' .raw files: TCI audio, 24 kHz int16 mono (ORCH.md)
+RAW_RATE = 24000            # the runs' .raw files: TCI audio, 24 kHz int16 mono (ORC.md)
 
 
 def detail(name):
@@ -883,19 +885,20 @@ class Orch:
     def __init__(self, status):
         self.st, self.c = status, bench.conf()
         self.r = {}
+        bench.TAKE_FROM_OPERATOR = True     # the run takes control from the radio's operator (the owner, 2026-11-28)
         for n in (A, B):
             self.r[n] = bench.Radio(n, self.c["radios"][n], True)
             t0 = time.time()
-            while True:                     # only when free or the bench's own (bench.Radio.take_control): someone
-                try:                        # at the radio keeps it; the run waits for them, said on the console
+            while True:                     # taken from whoever has it; refused only while the radio is on the air
+                try:
                     self.r[n].take_control()
                     break
                 except Refused as e:
                     if time.time() - t0 > 900:
                         raise
                     if int(time.time() - t0) % 60 < 5:
-                        status.ev(f"waiting for {n}'s operator to let go of control ({e})", "radio")
-                    status.phase = f"waiting: {n}'s control is at the radio"
+                        status.ev(f"waiting for {n}'s control ({e})", "radio")
+                    status.phase = f"waiting: {n}'s control"
                     time.sleep(5)
         for n, r in self.r.items():
             self._log_sends(n, r)
@@ -915,6 +918,12 @@ class Orch:
         self.restore_calls = set()          # the radios given a test call this run (test_calls)
         self.changing = 0                   # changes to both under way: the guard looks away meanwhile
         self.violation = None               # this test's first sync violation
+        self.operator = []                  # this try's control claims by the radio's operator (or another browser),
+                                            # each taken back at once: the test runs again (OPERATOR_RERUNS)
+        self.own_local = 0                  # a test's own claim at the radio under way (control-local-log): not theirs
+        self.reruns = []                    # this test's tries run again after the operator's input (the run loop's)
+        self._taking = set()                # the radios whose control is being taken back now
+        self._took_at = {}                  # name: when the guard last took it back
 
         self._diff_since = None
         self._trail = collections.deque(maxlen=int(TRAIL_S / GUARD_POLL_S))   # both radios' last TRAIL_S, said with a
@@ -962,6 +971,58 @@ class Orch:
             what = f"{n}: its GUI RESTARTED by itself (process {a_} -> {b_}): a crash"
             self.st.ev(what, "bad")
             self.trouble = what
+
+    def _take_back(self, n, who):
+        """n's control, claimed by the radio's operator (or another browser) during the run, taken back now (the owner,
+        2026-11-28: "just take it"); what made the claim read from the GUI's log, kept for the test running (it runs
+        again when it ends)"""
+        r = self.r[n]
+        try:
+            what = ""
+            if who == "local":
+                try:
+                    line = bench.ssh(r.host, "grep 'control: to the radio' /tmp/x6100_log.txt | tail -1",
+                                     timeout=10).strip()
+                    m = re.search(r"\(([^)]*)\), from", line)
+                    what = m.group(1) if m else ""
+                except Exception:       # the claim is taken back whatever the log says
+                    pass
+            with self.st.lock:
+                test = self.st.tests[self.st.cur]["name"] if self.st.cur is not None else None
+            hit = f"{n}: control taken {'at the radio' if who == 'local' else 'by ' + who}" + \
+                  (f" ({what})" if what else "")
+            if test:
+                self.operator.append(hit)
+            got = None
+            for _ in range(30):             # refused only while the radio is on the air
+                try:
+                    r.take_control(force=True)
+                    got = True
+                    break
+                except (Refused, OSError) as e:
+                    got = e
+                    time.sleep(1)
+            self.st.ev(f"OPERATOR: {hit}" + (f" during {test}" if test else "") +
+                       (": taken back" if got is True else f": NOT taken back ({got})") +
+                       ("; the test runs again when it ends" if test else ""), "bad")
+        finally:
+            self._taking.discard(n)
+
+    def settle_operator(self, quiet_s=10, limit_s=120):
+        """After the operator's input: control with the bench on both, and quiet_s without a new claim (up to limit_s),
+        before the test runs again"""
+        t0 = last = time.time()
+        while time.time() - t0 < limit_s:
+            if any(bench.foreign_control(r.ctl_who) or not r.ctl_mine for r in self.r.values()):
+                last = time.time()
+                for r in self.r.values():
+                    try:
+                        r.take_control(force=True)
+                    except (Refused, OSError):
+                        pass
+            elif time.time() - last >= quiet_s:
+                return
+            time.sleep(0.5)
 
     def hold(self):
         """A PTT press's own number (the remote's lease: each press a new, higher one, its renewals the same; a number
@@ -1048,6 +1109,13 @@ class Orch:
                     self._tx[n] = bool(r.tx)
                     self.st.ev(f"<- {n} {'ON THE AIR' if r.tx else 'off the air'} ({r.state.get('freq')} Hz mode "
                                f"{r.state.get('mode')}, {r.state.get('pwr')} W set)", "radio")
+            for n, r in self.r.items():             # control taken at the radio (or by another browser) while the orc
+                who = r.ctl_who                     # runs: taken back at once, the test it touched run again
+                if (bench.foreign_control(who) and not self.own_local and n not in self._taking
+                        and now - self._took_at.get(n, 0) >= 2):
+                    self._taking.add(n)
+                    self._took_at[n] = now
+                    threading.Thread(target=self._take_back, args=(n, who), daemon=True).start()
             for n, r in self.r.items():             # what each radio answered as an error
                 errs = list(r.errs)
                 for e in errs[self._errs.get(n, 0):]:
@@ -7840,8 +7908,12 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
                 t0 = time.time()
                 gate = sends_gate(o, t)
                 first = None
-                for attempt in (0, 1):
+                reruns = []                     # the tries the operator's input touched, each said with the result
+                stall_retried = False
+                while True:
                     o.stalls = []
+                    o.operator = []
+                    o.reruns = list(reruns)     # a test may read why it runs again (orc-takes-back)
                     if gate:                    # the owner's word on the cable lapsed: not run, never a fail
                         ok, says, data = None, f"not run: {gate}", {}
                         break
@@ -7859,7 +7931,21 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
                     # process): the test once more, the first try's words kept. A GUI that restarted is a crash: no
                     # retry (o.trouble says it)
                     stalled = o.stalls or ("NO WORD for" in (says or "") and "RESTARTED" not in (says or ""))
-                    if attempt == 0 and ok is False and stalled:
+                    # The radio's operator (or another browser) took control during it: taken back at once by the
+                    # guard (_take_back), the test from the start, whatever it found (the owner, 2026-11-28: "restart
+                    # the test after taking control or any failed test that was altered by user input")
+                    if o.operator and len(reruns) < OPERATOR_RERUNS:
+                        word = "PASS" if ok is True else "LOOK" if ok is None else "FAIL"
+                        reruns.append(f"{'; '.join(o.operator)}: {word} ({str(says)[:300]})")
+                        st.ev(f"RERUN {t.name}: the operator's input during it ({'; '.join(o.operator)}): control "
+                              f"taken back, the test from the start ({len(reruns)} of {OPERATOR_RERUNS})", "bad")
+                        o.settle_operator()
+                        o.ready()
+                        o.violation = None
+                        o.trouble = None
+                        continue
+                    if not stall_retried and ok is False and stalled:
+                        stall_retried = True
                         first = says
                         st.ev(f"RETRY {t.name}: a radio's link stalled during it ({o.stalls or 'NO WORD'}): once "
                               f"more", "bad")
@@ -7875,6 +7961,9 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
                 if first is not None:
                     says = f"{says} (its first try, cut by a link stall: {first[:1500]})"   # 300 hid air olivia's
                                                                                            # rows (2026-11-26)
+                if reruns:
+                    says = f"{says} (run again after the operator's input: " + " | ".join(reruns) + \
+                           (f"; touched again on its last try: {'; '.join(o.operator)}" if o.operator else "") + ")"
                 # a test that waits on an owner_ok file the owner has not made is NOT RUN, its last real result kept,
                 # as for a lapsed word on the cable: qrss3-key-safety's refusal counted as a FAIL (2026-11-26)
                 if not gate and ok is False and str(says).startswith("refused: needs the owner's word"):
@@ -7951,7 +8040,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
     lp = sub.add_parser("list")
-    lp.add_argument("--md", action="store_true", help="the tests as a Markdown table, for ORCH.md (no results)")
+    lp.add_argument("--md", action="store_true", help="the tests as a Markdown table, for ORC.md (no results)")
     rp = sub.add_parser("run")
     rp.add_argument("--only", default="")
     rp.add_argument("--port", type=int, default=8765)

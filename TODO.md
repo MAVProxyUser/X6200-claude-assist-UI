@@ -99,8 +99,11 @@ a scan or the sweep there (A keeps its style, no MANUAL); F1 or SWEEP starting a
 too (a turn of the VFO held it, and the scan waited behind it for good); F1 off keeps it (the OSD says so). The
 remote's state has alock, aheld, aplace. orch sentry-a-place passes its five steps on the X6100 (its body run alone,
 11-28 12:10: the X6200 was off, its battery run down, and orch needs both); found on the way and fixed: a turn of the
-VFO a frame before F1 was taken for an outside set and stopped the scan F1 had started. Open: the X6200's GUI with
-it (built, not installed) and orch sentry-a-place on both. Also in the test now: C LOG read till it has the second push (its file read too soon
+VFO a frame before F1 was taken for an outside set and stopped the scan F1 had started. On both since 11-28 13:31
+(the X6200 back, charged): the orc's sentry-a-place passes, its five steps on each (the X6200's lock steps at 13:41;
+at 13:49 its bands had nothing to lock on, the X6100's did); the step locking again tries the other signals when the
+first has gone (a CB carrier went in 3 s), each radio ends its part on 14.200 USB (the X6100 left on 41.75 read OUT
+OF SYNC). Also in the test now: C LOG read till it has the second push (its file read too soon
 said it once, 3 runs in 4); the styles gone round on suite_cover_b.quiet_hz, the X6100's 41.75 MHz (orch quiet-hz:
 its own 40.9941 MHz stands 14 dB up in its A's view on 41 MHz, counted up in C LOG by every round since 11-24, n=9);
 if SCANNER's A is still on its carrier 10 s after it (11-27 14:19, 11-28 06:01; no spike at the frames' centre on 20
@@ -111,8 +114,7 @@ sender and as listener (11-28 06:26). The birdie skip has no orch test yet (the 
 45 s before or after it: a test needs a birdie put where the bench's carrier is).
 
 Open, mine: air sentry-lock both ways once the X6200's battery is up (SCANNER's go-on now and then stuck: its
-picture says what A was doing); the X6200's GUI with A's place and lock let-go installed, then orch sentry-a-place on
-both; the
+picture says what A was doing); the
 X6200's trainer adds a dit before an answer (WMK for MMK, older than today's changes); the X6100's trainer misreads
 the start of calls (IK 2DCO heard EK 2KCO); the coverage tests' remaining features (in progress).
 
@@ -123,7 +125,7 @@ they were, each item's state brought here when it changed).
 Open, mine to do:
 - **Every test through the orchestrator** (the owner, 11-24: "all tests should ultimately use the same orchestration
   framework", "whittle down the tests to essential testable things, not slop"; and "ensure that your changes have
-  tests, that in turn get run through http://127.0.0.1:8765"): DONE. tools/bench/orch.py has 279 tests (ORCH.md),
+  tests, that in turn get run through http://127.0.0.1:8765"): DONE. tools/bench/orch.py has 279 tests (ORC.md),
   the suite's batches (receive settings, band plan, transverters, TX shift, safety refusals, TCI and rigctl, the web
   pages, the system checks, the air groups) inside it. Their latest results (2026-11-25 08:30): 271 PASS; 7 LOOK,
   measured and said (the X6200's apps' skirt and FT8 copies, comp-mic x6100, cw-timing x6100 / 1w on Xiegu's factory
@@ -254,7 +256,7 @@ Done 2026-11-25 night (the same asks, continued):
 
 Done 2026-11-24 evening (the owner: "get the over the air test coverage hammered out in full", "EVERY test should use
 the same unified framework to sync the radios or make exceptions for tests so that there is NO deviation"):
-- The one sync framework (bench.sync_pair, bench.apart, transitions; tools/bench/ORCH.md) in every test, and the 11
+- The one sync framework (bench.sync_pair, bench.apart, transitions; tools/bench/ORC.md) in every test, and the 11
   air_a groups that failed under it all pass: finish() is one transition and ends a pair with the idle radio following;
   open_page_both() (G tunes each radio to its own channel); app commands open the follow window (bench.DIAL_CMDS);
   text-log's app peek; split's zoom after its mode change; qsy-out's listener zoom; orch's guard says the 20 s before
@@ -339,6 +341,10 @@ Open, the owner's call or hands:
   voice on B with a powered hub and an SDR; screenshots of every menu (deferred).
 
 Done since 11-21 (details in git and tools/bench/ORCH_FINDINGS.md):
+- **The orc takes control from the operator during its runs** (the owner, 11-28: "just take it. restart the test"):
+  a claim at a radio (or by another browser) is taken back at once, named by what made it, and the test runs again
+  from the start, up to 3 times (tools/bench/ORC.md, was ORCH.md: the owner calls it the orc). orc-takes-back PASSED
+  2026-11-28 13:50 (taken back in 0.4-0.6 s on each radio, the test run again for both claims).
 - **The X6200's TCI power below 1 W** (orch power-steps x6200>x6100): its meter reads high for a second or more after
   each key, and the hold cut the drive on that and kept the cut. Fixed 38430917 (under 1 W the level for 1 W goes out
   scaled, cut only by a clear over); PASSED 2026-11-24 07:36: the X6100 heard 0.2/0.5/1.0 W at -59/-55/-52 dB.

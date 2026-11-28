@@ -140,6 +140,19 @@ def ssh(host, cmd, timeout=60, input=None):
 
 # ---- A radio through its remote ----
 
+# While the orc runs it takes control from the radio's operator whenever it needs it, and the test their input touched
+# runs again (the owner, 2026-11-28: "any time you think you need to take control from the operator cuz a setting
+# changed or whatever, just take it. restart the test"). Outside a run (bench.py, scripts) the operator keeps it
+TAKE_FROM_OPERATOR = False
+
+
+def foreign_control(who):
+    """Control with someone not the bench: the radio's operator (local) or another browser (not a bench- session); a
+    TCI client is the bench's tests' own"""
+    who = who or "none"
+    return who == "local" or (who.startswith("browser ") and not who.startswith("browser bench-"))
+
+
 class Radio:
     def __init__(self, name, rc, want_tx):
         self.name, self.host = name, rc["host"]
@@ -285,11 +298,11 @@ class Radio:
         raise Refused(f"{self.name}: {what} did not come within {timeout:.0f} s"
                       + (f" (the radio said: {self.errs[-1]})" if self.errs else ""))
 
-    def take_control(self):
-        """Control, taken only when it is free or the bench's own: its sessions (browser bench-tx, bench-rx) or a TCI
-        client (the bench's tests' own). The radio's operator (local) or another browser keeps it: Refused, never
-        taken from them (the owner's rule: the operator at the radio has the last word, 2026-11-23; cover_a found
-        put_back taking it back at every test's end)"""
+    def take_control(self, force=None):
+        """Control, taken when it is free or the bench's own: its sessions (browser bench-tx, bench-rx) or a TCI
+        client (the bench's tests' own). From the radio's operator (local) or another browser only with force
+        (TAKE_FROM_OPERATOR, set by the orc for its runs: the owner, 2026-11-28); otherwise Refused, the operator
+        keeps it (the rule before, 2026-11-23)"""
         if self.ctl_mine:
             return
         try:
@@ -297,7 +310,7 @@ class Radio:
         except Refused:
             pass                                            # not said yet: free as far as is known
         who = self.ctl_who or "none"
-        if who == "local" or (who.startswith("browser ") and not who.startswith("browser bench-")):
+        if foreign_control(who) and not (TAKE_FROM_OPERATOR if force is None else force):
             raise Refused(f"{self.name}: control with {who}: not taken (the radio's operator keeps it)")
         self.send("control take")
         self.wait("control", lambda: self.ctl_mine, 10)     # the X6200 took 3-5 s now and then (2026-11-19)
@@ -1095,8 +1108,9 @@ def put_back(r, snap, keep=(), before=None):
     r.stop()
     stop_bench_programs(r)
     if not r.ctl_mine:
-        r.take_control()                # an emergency stop's session, a TCI client had it; the operator: Refused,
-                                        # the radio recorded as not put back (finish puts it back later)
+        r.take_control()                # an emergency stop's session, a TCI client had it; the operator: Refused
+                                        # outside the orc's runs, the radio recorded as not put back (finish puts it
+                                        # back later); in a run taken from them (TAKE_FROM_OPERATOR)
     r.send("banner")
     if not close_apps(r):
         bad["app"] = r.state.get("app") or r.state.get("win")
