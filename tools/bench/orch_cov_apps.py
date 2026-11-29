@@ -180,6 +180,23 @@ def win(r):
     return r.state.get("win") or ""
 
 
+def poll(r, what, cond, secs, every=0.3):
+    """Until cond() holds, looked at here every few tenths: for a condition that asks the radio something (fkeys?,
+    cfg?, focus?), which must never run inside r.wait: its condition runs under r.lock, which the reader needs to hand
+    the answer over, so the ask waits its whole time (2026-11-29: the CHANNELS tests' 'no answer to fkeys?'). A Refused
+    from cond counts as not yet"""
+    end = time.time() + secs
+    while True:
+        try:
+            if cond():
+                return True
+        except Refused:
+            pass
+        if time.time() > end:
+            raise Refused(f"{r.name}: {what} not within {secs:g} s")
+        time.sleep(every)
+
+
 def guard(r, names, what):
     names = (names,) if isinstance(names, str) else tuple(names)
     if not any(win(r).lower().startswith(n.lower()) for n in names):

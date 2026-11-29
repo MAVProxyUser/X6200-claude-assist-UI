@@ -2198,7 +2198,7 @@ def t_birdie_hold(o):
                     oa.press_label(r, r"^Start", ("Birdie Cal",), rest=1.0)
                 with o.step("Birdie Cal's scan on both: to its end, nothing keyed") as st:
                     for n, r in _both(o):
-                        r.wait(f"{n}'s scan under way", lambda r=r: oa.fkey_of(r, r"^Stop") is not None, 6)
+                        oa.poll(r, f"{n}'s scan under way", lambda r=r: oa.fkey_of(r, r"^Stop") is not None, 6)
                     end = time.time() + 900
                     while time.time() < end and any(oa.fkey_of(r, r"^Stop") for r in o.r.values()):
                         time.sleep(5.0)

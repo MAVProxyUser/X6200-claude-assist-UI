@@ -6397,6 +6397,19 @@ def _d_has_add(r):
     return any(oa.flat(t).startswith("Add") for t in oa.fkeys(r)[0])
 
 
+def _d_wait_win(r, secs=5.0):
+    """Until the CHANNELS window is up (its name, or Add among the F keys), polled here: never in r.wait, whose
+    condition runs under r.lock, which the reader needs to hand over fkeys?'s answer (2026-11-29: V/M's step waited out
+    fkeys? on both radios, 'no answer to fkeys?')"""
+    end = time.time() + secs
+    while True:
+        if oa.win(r).lower().startswith("channels") or _d_in_win(r) or _d_has_add(r):
+            return True
+        if time.time() > end:
+            raise Refused(f"{r.name}: the Channels window not up in {secs:.0f} s ({oa.win(r)!r})")
+        time.sleep(0.3)
+
+
 def _d_by_hand(o):
     """Both radios' A taken by hand (a VFO click on page A: the Sentry's AUTO/SEMI lock moves A otherwise)"""
     def one(n, r):
@@ -6460,7 +6473,7 @@ def t_d_channels_open(o):
                     with ws._no_icon_menus(r):
                         ws._group_page(r, "APP", "APP 2:6")
                         ws._press_key_of(r, r"^Channels$")
-                    r.wait("the Channels window", lambda: _d_in_win(r) or _d_has_add(r), 5)
+                    _d_wait_win(r)
                     if not _d_has_add(r):
                         raise Refused(f"{n}: {oa.win(r)!r} without the window's Add")
                     got = oa.win(r)
@@ -6475,7 +6488,7 @@ def t_d_channels_open(o):
             with o.step("the hand mic's V/M on the classic screen of both: the window") as s:
                 def vm(n, r):
                     _d_hkey(r, "VM")
-                    r.wait("the Channels window", lambda: oa.win(r).lower().startswith("channels") or _d_has_add(r), 5)
+                    _d_wait_win(r)
                     got = (oa.win(r), [oa.flat(t) for t in oa.fkeys(r)[0]])
                     _d_close_win(r)
                     return got
@@ -6682,7 +6695,7 @@ def t_d_channels_handmic(o):
                     oc.classic(r)
                     bench.ensure(r, {"freq": 14200000, "mode": 2})
                     _d_hkey(r, "VM")
-                    r.wait("the Channels window", lambda: oa.win(r).lower().startswith("channels") or _d_has_add(r), 5)
+                    _d_wait_win(r)
                     _d_raw(r, "knob mfk -5", rest=0.5)
                     _d_raw(r, "knob mfk 2", rest=0.6)
                     _d_raw(r, "key MFK", rest=0.8)
@@ -6731,7 +6744,7 @@ def t_d_channels_handmic(o):
                     if oa._st(r, "freq") != f0:
                         raise Refused(f"{n}: UP over FT8 moved the dial {f0} -> {oa._st(r, 'freq')}")
                     _d_hkey(r, "VM")
-                    r.wait("the Channels window over FT8", lambda: _d_has_add(r), 5)
+                    oa.poll(r, "the Channels window over FT8", lambda: _d_has_add(r), 5)
                     if oa.fkey_of(r, r"^Close$") == "F1":
                         r.take_control()
                         bench.tap(r, "F1")
@@ -6816,7 +6829,7 @@ def _d_scanner_started(o, r, label):
     time.sleep(0.8)
     head = " ".join(oa.ocr(oa.shot(o, r, label), box=(0, 110, 800, 160), psm=7).split())[:100]
     oa.press(r, "MFK", ("Scanner",), rest=1.0)
-    r.wait("Pause on F3 (scanning)", lambda: oa.flat(oa.fkeys(r)[0][2]) == "Pause", 4)
+    oa.poll(r, "Pause on F3 (scanning)", lambda: oa.flat(oa.fkeys(r)[0][2]) == "Pause", 4)
     seen = [(oa._st(r, "freq"), oa._st(r, "mode"))]
     oa.press_label(r, r"^Skip$", ("Scanner",), rest=0.3)
     r.wait("Skip: the next one", lambda: oa._st(r, "freq") != seen[0][0], 4)
