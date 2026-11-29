@@ -789,14 +789,22 @@ def t_cluster_app(o):
                         word = "".join(f"[{re.escape(alike.get(ch, ch))}]" for ch in want.upper())
                         # the mode word as the font reads it; else the header line's one "... only - N/M" (the F key
                         # already said which mode: CW read '@W', 11-29)
-                        m = re.search(rf"{word}\s*only\s*-\s*(\d+)\s*/\s*(\d+)", txt, re.I) or \
-                            re.search(r"only\s*-\s*(\d+)\s*/\s*(\d+)", head, re.I)
-                        if not m:
+                        # the header read three ways (its digits misread now and then: 18/126 read 186/126, 11-29);
+                        # the first reading that fits passes, a real mismatch fails them all
+                        reads = [txt, oa.ocr(p, box=LIST_HEAD_BOX, psm=7, scale=4),
+                                 oa.ocr(p, box=LIST_HEAD_BOX, psm=7, stretch=True)]
+                        got = []
+                        for t in reads:
+                            for m in list(re.finditer(rf"{word}\s*only\s*-\s*(\d+)\s*/\s*(\d+)", t, re.I)) or \
+                                    list(re.finditer(r"only\s*-\s*(\d+)\s*/\s*(\d+)", t, re.I)):
+                                got.append((int(m.group(1)), int(m.group(2))))
+                        if not got:
                             raise Refused(f"{n}: no '{want} only - N/M' in the header ({' '.join(txt.split())[:160]!r})")
-                        shown, scope = int(m.group(1)), int(m.group(2))
-                        if shown > scope or (len(L) < 80 and abs(shown - n_list) > 3):
-                            raise Refused(f"{n}: {want} only shows {shown}/{scope}, the list has {n_list} {want} spots "
-                                          f"on {band}")
+                        fits = [(a, b) for a, b in got if a <= b and (len(L) >= 80 or abs(a - n_list) <= 3)]
+                        if not fits:
+                            raise Refused(f"{n}: {want} only shows {got[:4]} (N/M as read), the list has {n_list} "
+                                          f"{want} spots on {band}")
+                        shown, scope = fits[0]
                         out[want] = f"{shown}/{scope} (list {n_list})"
                     return out
                 res["mode_view"] = oa.each(o, view, wait=90)
