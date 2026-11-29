@@ -63,7 +63,8 @@
  *  S-METER's Measure as its button, "smc put PRE,ATT,RFG" sets its three figures, "smc?" answers "smc RUN PRE ATT RFG
  *  NOTE" (the bench's front-end check: it measures, checks and puts back what it found). "his?" answers what MSG > CW's
  *  {HIS} would send now: 'his {"call":..,"chars":..,"shown":..}' (the decoder panel's text length, the panel shown).
- *  "focus?" answers what the MFK's focus is on: 'focus {"kind":..,"edit":0|1,"text":..}' (focus_follow).
+ *  "focus?" answers what the MFK's focus is on: 'focus {"kind":..,"edit":0|1,"text":..,"row":..}' (focus_follow; row:
+ *  the label of the grid row it is in, a Settings row's name).
  *  "fkeys?" answers what F1-F5 show now: 'fkeys {"hid":0,"t":[TEXT x5],"m":[N x5]}' (each as the code gives it,
  *  its line break a space, "" for none; m: 1 marked, 2 greyed; hid: the buttons hidden), so a test sees an
  *  app's page before it presses a key. "ghostnet?" answers the Sentry F's GHOSTNET page as drawn ('ghostnet {"open":1,
@@ -1488,6 +1489,10 @@ static bool            focus_edit;
  * where the bench's OCR could not find "Cluster order" in 40 turns (2026-11-29) */
 static char            mfk_txt[96];
 static bool            mfk_edit;
+/* and the name of the row the focus is on: a Settings row's label (column 0 of the grid row its control is in, a
+ * switch or a slider having no text of its own: the walks' OCR read 'Daily base check's switch as 'C ___ | CS AL',
+ * 2026-11-29) */
+static char            focus_row[96];
 
 static size_t json_str(char *out, size_t n, const char *s) {
     size_t k = 0;
@@ -3187,13 +3192,16 @@ static void handle_text(client_t *c, char *text) {
         return;
     }
     if (!strcmp(text, "focus?")) {          /* what the MFK's focus is on (the bench's): reading touches nothing */
-        char out[sizeof(focus_txt) * 6 + 64], tj[sizeof(focus_txt) * 6 + 8];
+        char out[sizeof(focus_txt) * 6 + sizeof(focus_row) * 6 + 80], tj[sizeof(focus_txt) * 6 + 8],
+            rj[sizeof(focus_row) * 6 + 8];
 
         if (!allowed(c, ROLE_OPERATE, false))
             return;
         pthread_mutex_lock(&focus_mux);
         json_str(tj, sizeof(tj), focus_txt);
-        snprintf(out, sizeof(out), "focus {\"kind\":\"%s\",\"edit\":%d,\"text\":%s}", focus_kind, focus_edit, tj);
+        json_str(rj, sizeof(rj), focus_row);
+        snprintf(out, sizeof(out), "focus {\"kind\":\"%s\",\"edit\":%d,\"text\":%s,\"row\":%s}", focus_kind,
+                 focus_edit, tj, rj);
         pthread_mutex_unlock(&focus_mux);
         client_text(c, out);
         return;
@@ -4140,6 +4148,30 @@ static size_t obj_texts(lv_obj_t *o, char *out, size_t n, size_t k, int depth, c
     return k;
 }
 
+/* The label in column 0 of the grid row that f (or the cell holding it, three levels up at most) is in, "" when f is
+ * in no grid */
+static void row_label(lv_obj_t *f, char *out, size_t n) {
+    out[0] = 0;
+    for (int up = 0; f && up < 3; up++, f = lv_obj_get_parent(f)) {
+        lv_obj_t *p = lv_obj_get_parent(f);
+
+        if (!p || lv_obj_get_style_layout(p, 0) != LV_LAYOUT_GRID)
+            continue;
+        lv_coord_t row = lv_obj_get_style_grid_cell_row_pos(f, 0);
+
+        for (uint32_t i = 0; i < lv_obj_get_child_cnt(p); i++) {
+            lv_obj_t *c = lv_obj_get_child(p, i);
+
+            if (c != f && lv_obj_check_type(c, &lv_label_class) && lv_obj_get_style_grid_cell_row_pos(c, 0) == row &&
+                lv_obj_get_style_grid_cell_column_pos(c, 0) == 0) {
+                snprintf(out, n, "%s", lv_label_get_text(c));
+                return;
+            }
+        }
+        return;
+    }
+}
+
 static void focus_follow(void) {
     char        txt[sizeof(focus_txt)] = "";
     const char *kind = NULL;
@@ -4151,14 +4183,19 @@ static void focus_follow(void) {
     float       klevel;
     bool        kedit = false, kok;
 
-    if (f)
+    char        rowtxt[sizeof(focus_row)] = "";
+
+    if (f) {
         obj_texts(f, txt, sizeof(txt), 0, 0, &kind);
+        row_label(f, rowtxt, sizeof(rowtxt));
+    }
     kok = knobs_info(false, &kname, kval, sizeof(kval), &klevel, &kedit) && kname;  /* the knob's value() runs here,
                                                                                        on the GUI's thread */
     pthread_mutex_lock(&focus_mux);
     snprintf(focus_txt, sizeof(focus_txt), "%s", txt);
     snprintf(focus_kind, sizeof(focus_kind), "%s", f ? kind : "none");
     focus_edit = edit;
+    snprintf(focus_row, sizeof(focus_row), "%s", rowtxt);
     if (kok)
         snprintf(mfk_txt, sizeof(mfk_txt), "%s: %s", kname, kval);
     else

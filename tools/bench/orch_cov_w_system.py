@@ -324,6 +324,21 @@ def _label_bands(path, box=(165, 118, 440, 422)):
     return bands[:4]
 
 
+def _focus_row(r):
+    """The focused row's text from the remote's focus? ("ROW LABEL | CONTROL'S TEXT", upper case) and its kind; None
+    from a GUI whose focus? has no row (before 2026-11-29), or without focus? at all: the walk reads the picture then.
+    A switch or a slider has no text of its own: its row's label is what names it (the OCR read the Daily base check's
+    switch row as 'C ___ | CS AL')"""
+    try:
+        f = oa.focus(r)
+    except (Refused, OSError, ValueError):
+        return None
+    if "row" not in f:
+        return None
+    text = " | ".join(x for x in (f.get("row") or "", f.get("text") or "") if x).upper()
+    return text, (f.get("kind"), f.get("row"))
+
+
 def _focus_read(path):
     """The focused row's text (its label and its control) read across the page, upper case ('' when none found), and
     the focus's box (None without corner brackets): the row inside the focus's corner brackets, else the label rows
@@ -412,7 +427,8 @@ def _walk(o, r, want, steps=70, label="settings"):
     seen, pics, last, same, way, k = [], [], None, 0, 1, 0
     for k in range(steps + 1):
         p = _snap(r, f"{label} walk")
-        row, fb = _focus_read(p)
+        fr = _focus_row(r)
+        row, fb = fr if fr else _focus_read(p)
         if row and wish(row):
             for q in pics:
                 _drop(q)

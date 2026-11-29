@@ -5520,7 +5520,11 @@ def t_remote_focus(o):
     """The remote's focus? and the look's cfg names (2026-11-28: the Settings walks judged the focus box by OCR). On
     each radio, Settings open on Display: focus? names what the MFK is on (its kind and text), one MFK detent moves it
     to another row's text, one back returns to the first; cfg? answers font, theme_name, language and spmode; cfg font
-    another value is stored and applied (read back) and put back. Settings closed, the font as found"""
+    another value is stored and applied (read back) and put back. Settings closed, the font as found. And (11-29):
+    focus? names the row it is on (its label, for a switch or slider that has no text: Display's Font row walked to by
+    it); on the main screen cfg? mfk_ctrl says the MFK's control, "Name: value (edit|choose)", an MFK press turning
+    edit to choose and a second back (with Knob press: next control on, the press takes the next control instead:
+    its name changes)"""
     import orch_cov_w_system as sy
     res = {}
     try:
@@ -5543,6 +5547,15 @@ def t_remote_focus(o):
                         raise Refused(f"{n}: focus? {a.get('text')!r} -> {b.get('text')!r} -> {c.get('text')!r} (moved "
                                       f"and back wanted)")
                     st.confirm(f"{a['kind']} {a['text'][:40]!r} -> {b['text'][:40]!r} -> back")
+                with o.step(f"{n}: focus? names its row: Display's Font walked to by it") as st:
+                    if not a.get("row") or not b.get("row"):
+                        raise Refused(f"{n}: focus? without its row: {a} / {b}")
+                    row, _ = sy._walk(o, r, sy.FONT_ROW, 40, "focus row font")
+                    fr = focus(r)
+                    out["row"] = {"first": a.get("row"), "next": b.get("row"), "font": fr.get("row")}
+                    if fr.get("row") != "Font":
+                        raise Refused(f"{n}: walked to {row!r}, focus? row {fr.get('row')!r}, not 'Font'")
+                    st.confirm(str(out["row"]))
                 with o.step(f"{n}: cfg? font, theme_name, language, spmode; cfg font set, applied, put back") as st:
                     vals = {k: cfg(r, k) for k in ("font", "theme_name", "language", "spmode")}
                     out["cfg"] = vals
@@ -5562,6 +5575,28 @@ def t_remote_focus(o):
                     except Refused as e:
                         o.st.ev(f"{n}: the font not put back to {f0}: {e}", "bad")
                 sy._close_settings(r)
+            with o.step(f"{n}: the main screen: cfg? mfk_ctrl, an MFK press between edit and choose") as st:
+                home_both(o)
+                rx = re.compile(r"^(.+?): (.*) \((edit|choose)\)$")
+                m0 = rx.match(str(cfg(r, "mfk_ctrl")))
+                nxt = str(cfg(r, "knob_press_next")) == "1"
+                r.take_control()
+                r.send("key MFK 1")
+                time.sleep(0.15)
+                r.send("key MFK 0")
+                time.sleep(0.8)
+                m1 = rx.match(str(cfg(r, "mfk_ctrl")))
+                out["mfk"] = {"before": m0 and m0.group(0), "after": m1 and m1.group(0), "press_next": nxt}
+                if not m0 or not m1:
+                    raise Refused(f"{n}: cfg? mfk_ctrl not 'Name: value (edit|choose)': {out['mfk']}")
+                if nxt and m1.group(1) == m0.group(1) or not nxt and m1.group(3) == m0.group(3):
+                    raise Refused(f"{n}: the MFK press changed nothing cfg? mfk_ctrl says: {out['mfk']}")
+                if not nxt:                         # back as found (the knob changing or choosing)
+                    r.send("key MFK 1")
+                    time.sleep(0.15)
+                    r.send("key MFK 0")
+                    time.sleep(0.8)
+                st.confirm(str(out["mfk"]))
         return True, f"focus? and the look's cfg names on both: {res}", res
     except Refused as e:
         return False, str(e), res
@@ -5732,7 +5767,7 @@ ROWS = [
     ("orc-takes-back", t_orc_takes_back, 120, "a VOL detent at each radio (the operator's claim, not the test's own): "
      "the orc's guard takes control back within 8 s naming the VOL knob, and runs the test again (it finds itself run "
      "again for both claims)"),
-    ("remote-focus", t_remote_focus, 90, "focus? in Settings > Display follows the MFK a detent down and back; cfg? font, theme_name, language, spmode; cfg font set, applied and put back"),
+    ("remote-focus", t_remote_focus, 150, "focus? in Settings > Display follows the MFK a detent down and back and names its row (Font walked to by it); cfg? font, theme_name, language, spmode; cfg font set, applied and put back; cfg? mfk_ctrl follows an MFK press"),
     ("remote-conf-race", t_remote_conf_race, 120, "the browser remote and TCI off then on within one second (the web API) still listening; off alone closed; their files gone: on (the default); files put back"),
     ("timesig-f2", t_timesig, 40, "Time Signal's F2 Set clock: Auto, Off, Auto again, as the button reads"),
     ("channels-api", t_channels_web, 60, "the Memories API: a stale Delete refused, Delete and Undo at its place, a "
