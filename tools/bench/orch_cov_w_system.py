@@ -2678,9 +2678,12 @@ def t_theme_font(o):
 
 def t_pair_code(o):
     """On each radio: Settings > General walked to BROWSER REMOTE's Pair code; a new browser (the remote's port, no
-    token) asks 'pair?' (a code on the screen), at once again: paused ('a new code in N s'); Pair code pressed at the
-    radio: a code at once (the radio's message 'Pair code: NNNNNN (2 min)') and the browser's 'pair?' answered with a
-    code again, not paused. No browser paired (no code sent)"""
+    token) asks 'pair?' (a code on the screen), at once again: the same code shown again (a new code at most every
+    30 s: a code still good is shown, not paused); three wrong codes burn it ('err pairing refused'), and 'pair?' is
+    paused ('a new code in N s', the wait doubled to a minute); Pair code pressed at the radio: a code at once (the
+    radio's message 'Pair code: NNNNNN (2 min)') and the browser's 'pair?' answered with a code again, not paused.
+    No browser paired. (Until 2026-11-29 the test wanted the second 'pair?' paused, which the GUI and the manual never
+    did: the pause is for a new code)"""
     from remote_ws import Remote
     import orch_cov_radio as ocr_
     res = {}
@@ -2692,16 +2695,27 @@ def t_pair_code(o):
                 _settings(o, r, "General")
                 row, _ = _walk(o, r, _row_like("PAIRING", "PAIR CODE"), 120, "pair code")
                 s.confirm(row[:60])
-            with o.step(f"{n}: a new browser's 'pair?' twice: a code, then paused") as s:
+            with o.step(f"{n}: a new browser's 'pair?' twice: the code shown twice; three wrong codes: paused") as s:
                 c = Remote(r.host, 50002, timeout=8)
+                answer = ("pairing code shown", "err pairing")
                 c.send("pair?")
-                a1 = ocr_._until(c, lambda t: t.startswith(("pairing code shown", "err pairing")), 5)
+                a1 = ocr_._until(c, lambda t: t.startswith(answer), 5)
                 c.send("pair?")
-                a2 = ocr_._until(c, lambda t: t.startswith(("pairing code shown", "err pairing")), 5)
-                out["browser"] = [a1, a2]
-                if not (a1 or "").startswith("pairing code shown") or "paused" not in (a2 or ""):
-                    raise Refused(f"{n}: 'pair?' twice answered {a1!r}, {a2!r}")
-                s.confirm(f"{a1!r}; {a2!r}")
+                a2 = ocr_._until(c, lambda t: t.startswith(answer), 5)
+                wrong = []
+                for _ in range(3):              # a code six digits long: 000000 is the radio's one in a million
+                    c.send("pair 000000 bench-wrong-code")
+                    wrong.append(ocr_._until(c, lambda t: t.startswith(("err pair", "paired")), 5))
+                if any((w or "").startswith("paired") for w in wrong):
+                    c.send("unpair")            # the one in a million: the session taken away at once
+                    raise Refused(f"{n}: 000000 was the code: unpaired again, the test to run again")
+                c.send("pair?")
+                a3 = ocr_._until(c, lambda t: t.startswith(answer), 5)
+                out["browser"] = [a1, a2, wrong[-1], a3]
+                if not all((a or "").startswith("pairing code shown") for a in (a1, a2)) or \
+                        not all("refused" in (w or "") for w in wrong) or "paused" not in (a3 or ""):
+                    raise Refused(f"{n}: 'pair?' twice, three wrong codes, 'pair?': {out['browser']}")
+                s.confirm(f"{a1!r} twice; wrong codes {wrong[-1]!r}; then {a3!r}")
             with o.step(f"{n}: Pair code at the radio: a code at once, the waits over") as s:
                 t0 = time.time()
                 time.sleep(1.0)
