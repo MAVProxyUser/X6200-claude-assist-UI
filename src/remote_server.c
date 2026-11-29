@@ -452,26 +452,36 @@ static uint64_t now_ms(void) {
 
 /* ---- Configuration (as tci_server.c: the web configurator shares the file) ---------- */
 
-static time_t conf_mtime(void) {
-    struct stat st;
-    return stat(REMOTE_CONF, &st) == 0 ? st.st_mtime : 0;
-}
+/* The file's text as last taken. The loop reads the file each CONF_MS and takes it when its text changed: not by
+ * its time, which on the data partition (FAT) counts in 2 s, so the configurator's off then 'Turn it on' within one
+ * left the remote off while the file said on, the browser and the bench locked out till a restart (2026-11-28) */
+static char conf_text[256];
+static bool conf_taken;
 
 static void conf_read(void) {
+    char  text[sizeof(conf_text)];
     FILE *f = fopen(REMOTE_CONF, "r");
-    char  line[64];
-    bool  en = true;
+    size_t k = f ? fread(text, 1, sizeof(text) - 1, f) : 0;
+    bool  en = true;     /* no file: the defaults, on at its port (factory_reset.h removes it for that) */
     int   p  = REMOTE_DEFAULT_PORT;
 
-    if (!f)
+    if (f)
+        fclose(f);
+    text[k] = '\0';
+    if (conf_taken && strcmp(text, conf_text) == 0)
         return;
-    while (fgets(line, sizeof(line), f)) {
+    conf_taken = true;
+    strcpy(conf_text, text);
+    for (char *line = text; line && *line;) {
+        char *nl = strchr(line, '\n');
+        if (nl)
+            *nl = '\0';
         if (strncmp(line, "enabled=", 8) == 0)
             en = atoi(line + 8) != 0;
         else if (strncmp(line, "port=", 5) == 0 && atoi(line + 5) > 0 && atoi(line + 5) < 65536)
             p = atoi(line + 5);
+        line = nl ? nl + 1 : NULL;
     }
-    fclose(f);
     atomic_store(&enabled, en);
     atomic_store(&port, p);
 }
@@ -3798,7 +3808,6 @@ static void accept_client(int listen_fd) {
 static void *server_thread(void *arg) {
     int      listen_fd = -1, listen_port = 0;
     uint64_t conf_ms = 0, idle_ms = 0;
-    time_t   mtime = conf_mtime();
     (void)arg;
 
     while (true) {
@@ -3906,11 +3915,7 @@ static void *server_thread(void *arg) {
         }
         if (now - conf_ms >= CONF_MS) {
             conf_ms = now;
-            time_t m = conf_mtime();
-            if (m != mtime) {
-                mtime = m;
-                conf_read();
-            }
+            conf_read();    /* taken when its text changed (the web configurator wrote it) */
         }
     }
     return NULL;

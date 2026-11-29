@@ -748,6 +748,13 @@ static lv_color_t    amb, dim, ink, faint;
 
 /* The spectrum: power average, its dB, the noise around each bin */
 static float    raw[MAX_BINS], avg_lin[MAX_BINS], row_lin[MAX_BINS], avg_db[MAX_BINS], floor_db[MAX_BINS];
+/* The last SEEN_FRAMES frames as they came, for a lock's 'still there' (seen_at): the average above keeps a strong
+ * carrier over HEARD_DB some 24 frames after it ends (2.2 dB a frame), and AUTO went on 2 s past GO ON AFTER (the
+ * X6100 5.1 s for 3, 2026-11-28); their plain mean ends in SEEN_FRAMES. Four frames' mean of noise reaches HEARD_DB
+ * once in some 1600 frames in a lock's bins (the gamma tail), so a lock on nothing ends as before */
+#define SEEN_FRAMES 4
+static float    seen_lin[SEEN_FRAMES][MAX_BINS];
+static int      seen_k, seen_n;
 static uint16_t nbins;
 static uint32_t span_hz;
 static double   bin_hz;
@@ -1683,6 +1690,24 @@ static float con_at(int64_t hz, int half) {
 
     for (int i = b - half; i <= b + half; i++)
         if (i >= 0 && i < nbins && avg_db[i] - floor_db[i] > con) con = avg_db[i] - floor_db[i];
+    return con;
+}
+
+/* As con_at, on the plain mean of the last SEEN_FRAMES frames (none yet: the average's) */
+static float seen_at(int64_t hz, int half) {
+    int   b   = bin_of(hz);
+    float con = -99;
+
+    if (seen_n < SEEN_FRAMES) return con_at(hz, half);
+    for (int i = b - half; i <= b + half; i++) {
+        if (i < 0 || i >= nbins) continue;
+        float s = 0;
+
+        for (int k = 0; k < SEEN_FRAMES; k++) s += seen_lin[k][i];
+        float c = 10 * log10f(s / SEEN_FRAMES + 1e-20f) - floor_db[i];
+
+        if (c > con) con = c;
+    }
     return con;
 }
 
@@ -7268,8 +7293,10 @@ static void track_step(void) {
     uint32_t now = lv_tick_get();
 
     if (since_move >= 3) {
-        trk.con = con_at(trk.hz, broad ? hz_bins(30000) : hz_bins(1500));
-        if (trk.con >= HEARD_DB) {
+        int half = broad ? hz_bins(30000) : hz_bins(1500);
+
+        trk.con = con_at(trk.hz, half);
+        if (seen_at(trk.hz, half) >= HEARD_DB) {     /* the last frames', not the average's long tail */
             trk.heard_s += (now - trk.last_ms) / 1000.0f;
             trk.last_seen = now;
             if (trk.con > trk.peak) trk.peak = trk.con;
@@ -7726,6 +7753,7 @@ static void timer_cb(lv_timer_t *t) {
         wf_shift(dx);
         wf_centre += dx * HZ_PX;
         since_move = 0;
+        seen_n     = 0;                     /* the last frames' bins are the old view's (not shifted as the average) */
         settle     = 2;                     /* the next packets may be of the old frequency */
         return;
     }
@@ -7740,7 +7768,11 @@ static void timer_cb(lv_timer_t *t) {
         avg_lin[i] = frames_in ? avg_lin[i] * 0.6f + lin * 0.4f : lin;
         row_lin[i] = row_frames ? row_lin[i] + lin : lin;
         avg_db[i]  = 10 * log10f(avg_lin[i] + 1e-20f);
+        seen_lin[seen_k][i] = lin;
     }
+    seen_k = (seen_k + 1) % SEEN_FRAMES;
+    if (!frames_in) seen_n = 0;         /* frames of before a move or a jump are no longer this view's */
+    if (seen_n < SEEN_FRAMES) seen_n++;
     frames_in++;
     row_frames++;
     since_move++;

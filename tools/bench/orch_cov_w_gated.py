@@ -798,6 +798,10 @@ RADE_FLAT_MAX = 0.25        # the speech's spectral flatness 300-3000 Hz at most
 RADE_QUIET_DB = 15          # the TCI audio before the over at least this under the speech (silence between overs)
 RADE_SKIP_S = 0.6           # the speech compared from this far in: the receiver's acquisition takes its first words
                             # (offline, src/freedv_rx.c on this over: 0.84 whole, 0.97 from 0.6 s; hiss 0.13)
+RADE_RATE_TOL = 0.02        # the speech heard at most 2 % off what was sent in pitch (the 11-17 cable capture: 0.6 %)
+RADE_SLIP_S = 0.15          # a jump of the heard speech against the sent this big between 1 s windows: time lost or
+                            # put in mid-over (11-28: 0.44 s put in 2.5-3.5 s into the X6100's over, each side of it
+                            # matching at 0.97-0.98, the receiver counting no losses)
 
 
 def _run(cmd, timeout=600):
@@ -888,14 +892,16 @@ def _env_db(x, fs, rate=100):
 
 
 def _env_match(ref, ref_fs, got, got_fs):
-    """(the best correlation of the two envelopes, 10 ms frames, over the lags of got; the lag in s)"""
+    """(the best correlation of the two envelopes, 10 ms frames, over the lags where all of ref lies in got; the lag
+    in s). Only whole overlaps: a lag that left ref's tail past got's end matched a part, and 2026-11-28 put the window
+    1.4 s into the silence after the speech"""
     a, b = _env_db(ref, ref_fs), _env_db(got, got_fs)
-    if len(a) < 50 or len(b) < len(a) // 2:
+    if len(a) < 50 or len(b) < len(a):
         return None, None
+    aa = a - a.mean()
     best = (-1.0, 0)
-    for lag in range(0, max(1, len(b) - len(a) // 2)):
+    for lag in range(0, len(b) - len(a) + 1):
         bb = b[lag:lag + len(a)]
-        aa = a[:len(bb)] - a[:len(bb)].mean()
         bb = bb - bb.mean()
         den = float(np.linalg.norm(aa) * np.linalg.norm(bb))
         if den > 0:
@@ -903,6 +909,50 @@ def _env_match(ref, ref_fs, got, got_fs):
             if c > best[0]:
                 best = (c, lag)
     return round(best[0], 3), best[1] / 100.0
+
+
+def _sounding(x, fs, floor=1e-4):
+    """The part of x from its first sample over floor to its last (the TCI audio is digital silence outside an over's
+    speech): (start s, the samples)"""
+    nz = np.nonzero(np.abs(x) > floor)[0]
+    if not len(nz):
+        return None, x[:0]
+    return nz[0] / fs, x[nz[0]:nz[-1] + 1]
+
+
+def _slips(ref, ref_fs, got, got_fs, w=100, step=50):
+    """Where the heard speech jumps against the sent: [(heard s, the jump s)] over 1 s windows of their envelopes, each
+    window's best place in ref within 1.5 s of its own (a window too unlike any is left out)"""
+    a, b = _env_db(ref, ref_fs), _env_db(got, got_fs)
+    shifts = []
+    for i in range(0, len(b) - w, step):
+        bb = b[i:i + w] - b[i:i + w].mean()
+        best = (-1.0, 0)
+        for j in range(max(0, i - 150), min(len(a) - w, i + 150)):
+            aa = a[j:j + w] - a[j:j + w].mean()
+            d = float(np.linalg.norm(aa) * np.linalg.norm(bb))
+            if d > 0 and float(aa @ bb) / d > best[0]:
+                best = (float(aa @ bb) / d, j)
+        if best[0] >= 0.9:
+            shifts.append((i / 100.0, (i - best[1]) / 100.0))
+    return [(round(t, 1), round(d - d0, 2)) for (t0, d0), (t, d) in zip(shifts, shifts[1:])
+            if abs(d - d0) >= RADE_SLIP_S]
+
+
+def _f0(x, fs):
+    """The median pitch (Hz) of x's voiced 40 ms frames (autocorrelation, 70-400 Hz), None when none"""
+    n, out = int(0.04 * fs), []
+    for i in range(0, len(x) - n, n // 2):
+        f = x[i:i + n]
+        if np.sqrt(np.mean(f ** 2)) < 0.02:
+            continue
+        f = f - f.mean()
+        ac = np.correlate(f, f, "full")[n - 1:]
+        lo, hi = int(fs / 400), int(fs / 70)
+        k = lo + int(np.argmax(ac[lo:hi]))
+        if ac[k] > 0.5 * ac[0]:
+            out.append(fs / k)
+    return round(float(np.median(out)), 1) if out else None
 
 
 def _flatness(x, fs, n=2048):
@@ -999,10 +1049,23 @@ def t_rade_rx(o, s, l):
         ref, ref_fs = _wav_read(speech)
         ref = ref[int(RADE_SKIP_S * ref_fs):]
         r_env, lag = _env_match(ref, ref_fs, x, TCI_FS)
-        seg = x[int((lag or 0) * TCI_FS):int(((lag or 0) + len(ref) / ref_fs) * TCI_FS)] if lag is not None else x
+        t_on, seg = _sounding(x, TCI_FS)                # the speech heard (digital silence round it)
+        f0_sent, f0_heard = _f0(ref, ref_fs), _f0(seg, TCI_FS)
+        rate = round(f0_heard / f0_sent, 3) if f0_sent and f0_heard else None
+        last = re.search(r"last\s*over:?\s*([A-Z0-9/]{3,10})", after)
+        slips = _slips(ref, ref_fs, seg, TCI_FS)
+        try:                                            # the sender's own count of the over's TCI audio
+            sent_log = (oa.ssh(S, "grep 'tci: start .* ended' /tmp/x6100_log.txt | tail -1; true", 10).strip()
+                        .split("tci: ")[-1][:200])
+        except Refused:
+            sent_log = None
         mid_txt = oa.ocr(got.get("mid"))
         snr = re.search(r"(-?\d+[.,]\d)\s*d[B8]", mid_txt)
         res.update(env_r=r_env, lag_s=lag, flat=_flatness(seg, TCI_FS), speech_dbfs=_rms_db(seg),
+                   speech_on_s=round(t_on, 2) if t_on is not None else None,
+                   speech_s=round(len(seg) / TCI_FS, 2), sent_s=round(len(ref) / ref_fs + RADE_SKIP_S, 2),
+                   f0_sent=f0_sent, f0_heard=f0_heard, pitch_ratio=rate, last_read=last.group(1) if last else None,
+                   slips=slips, sender_tci=sent_log,
                    before_dbfs=_rms_db(pre), mid_sync=bool(re.search(r"\bSYNC\b", mid_txt)),
                    mid_searching=bool(re.search(r"searching", mid_txt, re.I)),
                    snr=snr.group(1) if snr else None,
@@ -1014,8 +1077,16 @@ def t_rade_rx(o, s, l):
         if not res["snr"]:
             bad.append("mid-over no SNR in dB read")
         if not res["last_over"]:
-            bad.append(f"after the over no 'last over: {call}' ({' '.join(after.split())[:100]!r})")
-        if r_env is None or r_env < RADE_ENV_R:
+            bad.append(f"after the over 'last over: {res['last_read']}', not {call}" if res["last_read"] else
+                       f"after the over no 'last over: {call}' ({' '.join(after.split())[:100]!r})")
+        if rate is None or abs(rate - 1) > RADE_RATE_TOL:
+            bad.append(f"the speech heard at {f0_heard} Hz against {f0_sent} sent (x{rate}), {res['speech_s']} s "
+                       f"long against {res['sent_s']}: a sample rate off on its way out")
+        if slips:
+            bad.append(f"the speech heard jumps against the sent mid-over: {', '.join(f'{d:+.2f} s at {t} s' for t, d in slips)}"
+                       f" into the speech (time {'put in' if slips[0][1] > 0 else 'lost'}; {l} counted no losses; "
+                       f"{s}'s TCI: {sent_log})")
+        elif r_env is None or r_env < RADE_ENV_R:
             bad.append(f"{l}'s TCI audio against the speech sent: {r_env} (at least {RADE_ENV_R} wanted)")
         if res["flat"] is None or res["flat"] > RADE_FLAT_MAX:
             bad.append(f"its spectrum's flatness {res['flat']} (speech under {RADE_FLAT_MAX}; hiss about 0.56)")

@@ -20,6 +20,7 @@ import contextlib
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -1391,12 +1392,32 @@ def t_walkie_scope(o):
 
 # ---- FT8: Time Sync, Log Map, a typed dial ----
 
-def _clock_off(r):
-    """r's clock minus this computer's (s), from a round trip over SSH (its middle)"""
-    t0 = time.time()
-    t = float(ssh(r, "python3 -c 'import time;print(time.time())'"))
-    t1 = time.time()
-    return t - (t0 + t1) / 2
+CLOCK_ASK = "import sys,time\nfor _ in sys.stdin:\n print(repr(time.time()), flush=True)"
+
+
+def _clock_off(r, n=6):
+    """r's clock minus this computer's (s): python on the radio answers each line with its clock in one SSH session,
+    taken at the middle of the shortest of n round trips. Not one SSH call's: its handshake and python's start on the
+    radio fell in the call's second half, and 2026-11-28 the X6200 read +0.41 s off under NTP"""
+    p = subprocess.Popen(["ssh", "-4", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{r.host}",
+                          f"python3 -u -c {shlex.quote(CLOCK_ASK)}"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         text=True, bufsize=1)
+    best = None
+    try:
+        for _ in range(n + 1):          # the first answer waits on python's start: not taken
+            t0 = time.time()
+            p.stdin.write("\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
+            t1 = time.time()
+            if not line:
+                raise Refused(f"{r.name}: its clock not read: {p.poll()}")
+            if _ and (best is None or t1 - t0 < best[0]):
+                best = (t1 - t0, float(line) - (t0 + t1) / 2)
+    finally:
+        p.kill()
+        p.wait()
+    return best[1]
 
 
 def _ft8_open(o):
@@ -5440,12 +5461,92 @@ def t_orc_takes_back(o):
         f"the test again", res
 
 
+def _listening(r, port):
+    out = ssh(r, f"netstat -ltn 2>/dev/null | grep -c ':{port} '; true", 10).split()
+    return bool(out) and out[-1] != "0"
+
+
+def _listen_wait(r, port, want, secs):
+    """Seconds till r's port listens (want True) or not (False); None when it did not in secs"""
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        if _listening(r, port) == want:
+            return round(time.time() - t0, 1)
+        time.sleep(0.5)
+    return None
+
+
+def t_remote_conf_race(o):
+    """The browser remote's and TCI's on/off taken by the GUI from their files' text, not their times: the data
+    partition is FAT (2 s times) and 2026-11-28 web-link-reconnect's off then 'Turn it on' within one second left the
+    X6100's remote off while /mnt/remote.conf said on, the bench locked out till a restart. On each radio: /api/remote
+    off then on in the same second: still listening on its port; off alone: closed; the file gone: the default, on;
+    the same for /api/tci and its port. The files put back as found, the session connected again"""
+    import orch_cable as oc
+    res = {}
+    try:
+        for n in (H.A, H.B):
+            r, out = o.r[n], {}
+            res[n] = out
+            st, rem = http_json(r, "/api/remote")
+            st2, tci = http_json(r, "/api/tci")
+            if not (isinstance(rem, dict) and rem.get("enabled") and isinstance(tci, dict) and tci.get("enabled")):
+                raise Refused(f"{n}: the remote and TCI not both on at the start: {rem} {tci}")
+            ports = {"remote": int(rem["port"]), "tci": int(tci["port"])}
+            keep = {"tci": {k: tci[k] for k in ("port", "trust", "tx_confirm") if k in tci}}
+            o.st.ev(f"{n}: its browser remote and TCI off and on (the conf race test, planned)", "radio")
+            o.planned[n] = "planned: the browser remote off and on (the conf race test)"
+            o.changing += 1
+            try:
+                with file_kept(r, "/mnt/remote.conf", "/mnt/tci.conf"):
+                    for what, path in (("remote", "/api/remote"), ("tci", "/api/tci")):
+                        port = ports[what]
+                        on = dict(keep.get(what, {}), enabled=True)
+                        off = dict(keep.get(what, {}), enabled=False)
+                        with o.step(f"{n}: {what} off then on within one second: still listening on {port}") as s:
+                            t0 = time.time()
+                            a, _ = http_json(r, path, "POST", off)
+                            b, _ = http_json(r, path, "POST", on)
+                            gap = round(time.time() - t0, 2)
+                            time.sleep(5)       # the GUI reads its file each 2 s
+                            up = _listening(r, port)
+                            out[f"{what}_race"] = {"posts": [a, b], "secs": gap, "listening": up}
+                            if a != 200 or b != 200 or not up:
+                                raise Refused(f"{n}: {what} off and on in {gap} s ({a}, {b}): port {port} listening "
+                                              f"{up} 5 s after")
+                            s.confirm(f"off and on in {gap} s: listening")
+                        with o.step(f"{n}: {what} off alone: {port} closed; its file gone: on again (the default)") \
+                                as s:
+                            a, _ = http_json(r, path, "POST", off)
+                            shut = _listen_wait(r, port, False, 10)
+                            ssh(r, f"rm -f /mnt/{what}.conf", 10)
+                            back = _listen_wait(r, port, True, 10)
+                            out[f"{what}_off"] = {"closed_s": shut, "default_on_s": back}
+                            if shut is None or back is None:
+                                raise Refused(f"{n}: {what} off: closed in {shut} s; its file gone: listening again "
+                                              f"in {back} s (10 s each)")
+                            s.confirm(f"closed in {shut} s, on again {back} s after the file went")
+            finally:
+                time.sleep(3)
+                for what in ("remote", "tci"):
+                    if _listen_wait(r, ports[what], True, 8) is None:
+                        o.st.ev(f"{n}: {what} not listening after its file was put back", "bad")
+                oc._reconnect(o, n, "the remote on again")
+                r.take_control()
+                o.changing -= 1
+                o.planned.pop(n, None)
+        return True, f"the remote and TCI on/off follow their files' text on both: {res}", res
+    except Refused as e:
+        return False, str(e), res
+
+
 # ---- what each test covers, its rows ----
 
 COVERS = {
     "sentry-vol-line": ([], ["sentry-vol-line"]),
     "control-local-log": (["control-local-takes-back"], []),
     "orc-takes-back": ([], ["control-local-takes-back"]),
+    "remote-conf-race": (["remote-server-switch"], ["tci-enable-port"]),
     "sentry-title-tags": (["sentry-title-remote-tags"], ["sentry-title-battery", "temp-on-screen"]),
     "bands-app": (["bands-app-open", "bands-use-band"], []),
     "timesig-f2": (["timesig-f2-set-clock"], []),
@@ -5522,6 +5623,7 @@ ROWS = [
     ("orc-takes-back", t_orc_takes_back, 120, "a VOL detent at each radio (the operator's claim, not the test's own): "
      "the orc's guard takes control back within 8 s naming the VOL knob, and runs the test again (it finds itself run "
      "again for both claims)"),
+    ("remote-conf-race", t_remote_conf_race, 120, "the browser remote and TCI off then on within one second (the web API) still listening; off alone closed; their files gone: on (the default); files put back"),
     ("timesig-f2", t_timesig, 40, "Time Signal's F2 Set clock: Auto, Off, Auto again, as the button reads"),
     ("channels-api", t_channels_web, 60, "the Memories API: a stale Delete refused, Delete and Undo at its place, a "
      "Save of the frequency alone keeps a 40-byte name and an extra key (the files put back)"),

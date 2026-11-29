@@ -439,20 +439,28 @@ static size_t audio_budget(const afmt_t *f) {
 
 /* ---- Configuration ------------------------------------------------------------------ */
 
-static time_t conf_mtime(void) {
-    struct stat st;
-    return stat(TCI_CONF, &st) == 0 ? st.st_mtime : 0;
-}
+/* The file's text as last taken; the loop takes it when its text changed, not by its time (FAT's 2 s: two writes
+ * within one were one, as the browser remote's off and on, 2026-11-28; remote_server.c) */
+static char conf_text[256];
+static bool conf_taken;
 
 static void conf_read(void) {
+    char  text[sizeof(conf_text)];
     FILE *f = fopen(TCI_CONF, "r");
-    char  line[64];
-    bool  en = true, op = true, ask_on = true;
+    size_t k = f ? fread(text, 1, sizeof(text) - 1, f) : 0;
+    bool  en = true, op = true, ask_on = true;     /* no file: the defaults */
     int   p  = TCI_DEFAULT_PORT;
 
-    if (!f)
+    if (f)
+        fclose(f);
+    text[k] = '\0';
+    if (conf_taken && strcmp(text, conf_text) == 0)
         return;
-    while (fgets(line, sizeof(line), f)) {
+    conf_taken = true;
+    strcpy(conf_text, text);
+    for (char *nl, *line = text; line && *line; line = nl ? nl + 1 : NULL) {
+        if ((nl = strchr(line, '\n')))
+            *nl = '\0';
         if (strncmp(line, "enabled=", 8) == 0)
             en = atoi(line + 8) != 0;
         else if (strncmp(line, "port=", 5) == 0 && atoi(line + 5) > 0 && atoi(line + 5) < 65536)
@@ -462,7 +470,6 @@ static void conf_read(void) {
         else if (strncmp(line, "tx_confirm=", 11) == 0)     /* a file from before has none: on */
             ask_on = atoi(line + 11) != 0;
     }
-    fclose(f);
     atomic_store(&enabled, en);
     atomic_store(&port, p);
     atomic_store(&trust_operate, op);
@@ -2838,7 +2845,6 @@ static void *server_thread(void *arg) {
     int      listen_fd = -1, listen_port = 0;
     rstate_t last;
     uint64_t state_ms = 0, conf_ms = 0;
-    time_t   mtime    = conf_mtime();
     (void)arg;
 
     state_follow(&last, true);
@@ -2925,11 +2931,7 @@ static void *server_thread(void *arg) {
         }
         if (now - conf_ms >= CONF_MS) {
             conf_ms = now;
-            time_t m = conf_mtime();
-            if (m != mtime) {       /* the web configurator wrote it */
-                mtime = m;
-                conf_read();
-            }
+            conf_read();            /* taken when its text changed (the web configurator wrote it) */
         }
     }
     return NULL;

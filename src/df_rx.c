@@ -69,8 +69,18 @@ bool df_rx_present(void) {
 
 /* ---- The daemon ---- */
 
+/* A command to the daemon, sent again for up to 100 ms while its queue is full, not dropped: the socket is SEQPACKET,
+ * whose queue holds net.unix.max_dgram_qlen messages (10 on the radios), and page I's settings on a connect (up to
+ * 17) or the let-go's Q went missing so, a daemon let go running on till its own 15 s without a client (2026-11-28) */
+static void send_cmd(int fd, const char *cmd, size_t n) {
+    for (int i = 0; i < 20; i++) {
+        if (send(fd, cmd, n, MSG_DONTWAIT | MSG_NOSIGNAL) >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) return;
+        usleep(5000);
+    }
+}
+
 static void say_locked(const char *cmd) {
-    if (cmd_fd >= 0) (void)send(cmd_fd, cmd, strlen(cmd), MSG_DONTWAIT | MSG_NOSIGNAL);
+    if (cmd_fd >= 0) send_cmd(cmd_fd, cmd, strlen(cmd));
 }
 
 void df_rx_cmd(const char *fmt, ...) {
@@ -158,7 +168,7 @@ static void *df_thread(void *arg) {
     for (;;) {
         if (!atomic_load(&want)) {      /* page I closed: the daemon told to end, nothing started */
             if (fd >= 0) {
-                (void)send(fd, "Q", 1, MSG_DONTWAIT | MSG_NOSIGNAL);
+                send_cmd(fd, "Q", 1);
                 pthread_mutex_lock(&lock);
                 cmd_fd = -1;
                 snap.connected = false;
@@ -173,7 +183,9 @@ static void *df_thread(void *arg) {
         if (fd < 0) {
             if ((fd = daemon_connect()) < 0 && access(HELPER, X_OK) == 0) {
                 daemon_start();
-                for (int i = 0; i < 30 && atomic_load(&want) && (fd = daemon_connect()) < 0; i++) usleep(100000);
+                /* connected even if page I let go meanwhile: the loop's top then tells it to end (Q). A daemon
+                 * started and never connected to had no client to lose and ran on */
+                for (int i = 0; i < 30 && (fd = daemon_connect()) < 0; i++) usleep(100000);
             }
             if (fd < 0) {
                 sleep(failed < 4 ? 1 << failed : 10);
@@ -181,6 +193,7 @@ static void *df_thread(void *arg) {
                 continue;
             }
             failed = 0;
+            if (!atomic_load(&want)) continue;      /* let go while it connected: the top sends Q */
             pthread_mutex_lock(&lock);
             cmd_fd         = fd;
             snap.connected = true;

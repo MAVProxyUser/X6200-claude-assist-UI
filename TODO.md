@@ -140,6 +140,29 @@ tune: fixed, moves under 3 kHz are the radio's, logged 'sentry: the dial set fro
 goes on 5-8 s after (3 wanted) and HOLD lets go before 7 s: to debug.
 Older, mine: the X6200's trainer adds a dit before an answer (WMK for MMK); the X6100's trainer misreads the start of
 calls (the base's keying, above).
+The first run of all of them (11-28 16:55-18:29, 121 of 351 done: 34 pass, 36 fail, 4 look, 46 not run) stopped at
+web-link-reconnect: the browser remote's off then the page's 'Turn it on' within one second left the X6100's remote
+off with /mnt/remote.conf saying on (the GUI followed the file by its time, FAT's 2 s; a file gone kept the old state):
+FIXED, src/remote_server.c and tci_server.c take the file when its text changes and a missing file is the defaults
+(on the X6100 20:40, checked by hand: off and on in one second listening, off closed, the file gone on); orch
+remote-conf-race to run on both. The X6200 went off the network after 18:29 (its 11.8 V supply). js8-time-sync's
+'+0.41 s off under NTP' was the measure (one SSH call's handshake and python's start in its second half): _clock_off
+now times one session's round trips (the X6100 +0.084 s, as this computer is off NTP). rade-rx x6100>x6200: the
+X6200 decoded (SYNC, 11 dB) but showed 'last over: Y1TST' for Q1TST (our End-of-Over form is 7-bit ASCII with no
+check: one bit flipped Q to Y and it looked like a call; FreeDV's form has a CRC and LDPC, our receiver reads it:
+switching the sender to it is a TX change, the owner's call); its speech matched at 0.97-0.98 either side of a 0.44 s
+stall put in 2.5-3.5 s into the over, the receiver counting no losses: the sender's TCI audio ran dry (suspect: the
+on-air pictures' SSH logins on the X6100 starving its TCI player; rerun with and without them). The test now names
+slips, the call read, the pitch, and the sender's own TCI counts. Its flatness fail was its window in the silence.
+walkie-atu ran under owner_ok_atu_tune: the tuner's carrier 4.9 W for 1.3 s into the 10 W pad, matched, put back.
+Sentry GO ON AFTER late (the X6100 5.1 s for 3): a lock's 'still there' read the spectrum's average, which keeps a
+strong carrier over HEARD_DB ~24 frames after it ends; now the mean of the last 4 frames (app_sentry.c seen_at), on
+the X6100, air sentry-lock to rerun. Page I's daemon let go ran on 15 s on the X6200 (web-df-start-letgo): df_rx.c
+sent its commands with MSG_DONTWAIT into a SEQPACKET queue of 10 (the connect's 17 settings, the Q dropped) and a let
+go during the connect sent no Q: now sent again for up to 100 ms and the connect finished then told to end. The
+daemon (x6x00-df, its own repo) still runs on when no client ever came: its NO_CLIENT_S end needs had_client.
+The network module's fails were the tests' (OCR of slashed zeros, page I read whole, the Panel's row words, no RTC
+sysfs) or the owner's (Tailscale off, no KrakenSDR, no tailscale CLI here: NOT RUN now).
 
 **2026-11-21 to 11-24: the owner's asks, audited 2026-11-24 07:45 UTC** (172 messages, direct and queued, since the
 11-21 audit, checked against git's 177 commits and the orchestrator's results; the older blocks below are kept as

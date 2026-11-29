@@ -719,6 +719,21 @@ def _upd(r):
 
 WIFI_INFO_BOX = (10, 55, 340, 430)      # the window's left column: Status, IP address, Gateway (wifi_window.c INFO_W)
 WIFI_LIST_BOX = (320, 55, 795, 430)     # the networks, the connected one marked (*)
+# The GUI's digits as tesseract reads them: its zero is slashed (read 8, 9, 4, a, @, g: 10.20.0.30 came out
+# '10,.28.8.38', page I's 446.0000 '446.a08@', 2026-11-28 shots), its one a bar
+OCR_LIKE = {"0": "0O8@9AGQDB4E", "1": "1IL|", "8": "8B"}
+
+
+def _ocr_number(want, text):
+    """Whether the OCR text has want (an address, a frequency: digits and dots) as the GUI draws it: each digit or
+    a lookalike of it, each dot a dot or comma (or two: '10,.20'), spaces between them taken, no digit after it"""
+    pat = r"[ \t]*".join("[.,]+" if ch == "." else f"[{re.escape(OCR_LIKE[ch])}]" if ch in OCR_LIKE else
+                         re.escape(ch) for ch in want)
+    return re.search(pat + r"(?!\d)", text.upper()) is not None
+
+
+def _addr_seen(addr, text):
+    return _ocr_number(addr, text) or re.sub(r"\D", "", addr) in re.sub(r"\D", "", text)
 
 
 def t_wifi_window(o):
@@ -753,14 +768,10 @@ def t_wifi_window(o):
                         txt = oa.ocr(p, box=WIFI_INFO_BOX, psm=6, scale=3) + "\n" + oa.ocr(p, psm=11)
                         lst = oa.ocr(p, box=WIFI_LIST_BOX, psm=6, scale=2) + "\n" + oa.ocr(p, box=WIFI_LIST_BOX,
                                                                                        psm=6, stretch=True)
-                        flat = re.sub(r"\s", "", txt).replace(",", ".")
-                        if (oa.ocr_has(txt, "Connected") and (addr in flat or re.sub(r"\D", "", addr) in
-                                                             re.sub(r"\D", "", txt))
+                        if (oa.ocr_has(txt, "Connected") and _addr_seen(addr, txt)
                                 and oa.squash(ssid) in oa.squash(lst)):
                             break
-                    flat = re.sub(r"\s", "", txt).replace(",", ".")
-                    out.update(connected=oa.ocr_has(txt, "Connected"),
-                               address=addr in flat or re.sub(r"\D", "", addr) in re.sub(r"\D", "", txt),
+                    out.update(connected=oa.ocr_has(txt, "Connected"), address=_addr_seen(addr, txt),
                                network=oa.squash(ssid) in oa.squash(lst), marked="(*)" in lst or "(+)" in lst)
                 finally:
                     bench.close_apps(r)
@@ -895,10 +906,36 @@ def t_hostname(o):
 
 # ==== The clock from NTP (network-ntp-clock) ====
 
+# The system clock and the clock chip (the PCF8563, /dev/rtc1 as rootfs/usr/sbin/x6100-rtc has it) read at once. The
+# radios' kernels have no /sys/class/rtc/*/since_epoch (no RTC sysfs: 2026-11-28 'the clocks not read'): the chip is
+# read as x6100-rtc reads it, RTC_RD_TIME, opened read only (a moment's EBUSY while another reads it waited out)
+RTC_READ_PY = r"""
+import calendar, fcntl, os, struct, time
+fd, err = None, None
+for k in range(20):
+    try:
+        fd = os.open("/dev/rtc1", os.O_RDONLY)
+        break
+    except OSError as e:
+        err = e
+        time.sleep(0.1)
+if fd is None:
+    print("ERR", err)
+else:
+    try:
+        t = time.time()
+        b = struct.unpack("9i", fcntl.ioctl(fd, 0x80247009, bytes(36)))
+        print(repr(t), calendar.timegm((b[5] + 1900, b[4] + 1, b[3], b[2], b[1], b[0], 0, 0, 0)))
+    except OSError as e:
+        print("ERR", e)
+    finally:
+        os.close(fd)
+"""
+
 def t_ntp_clock(o):
     """On each radio: /var/log/ntpdate.log says the last start's NTP set the clock (ntpdate's 'adjust/step time
     server' line) and the clock chip from it ('Clock chip: set from the network's clock'); the system clock within
-    1 s of this computer's (the SSH round trip's half allowed), the clock chip (rtc1, else rtc0) within 2 s of it. The
+    1 s of this computer's (the SSH round trip's half allowed), the clock chip (/dev/rtc1) within 2 s of it. The
     start itself (x6x00-reboot) is never made here: the bench never restarts a radio; the last start's log is read"""
     H.owner_gate("internet", "the radios' clock set from NTP servers on the internet")
     res = {}
@@ -910,12 +947,10 @@ def t_ntp_clock(o):
                 ok_line = [x for x in log.splitlines() if re.search(r"ntpdate\[\d+\]: (adjust|step) time server", x)]
                 chip = [x for x in log.splitlines() if "Clock chip: set from the network" in x]
                 t0 = time.time()
-                got = oa.ssh(r, "python3 -c 'import time;print(repr(time.time()))'; "
-                                "cat /sys/class/rtc/rtc1/since_epoch 2>/dev/null || "
-                                "cat /sys/class/rtc/rtc0/since_epoch 2>/dev/null; true").split()
+                got = bench.ssh(r.host, "python3 -", timeout=40, input=RTC_READ_PY).split()
                 t1 = time.time()
-                if len(got) < 2:
-                    raise Refused(f"{n}: the clocks not read ({got})")
+                if len(got) < 2 or got[0] == "ERR":
+                    raise Refused(f"{n}: the clocks not read ({' '.join(got)[:120]})")
                 sys_t, rtc_t = float(got[0]), int(got[1])
                 off, rtt = sys_t - (t0 + t1) / 2, t1 - t0
                 out.update(ntp_lines=len(ok_line), chip_lines=len(chip), offset_s=round(off, 2), rtt_s=round(rtt, 2),
@@ -955,11 +990,25 @@ def _ts_running(r):
     return d
 
 
+def _ts_gate(o):
+    """Tailscale connected on both radios, or the test NOT RUN before it touches anything: turning it on and logging
+    in is the owner's (Settings > Wireless > TAILSCALE). A web server that does not answer is no such state: the test
+    goes on and fails on it (2026-11-28: three Tailscale tests FAILED on 'off')"""
+    off = []
+    for n, r in _both(o):
+        st, d = _web(r, "/api/tailscale")
+        if st == 200 and isinstance(d, dict) and d.get("state") != "running":
+            off.append(f"{n} {d.get('state')!r}")
+    if off:
+        raise Refused(f"needs the owner's word: Tailscale on and logged in on both radios ({', '.join(off)})")
+
+
 def t_tailscale_local(o):
     """On each radio with Tailscale connected: tailscaled runs with --no-logs-no-support and in userspace
     (--tun=userspace-networking), at a lower priority than the GUI and PulseAudio (a higher nice), in under 60 MB;
     /etc/resolv.conf names no Tailscale DNS (100.100.100.100); Taildrop's inbox is a 1 MB tmpfs"""
     H.owner_gate("internet", "Tailscale connected on the radios (the owner's tailnet)")
+    _ts_gate(o)
     res = {}
     try:
         for n, r in _both(o):
@@ -1071,6 +1120,7 @@ def t_ts_reach(o):
     localhost services handed over by userspace Tailscale: gpsd on 2947 answers ?VERSION; 4532 is Pat's rigctld (its
     \\get_info as on the radio itself, not the GUI's the LAN gets)"""
     H.owner_gate("internet", "Tailscale connected on the radios and on this computer")
+    _ts_gate(o)
     from suite_cover import LOCAL_RIG
     res = {}
     try:
@@ -1144,15 +1194,17 @@ def t_ts_taildrop(o):
     memory; nothing of it on the root filesystem (its free space within 512 kB), nothing over 1 MB in the inbox; what
     is left of it there removed"""
     H.owner_gate("internet", "Taildrop from this computer to the radios over the owner's tailnet")
-    res = {}
     cli = _ts_cli()
+    if not cli:                         # the owner's to install and log in (2026-11-28: it FAILED on this)
+        raise Refused("needs the owner's word: a Tailscale CLI on this computer, logged in to the radios' tailnet "
+                      "(tailscale on the PATH or /Applications/Tailscale.app)")
+    _ts_gate(o)
+    res = {}
     tmpd = tempfile.mkdtemp(prefix="bench_taildrop_")
     path = os.path.join(tmpd, "bench_taildrop_2mb.bin")
     with open(path, "wb") as f:
         f.write(os.urandom(2 << 20))
     try:
-        if not cli:
-            raise Refused("this computer has no tailscale CLI to send a file with")
         for n, r in _both(o):
             out = res[n] = {}
             with o.step(f"{n}: 2 MB by Taildrop refused; the root filesystem untouched") as s:
@@ -1222,6 +1274,7 @@ def t_ts_off_on(o):
     """On each radio with Tailscale connected: Off (POST /api/tailscale off) stops tailscaled and keeps the login, On
     connects again without asking for one"""
     H.owner_gate("internet", "Tailscale turned off and on again on the radios (the owner's tailnet)")
+    _ts_gate(o)
     res = {}
     try:
         for n, r in _both(o):
@@ -1244,6 +1297,7 @@ def t_ts_logout(o):
     the owner logs in again"""
     H.owner_gate("internet", "Tailscale logged out on the radios")
     H.owner_gate("hands", "the owner logs each radio in to Tailscale again, twice, and presses Log out on the radio")
+    _ts_gate(o)
     res = {}
     try:
         for n, r in _both(o):
@@ -1373,6 +1427,7 @@ def t_ts_funnel(o):
     (its process gone); On: Funnel back. Funnel as found after"""
     H.owner_gate("internet", "Tailscale connected on the radios")
     H.owner_gate("hands", "Funnel puts each radio's Panel and Screen page on the internet (behind its key) for minutes")
+    _ts_gate(o)
     res = {}
     try:
         for n, r in _both(o):
@@ -2032,6 +2087,9 @@ def t_funnel_two(o):
         oa.home_both(o)
 
 
+FUNNEL_NOTE_PARTS = ("Funnel paused", "paused 10 min", "wrong keys from", "Tailscale Funnel")   # remote_server.c:762
+
+
 def t_funnel_pause(o):
     """On each radio: ten connections from the internet with wrong keys, each told 'err unknown session' and closed;
     the eleventh with the bench's good key refused; the radio says 'Tailscale Funnel paused 10 min' (its message, and
@@ -2057,13 +2115,22 @@ def t_funnel_pause(o):
                 s.confirm("ten refused")
             with o.step(f"{n}: the eleventh with a good key refused; 'Funnel paused 10 min' said and shown; home "
                         f"taken") as s:
+                # the note is up 15 s from the tenth wrong key (PAIR_SHOW_MS) and scrolls: wider than its box, a
+                # picture holds a part of it ('l paused 10 min: wrong keys from the', 11-28): read first (the
+                # eleventh's refusal takes up to 5 s), three pictures, any distinctive part of it
+                shown = False
+                for k in range(3):
+                    p = oa.shot(o, r, f"funnel paused {k + 1}")
+                    txt = oa.ocr(p, psm=6) + oa.ocr(p, psm=11)
+                    if any(oa.ocr_has(txt, w) for w in FUNNEL_NOTE_PARTS):
+                        shown = True
+                        break
+                    time.sleep(1.0)
                 c = _funnel(r, tok)
                 refused = c is None or (not _hello(c, 3) and _closed(c, 2))
                 if c is not None:
                     c.close()
                 said = oa.wait_msg(r, t0, r"Tailscale Funnel paused 10 min", 6)
-                p = oa.shot(o, r, "funnel paused")
-                shown = oa.ocr_has(oa.ocr(p, psm=6) + oa.ocr(p, psm=11), "Funnel paused")
                 home = _raw(r.host, tok)
                 rh = _role(home)
                 home.close()
@@ -2283,6 +2350,33 @@ def _page_i_text(o, r, label):
     return (oa.ocr(p, psm=11) + "\n" + oa.ocr(p, psm=6, stretch=True)).upper()
 
 
+PAGE_I_HEAD = (0, 22, 800, 44)          # page I's second title line: source, DAEMON, B, time, CPU, IQ CLIENT (app_df.c)
+PAGE_I_TARGET = (368, 78, 795, 101)     # TARGET AND BEARING's first line: '<MHz> MHZ  <width>K ... <state>'
+PAGE_I_CAPTION = (368, 150, 795, 174)   # the middle box's caption: ARRAY AGAINST THE BAND, or OTHER TARGETS (F1 TUNE)
+
+
+def _page_i_read(o, r, label):
+    """Page I's picture read: {'all': the whole screen, 'head': its second title line, 'target': the target's line,
+    'caption': the middle box's caption}, upper case, the small boxes each read at a few scales. The whole screen
+    alone missed them (2026-11-28: 'IQ CLIENT' read 'TQ CLIENT' / '10 CLIENT', the target's line not at all, its
+    slashed zeros 8, 9, 4, a, @: compare numbers with _ocr_number)"""
+    p = oa.shot(o, r, label)
+    return {"all": (oa.ocr(p, psm=11) + "\n" + oa.ocr(p, psm=6, stretch=True)).upper(),
+            "head": "\n".join(oa.ocr(p, box=PAGE_I_HEAD, psm=7, scale=k) for k in (2, 3, 4)).upper(),
+            "target": "\n".join(oa.ocr(p, box=PAGE_I_TARGET, psm=7, scale=k) for k in (2, 3, 4)).upper(),
+            "caption": "\n".join(oa.ocr(p, box=PAGE_I_CAPTION, psm=7, scale=k) for k in (2, 3)).upper()}
+
+
+def _page_i_mhz(rd, mhz):
+    """Whether page I's reading shows the target mhz ('446.0000', fmt_mhz's four places)"""
+    return _ocr_number(mhz, rd["target"]) or _ocr_number(mhz, rd["all"])
+
+
+def _page_i_client(rd):
+    """Whether page I's title line says IQ CLIENT (the only CLIENT it writes there)"""
+    return "CLIENT" in oa.squash(rd["head"]) or "IQ CLIENT" in rd["all"].replace("0", "O")
+
+
 def _recvn(s, n):
     b = b""
     while len(b) < n:
@@ -2366,7 +2460,7 @@ def t_df_iq_server(o):
                         with o.step(f"{n}: IQ CLIENT on page I and in /api/df; a second client waits") as s2:
                             iq = _until_true(f"{n}: iq.client", lambda: (lambda d: d.get("iq") if (d.get("iq") or {})
                                                                          .get("client") else None)(_dfj(r)), 6, 0.5)
-                            txt = _page_i_text(o, r, "page I with an IQ client")
+                            rd = _page_i_read(o, r, "page I with an IQ client")
                             x = socket.create_connection((ip, 5000), 6)
                             x.settimeout(3)
                             try:
@@ -2377,7 +2471,7 @@ def t_df_iq_server(o):
                                     waited = True
                             finally:
                                 x.close()
-                            out.update(iq=iq, shown="IQ CLIENT" in txt.replace("0", "O"), second_waited=waited)
+                            out.update(iq=iq, shown=_page_i_client(rd), second_waited=waited)
                             if not waited:
                                 raise Refused(f"{n}: a second IQ client was served beside the first")
                             if not out["shown"]:
@@ -2405,10 +2499,10 @@ def t_df_iq_server(o):
                                 c5.sendall(b"EXIT".ljust(128, b"\0"))
                             finally:
                                 c5.close()
-                            txt = _page_i_text(o, r, "page I after FREQ")
+                            rd = _page_i_read(o, r, "page I after FREQ")
                             mhz = f"{hz // 1000000}.{(hz % 1000000) // 100:04d}"
                             out.update(freq=ans, follow=after.get("follow"), follow_set=st_f, next_rf=f3["rf"] == hz,
-                                       outside=fail, others=rest, page_shows=mhz in txt.replace("O", "0"),
+                                       outside=fail, others=rest, page_shows=_page_i_mhz(rd, mhz),
                                        tuned=(_dfj(r).get("iq") or {}).get("tuned"))
                             if ans != b"FNSD" or after.get("follow") != 0 or not out["next_rf"]:
                                 raise Refused(f"{n}: FREQ: {ans!r}, follow {after.get('follow')}, the next frame there "
@@ -2441,15 +2535,17 @@ def t_df_iq_slew(o):
     frames for 40 s: /tmp/x6x00-df.log shows the sticks lined up in hardware ('slew N: from CH1 ...' rounds, then
     'slew: in line ( ... )' every stick under 0.03 sample), not 'after 3 rounds'"""
     res = {}
+    n = None
+    for m, r in _both(o):               # read only: a radio without one is the owner's to plug in, NOT RUN (11-28)
+        d = _dfj(r)
+        res[m] = {"present": d.get("present")}
+        if d.get("present") and n is None:
+            n = m
+    if n is None:
+        seen = ", ".join(f"{m} {x.get('present')}" for m, x in res.items())
+        raise Refused(f"needs the owner's word: the KrakenSDR plugged in to a radio's HOST port, its five sticks "
+                      f"(/api/df present: {seen})")
     try:
-        n = None
-        for m, r in _both(o):
-            d = _dfj(r)
-            res[m] = {"present": d.get("present")}
-            if d.get("present") and n is None:
-                n = m
-        if n is None:
-            raise Refused(f"no KrakenSDR on either radio ({res}): the slew needs its five sticks")
         r, out, ip = o.r[n], res[n], _ip(o.r[n])
         with _df_on(o, n, synth=False):
             with o.step(f"{n}: page I on the Kraken: five channels, calibrating or tracking") as s:
@@ -2511,8 +2607,8 @@ def t_web_df_controls(o):
                         got[hz] = st
                     _dfset(r, "target", 446000000)
                     time.sleep(2.0)
-                    txt = _page_i_text(o, r, "page I 446 MHz")
-                    out.update(typed=got, shown="446.0000" in txt.replace("O", "0"))
+                    rd = _page_i_read(o, r, "page I 446 MHz")
+                    out.update(typed=got, shown=_page_i_mhz(rd, "446.0000"))
                     if got != {24000000: 200, 1766000000: 200, 23900000: 409, 1767000000: 409}:
                         raise Refused(f"{n}: typed targets answered {got}")
                     if not out["shown"]:
@@ -2567,7 +2663,8 @@ def t_web_df_controls(o):
                     _dfset(r, "tg4", tgt - 150000)
                     hz = [t.get("hz") for t in _df_cfg(r).get("tg", [])]
                     time.sleep(1.5)
-                    shown = "OTHER TARGETS" in _page_i_text(o, r, "page I other targets").replace("0", "O")
+                    rd = _page_i_read(o, r, "page I other targets")
+                    shown = oa.ocr_has(rd["caption"], "OTHER TARGETS") or "OTHER TARGETS" in rd["all"].replace("0", "O")
                     for k in ("tg2", "tg3", "tg4"):
                         _dfset(r, k, 0)
                     left = [t.get("hz") for t in _df_cfg(r).get("tg", [])]
@@ -2785,10 +2882,24 @@ def t_web_df_start_letgo(o):
                 with o.step(f"{n}: started again, 'Let the Kraken go': ended at once") as s:
                     _web(r, "/api/df/run", "POST", {"on": 1})
                     _until_true(f"{n}: x6x00-df started", lambda: _df_pid(r), 12, 0.5)
+                    # pressed as the page shows it running (/api/df connected: the GUI's link to the daemon up), as
+                    # someone at /df would: the first run let it go the moment its process was there, before the link
+                    # (11-28: the X6200's ended past 8 s); the page polls meanwhile, as it does
+                    _until_true(f"{n}: the daemon's link up", lambda: _dfj(r).get("connected"), 12, 0.5)
+                    time.sleep(1.0)
                     t0 = time.time()
-                    _web(r, "/api/df/run", "POST", {"on": 0})
-                    _until_true(f"{n}: x6x00-df ended", lambda: not _df_pid(r), 8, 0.3)
+                    st, ans = _web(r, "/api/df/run", "POST", {"on": 0})
+                    if st != 200:
+                        raise Refused(f"{n}: Let the Kraken go: {st} {_msg(ans)}")
+                    while time.time() - t0 < 25 and _df_pid(r):     # past the 8 s: how long it took is the finding
+                        time.sleep(0.3)
                     out["let_go_s"] = round(time.time() - t0, 1)
+                    if _df_pid(r):
+                        raise Refused(f"{n}: x6x00-df still running 25 s after 'Let the Kraken go'")
+                    if out["let_go_s"] > 8:
+                        raise Refused(f"{n}: x6x00-df ended {out['let_go_s']} s after 'Let the Kraken go', not at once "
+                                      f"(within 8 s; about 15 s is the daemon's own end with no client, the GUI's Q "
+                                      f"not taken: /tmp/x6x00-df.log 'no client for 15 s')")
                     s.confirm(f"ended in {out['let_go_s']} s")
         return True, f"the web DF page started and let the Kraken go on both: {res}", res
     except (Refused, ConnectionError, OSError, subprocess.SubprocessError) as e:
@@ -2862,8 +2973,8 @@ def _rst(page, key):
 def t_web_rows(o):
     """On each radio's web CW messages page (headless): a row edited says Unsaved and the bar counts it with Save all
     and Discard; Save goes Saving... then Saved, the radio's list has the text; the same row edited again while the
-    radio's side changed it (another client's PUT), another row saved: the first says Changed on the radio, the bar
-    'Changed on the radio meanwhile' with Reload; leaving with a row unsaved asks first (beforeunload); the list pages
+    radio's side changed it (another client's PUT), another row saved: the first says 'Changed on the radio
+    meanwhile' with Reload, the bar counts it; leaving with a row unsaved asks first (beforeunload); the list pages
     (CW messages, memories, macros, bands, digital modes) say 'Takes effect'. The messages put back as found"""
     res = {}
     try:
@@ -2913,11 +3024,17 @@ def t_web_rows(o):
                         page.click(f"{B} button.action.save")
                         _wait_page(page, "Changed on the radio", f"(document.querySelector(\"{A} span.rst\") || {{}})"
                                    f".textContent?.trim().startsWith('Changed on the radio')", 8)
+                        # the row says it, its Reload in its own state (edit_flow.js rebuild: 'Changed on the radio
+                        # meanwhile: Save keeps yours, [Reload]'); the bar only counts it as held ('1 unsaved · Save
+                        # all · Discard', tools()): the first run looked for the row's words in the bar (11-28)
+                        row = _rst(page, ka)
                         bar = _text(page, ".dp-tools")
-                        out["changed_bar"] = bar
-                        if "Changed on the radio meanwhile" not in bar or "Reload" not in bar:
-                            raise Refused(f"{n}: the bar after a change meanwhile: {bar!r}")
-                        s.confirm(bar)
+                        out.update(changed_row=row, changed_bar=bar)
+                        if "Changed on the radio meanwhile" not in row or "Reload" not in row:
+                            raise Refused(f"{n}: the row after a change meanwhile: {row!r}")
+                        if "1 unsaved" not in bar or "Save all" not in bar:
+                            raise Refused(f"{n}: the bar does not count the changed row: {bar!r}")
+                        s.confirm(f"{row}; {bar}")
                     with o.step(f"{n}: leaving with a row unsaved asks first") as s:
                         kinds = []
                         page.on("dialog", lambda dg: (kinds.append(dg.type), dg.accept()))
