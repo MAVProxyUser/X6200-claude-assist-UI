@@ -5560,9 +5560,8 @@ def t_remote_focus(o):
     to another row's text, one back returns to the first; cfg? answers font, theme_name, language and spmode; cfg font
     another value is stored and applied (read back) and put back. Settings closed, the font as found. And (11-29):
     focus? names the row it is on (its label, for a switch or slider that has no text: Display's Font row walked to by
-    it); on the main screen cfg? mfk_ctrl says the MFK's control, "Name: value (edit|choose)", an MFK press turning
-    edit to choose and a second back (with Knob press: next control on, the press takes the next control instead:
-    its name changes)"""
+    it); on the classic screen (both, alike) cfg? mfk_ctrl says the MFK's control, "Name: value (edit|choose)", a
+    turn changing it (the value, or the control while choosing) and the turn back undoing it"""
     import orch_cov_w_system as sy
     res = {}
     try:
@@ -5613,30 +5612,29 @@ def t_remote_focus(o):
                     except Refused as e:
                         o.st.ev(f"{n}: the font not put back to {f0}: {e}", "bad")
                 sy._close_settings(r)
-            with o.step(f"{n}: the main screen: cfg? mfk_ctrl, an MFK press between edit and choose") as st:
-                import orch_cable as oc
-                oc.classic(r)                       # the main screen's knob: on the Sentry the MFK press is its own
-                time.sleep(1.0)
-                rx = re.compile(r"^(.+?): (.*) \((edit|choose)\)$")
+        with o.step("both on the classic screen, alike: cfg? mfk_ctrl names the MFK's control and follows a turn") as st:
+            import orch_cable as oc
+            for r in o.r.values():
+                oc.classic(r)                       # the main screen's knob: on the Sentry the MFK is the Sentry's own
+            o.both({"freq": 14200000, "mode": 2})
+            time.sleep(1.0)
+            rx = re.compile(r"^(.+?): (.*) \((edit|choose)\)$")
+            for n, r in o.r.items():
                 m0 = rx.match(str(cfg(r, "mfk_ctrl")))
-                nxt = str(cfg(r, "knob_press_next")) == "1"
                 r.take_control()
-                r.send("key MFK 1")
-                time.sleep(0.15)
-                r.send("key MFK 0")
+                r.send("knob mfk 1")
                 time.sleep(0.8)
                 m1 = rx.match(str(cfg(r, "mfk_ctrl")))
-                out["mfk"] = {"before": m0 and m0.group(0), "after": m1 and m1.group(0), "press_next": nxt}
-                if not m0 or not m1:
-                    raise Refused(f"{n}: cfg? mfk_ctrl not 'Name: value (edit|choose)': {out['mfk']}")
-                if nxt and m1.group(1) == m0.group(1) or not nxt and m1.group(3) == m0.group(3):
-                    raise Refused(f"{n}: the MFK press changed nothing cfg? mfk_ctrl says: {out['mfk']}")
-                if not nxt:                         # back as found (the knob changing or choosing)
-                    r.send("key MFK 1")
-                    time.sleep(0.15)
-                    r.send("key MFK 0")
-                    time.sleep(0.8)
-                st.confirm(str(out["mfk"]))
+                r.send("knob mfk -1")
+                time.sleep(0.8)
+                m2 = rx.match(str(cfg(r, "mfk_ctrl")))
+                res[n]["mfk"] = {"before": m0 and m0.group(0), "turned": m1 and m1.group(0), "back": m2 and m2.group(0)}
+                if not (m0 and m1 and m2):
+                    raise Refused(f"{n}: cfg? mfk_ctrl not 'Name: value (edit|choose)': {res[n]['mfk']}")
+                # a turn changes the value (edit) or the control (choose), and the turn back undoes it
+                if m1.group(0) == m0.group(0) or m2.group(0) != m0.group(0):
+                    raise Refused(f"{n}: cfg? mfk_ctrl did not follow a turn and its turn back: {res[n]['mfk']}")
+            st.confirm(str({n: res[n]["mfk"] for n in o.r}))
         return True, f"focus? and the look's cfg names on both: {res}", res
     except Refused as e:
         return False, str(e), res
@@ -5807,7 +5805,7 @@ ROWS = [
     ("orc-takes-back", t_orc_takes_back, 120, "a VOL detent at each radio (the operator's claim, not the test's own): "
      "the orc's guard takes control back within 8 s naming the VOL knob, and runs the test again (it finds itself run "
      "again for both claims)"),
-    ("remote-focus", t_remote_focus, 150, "focus? in Settings > Display follows the MFK a detent down and back and names its row (Font walked to by it); cfg? font, theme_name, language, spmode; cfg font set, applied and put back; cfg? mfk_ctrl follows an MFK press"),
+    ("remote-focus", t_remote_focus, 150, "focus? in Settings > Display follows the MFK a detent down and back and names its row (Font walked to by it); cfg? font, theme_name, language, spmode; cfg font set, applied and put back; cfg? mfk_ctrl follows a turn"),
     ("remote-conf-race", t_remote_conf_race, 120, "the browser remote and TCI off then on within one second (the web API) still listening; off alone closed; their files gone: on (the default); files put back"),
     ("timesig-f2", t_timesig, 40, "Time Signal's F2 Set clock: Auto, Off, Auto again, as the button reads"),
     ("channels-api", t_channels_web, 60, "the Memories API: a stale Delete refused, Delete and Undo at its place, a "
