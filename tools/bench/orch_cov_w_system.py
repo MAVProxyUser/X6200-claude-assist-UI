@@ -2550,7 +2550,9 @@ def t_cluster_status(o):
 
 # ---- sys-theme-font: a theme with its own font keeps it whatever font is chosen ----
 
-OWN_FONT = ("Amber Trey", "Classic", "Black Metal", "Total Black", "1bit")
+# the themes that set their own font (theme.c's .font >= 0, and Amber Trey's file): Sentry's is the pixel font,
+# missing here until 2026-11-29 (the test called its unchanged rail a fault)
+OWN_FONT = ("Amber Trey", "Classic", "Black Metal", "Total Black", "1bit", "Sentry")
 
 
 FONT_ROW = _row_like("FONT")
@@ -2600,10 +2602,11 @@ def _font_step(o, r, turn):
 
 
 def t_theme_font(o):
-    """On each radio: with its own theme (when it has no font of its own) a font chosen in Settings > Display changes
-    the tabs' rail (their text in the new font); with a theme that sets its own font (Amber Trey, else Classic, Black
-    Metal, Total Black or 1bit; set through the web Display page) the font chosen is stored but the rail stays as it
-    was and the radio says 'Font: this theme has its own'. The font and the theme put back after"""
+    """On each radio: under a theme without a font of its own (its own theme, else the first such, RF.Guru, set
+    through the web Display page) a font chosen in Settings > Display changes the tabs' rail (their text in the new
+    font); with a theme that sets its own font (Amber Trey, else Classic, Black Metal, Total Black, 1bit or Sentry)
+    the font chosen is stored but the rail stays as it was and the radio says 'Font: this theme has its own'. The
+    font and the theme put back after"""
     import suite_cover_a as ca
     res = {}
     try:
@@ -2619,8 +2622,15 @@ def t_theme_font(o):
             f0 = _sqlite_val(r, "font") or "2"
             turn = -1 if f0 == "2" else 1
             try:
-                if theme0 not in OWN_FONT:
-                    with o.step(f"{n}: its theme {theme0!r}: another font changes the rail") as s:
+                plain = theme0 if theme0 not in OWN_FONT else next((t for t in themes if t not in OWN_FONT), None)
+                if plain:
+                    with o.step(f"{n}: a theme without a font of its own ({plain!r}): another font changes the rail") \
+                            as s:
+                        if plain != theme0:             # put back in the finally, as found
+                            _close_settings(r)
+                            if ca.disp_set(r.host, "theme", plain) != 200:
+                                raise Refused(f"{n}: the Display page refused the theme {plain!r}")
+                            time.sleep(4.0)
                         _settings(o, r, "Display")
                         a = _snap(r, "rail before")
                         f1 = _font_step(o, r, turn)
@@ -2631,9 +2641,9 @@ def t_theme_font(o):
                         _font_step(o, r, -turn)
                         _drop(a)
                         _drop(b)
-                        out["control"] = {"font": f"{f0} -> {f1}", "rail": round(moved, 3)}
+                        out["control"] = {"theme": plain, "font": f"{f0} -> {f1}", "rail": round(moved, 3)}
                         if f1 == f0 or moved < 0.02:
-                            raise Refused(f"{n}: with {theme0!r} the font {f0} -> {f1} changed the rail {moved:.1%}")
+                            raise Refused(f"{n}: with {plain!r} the font {f0} -> {f1} changed the rail {moved:.1%}")
                         s.confirm(str(out["control"]))
                 with o.step(f"{n}: {own!r}: another font stored, the rail the same, 'this theme has its own'") as s:
                     _close_settings(r)
