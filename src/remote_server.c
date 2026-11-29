@@ -70,7 +70,7 @@
  *  "on":0,"head":..,"tune":..,"ant":..,"sched":[..],"keys":[..]}', app_sentry_ghostnet_t; "set gnp 1|0" opens it, only
  *  on F), "tribal?" F's TRIBAL KNOWLEDGE page open ('tribal {"open":1,"page":3,"pages":9,"text":..}').
  *  "type TEXT" gives the text window open (a reference, a QSO line, a callsign) TEXT and its Enter, as a keyboard;
- *  "hkey VM|UP|DOWN|F1|F2 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
+ *  "hkey VM|UP|DOWN|F1|F2|F3 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
  *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it.
  *  A panel thread reads the radio (the settings' getters are safe from any thread, as the TCI
  *  server uses them) and tells the panel clients what changed every 50 ms. The apps: the FT8
@@ -1832,6 +1832,10 @@ static bool cfg_value(const char *name, char *out, size_t n) {
         audio_held_names(out, n);
         return true;
     }
+    if (!strcmp(name, "rx_dsp_off")) {          /* read only: an app holds the base's NR, NB and notches off: 1/0 */
+        snprintf(out, n, "%d", radio_rx_dsp_off() ? 1 : 0);
+        return true;
+    }
     if (!strcmp(name, "vnet_path")) {           /* read only: Zello's/SVX's audio path: radio, listen or talk */
         snprintf(out, n, "%s", vnet_path_name());
         return true;
@@ -3267,12 +3271,13 @@ static void handle_text(client_t *c, char *text) {
         scheduler_put(cwsend_apply, t, strlen(t) + 1);
         return;
     }
-    if (!strncmp(text, "hkey ", 5)) {       /* a hand mic key (the bench's): "hkey VM|UP|DOWN|F1|F2 1|0" */
+    if (!strncmp(text, "hkey ", 5)) {       /* a hand mic key (the bench's): "hkey VM|UP|DOWN|F1|F2|F3 1|0" */
         static const struct {
             const char *name;
             uint32_t    code;
         } hk[] = {{"VM", RADIO_HKEY_VM}, {"UP", RADIO_HKEY_UP}, {"DOWN", RADIO_HKEY_DOWN},
-                  {"F1", RADIO_HKEY_F1}, {"F2", RADIO_HKEY_F2}};     /* F1/F2: their key actions (Settings > Keys) */
+                  {"F1", RADIO_HKEY_F1}, {"F2", RADIO_HKEY_F2},      /* F1/F2: their key actions (Settings > Keys) */
+                  {"F3", RADIO_HKEY_H22_F3}};                         /* the X6200's H-22 mic's F3 */
         char     name[8] = "";
         int      down = -1;
         uint32_t code = 0;
@@ -3285,7 +3290,7 @@ static void handle_text(client_t *c, char *text) {
                     code = hk[i].code;
         }
         if (!code) {
-            client_text(c, "err hkey: VM, UP, DOWN, F1 or F2, then 1 or 0");
+            client_text(c, "err hkey: VM, UP, DOWN, F1, F2 or F3, then 1 or 0");
             return;
         }
         code = down ? code : 0;

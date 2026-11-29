@@ -117,6 +117,8 @@ void radio_set_tx_filter(uint16_t from_hz, uint16_t to_hz);
 /* true: NR, NB, DNF and auto DNF off in the baseband (it uses them in DIGI modes too);
  * false: back to what the settings say. Not saved */
 void radio_set_rx_dsp_off(bool all_off);
+/* The last radio_set_rx_dsp_off's word: an app holds the base's NR, NB and notches off */
+bool radio_rx_dsp_off(void);
 
 void radio_set_charger(bool on);
 

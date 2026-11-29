@@ -288,7 +288,7 @@ button greyed (not live, not missing) and each setting refused with nothing chan
 
 **Remote hooks for the tests** besides `set`/`cfg`: read-only `cfg?` names (`radio_caps`, `cwt_target`,
 `cwt_state`, `cwt_hint` and `cwt_heard` for the CW Trainer, `cw_tune_hz` for the tuning bars, `rtl_over` for the SDR channel's strength, `upd_state` for the update question, `a_tx_rows`,
-`beacons_heard_<band>`, `language`, `spmode`; `font`, `theme_name` and `freq_accel` settable, the look applied live; `audio_held`, `vnet_path` for the voice links), `focus?` (what the MFK's focus is on: kind, edit, its text as shown, for the Settings walks instead of OCR), and `cwsend TEXT` (operate, a session that may transmit): the radio's own keyer sends
+`beacons_heard_<band>`, `language`, `spmode`; `font`, `theme_name` and `freq_accel` settable, the look applied live; `audio_held`, `vnet_path` for the voice links, `rx_dsp_off` for the apps that hold the base's NR/NB/notches off), `focus?` (what the MFK's focus is on: kind, edit, its text as shown, for the Settings walks instead of OCR), and `cwsend TEXT` (operate, a session that may transmit): the radio's own keyer sends
 TEXT in CW/CW-R when it is idle, as TCI's CW macros do, without a TCI client (the CW Trainer's answers).
 
 ## Over-the-air coverage (every transmission test, 0.1 W over the 80 dB cable unless said)
@@ -394,7 +394,7 @@ Channels over FT8 (the hand mic's V/M), birdie marks, the CW Keyboard's refusals
 the CW Trainer (Learn and Calls answered by TCI CW at 0 W, receive-only ranges) and the first-start guide. They
 read the GUI through three read-only bench hooks of the remote: `fkeys?` (the five F-key labels as drawn, so a
 key is pressed only on a page the test has read), `type TEXT` (the open text window's text and its Enter) and
-`hkey VM|UP|DOWN|F1|F2 1|0` (a hand mic key), `knob ring N` (the X6200's MFK inner ring: what the MFK controls); the screen's own words by tesseract's OCR of a screenshot. References and
+`hkey VM|UP|DOWN|F1|F2|F3 1|0` (a hand mic key; F3 the H-22's), `knob ring N` (the X6200's MFK inner ring: what the MFK controls); the screen's own words by tesseract's OCR of a screenshot. References and
 positions come from the radio's own lists at run time (refs.tsv), never written in the test.
 
 **The receivers measured (orch_rx.py, 2026-11-26).** What each radio's receiver does to a known signal, in its

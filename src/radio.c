@@ -1158,7 +1158,16 @@ void radio_set_tx_filter(uint16_t from_hz, uint16_t to_hz) {
     WITH_RADIO_LOCK(hw_set_i(HW_TX_FILTER_LOW, from_hz); hw_set_i(HW_TX_FILTER_HIGH, to_hz));
 }
 
+/* An app holds the base's NR, NB and notches off (JS8, the digital apps): the last radio_set_rx_dsp_off's word, for
+ * the bench (the remote's cfg? rx_dsp_off) */
+static atomic_bool rx_dsp_all_off;
+
+bool radio_rx_dsp_off(void) {
+    return atomic_load(&rx_dsp_all_off);
+}
+
 void radio_set_rx_dsp_off(bool all_off) {
+    atomic_store(&rx_dsp_all_off, all_off);
     bool nr = param_i_get(cfg_nr), nb = param_i_get(cfg_nb);
     bool dnf = param_i_get(cfg_dnf), dnf_auto = param_i_get(cfg_dnf_auto);
 
