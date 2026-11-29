@@ -14,7 +14,8 @@
  *  the GUI reads (the same path as the real keys: long presses, the screen waking, all of it).
  *
  *  Frames: binary, 8 bytes header {u16 width, u16 height, u32 sequence} little endian, then JPEG.
- *  Commands (text): "key NAME 1|0" (press, release), "knob main|vol|mfk N" (detents, signed),
+ *  Commands (text): "key NAME 1|0" (press, release), "knob main|vol|mfk|ring N" (detents, signed; ring: the X6200's
+ *  MFK inner ring),
  *  "ping [N]". Answers: "hello <version> <boot>", "size W H", "pong [N]", "err <text>". <boot> is a
  *  number chosen when the GUI started: a page that sees it change knows the radio restarted and
  *  nothing it had asked for survived (R6). The pong repeats the ping's number: a pong is dropped
@@ -180,6 +181,7 @@
 #include <fcntl.h>
 #include <jpeglib.h>
 #include <linux/input.h>
+#include <sys/ioctl.h>
 #include <math.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -400,6 +402,9 @@ static atomic_bool spots_resend;    /* a new panel client: the spots go out agai
 static atomic_bool state_resend;    /* a "set" dropped on the LVGL thread: the state goes out to all again */
 static int         wake_fd[2] = {-1, -1};
 static int         dev_keypad = -1, dev_power = -1, dev_main = -1, dev_vol = -1, dev_mfk = -1;
+#ifdef BOARD_DEV_MFK_INNER
+static int         dev_ring = -1, ring_axis = REL_X;   /* the X6200's MFK inner ring ("knob ring N"): its own device */
+#endif
 
 /* The screen: shadow (LVGL thread), frame (handed over), enc and prev (encoder thread). With the DRM planes the
  * waterfall plane's picture goes with frame and enc (frame_under, enc_under, has_under: this frame has one): the
@@ -1052,6 +1057,20 @@ static int key_code(const char *name) {
     return -1;
 }
 
+#ifdef BOARD_DEV_MFK_INNER
+/* The relative axis a device reports (an event of another the kernel drops on a write), REL_X when it says none */
+static int rel_axis(int fd) {
+    unsigned long bits[(REL_MAX + 8 * sizeof(long)) / (8 * sizeof(long))] = {0};
+
+    if (fd < 0 || ioctl(fd, EVIOCGBIT(EV_REL, sizeof(bits)), bits) < 0)
+        return REL_X;
+    for (int a = 0; a <= REL_MAX; a++)
+        if ((bits[a / (8 * sizeof(long))] >> (a % (8 * sizeof(long)))) & 1)
+            return a;
+    return REL_X;
+}
+#endif
+
 /* A knob turned n detents (signed, positive clockwise): one event per detent, as the hardware
  * reports them. The main knob counts right turns as positive, VOL and MFK count left turns as
  * positive (knob_device.c, mfk_device.c): their events go out the other way round */
@@ -1064,6 +1083,10 @@ static bool knob_emit(const char *name, int n) {
         fd = dev_vol, axis = REL_Y, dir = -1;
     else if (!strcasecmp(name, "mfk"))
         fd = dev_mfk, axis = REL_Z, dir = -1;
+#ifdef BOARD_DEV_MFK_INNER
+    else if (!strcasecmp(name, "ring"))         /* the inner ring: what the MFK controls (knob_device.c: left +) */
+        fd = dev_ring, axis = ring_axis, dir = -1;
+#endif
     else
         return false;
     if (n > 50) n = 50;
@@ -4306,6 +4329,10 @@ void remote_server_init(void) {
     dev_main   = dev_open(DEV_MAIN);
     dev_vol    = dev_open(DEV_VOL);
     dev_mfk    = dev_open(DEV_MFK);
+#ifdef BOARD_DEV_MFK_INNER
+    dev_ring   = dev_open(BOARD_DEV_MFK_INNER);
+    ring_axis  = rel_axis(dev_ring);
+#endif
     conf_read();
     sess_load();
     if (pipe2(wake_fd, O_NONBLOCK | O_CLOEXEC) < 0) {

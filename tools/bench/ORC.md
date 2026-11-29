@@ -394,7 +394,7 @@ Channels over FT8 (the hand mic's V/M), birdie marks, the CW Keyboard's refusals
 the CW Trainer (Learn and Calls answered by TCI CW at 0 W, receive-only ranges) and the first-start guide. They
 read the GUI through three read-only bench hooks of the remote: `fkeys?` (the five F-key labels as drawn, so a
 key is pressed only on a page the test has read), `type TEXT` (the open text window's text and its Enter) and
-`hkey VM|UP|DOWN|F1|F2 1|0` (a hand mic key); the screen's own words by tesseract's OCR of a screenshot. References and
+`hkey VM|UP|DOWN|F1|F2 1|0` (a hand mic key), `knob ring N` (the X6200's MFK inner ring: what the MFK controls); the screen's own words by tesseract's OCR of a screenshot. References and
 positions come from the radio's own lists at run time (refs.tsv), never written in the test.
 
 **The receivers measured (orch_rx.py, 2026-11-26).** What each radio's receiver does to a known signal, in its
