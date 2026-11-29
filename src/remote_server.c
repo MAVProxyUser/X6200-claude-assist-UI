@@ -1843,6 +1843,11 @@ static bool cfg_value(const char *name, char *out, size_t n) {
         audio_held_names(out, n);
         return true;
     }
+    if (!strcmp(name, "wf_rows")) {             /* read only: rows given to the main waterfall since the start (still
+                                                   while an app rests it: JS8's main_dsp) */
+        snprintf(out, n, "%u", (unsigned)dsp_waterfall_rows());
+        return true;
+    }
     if (!strcmp(name, "mfk_ctrl")) {            /* read only: the MFK's control "Name: value", then " (edit)" while a
                                                    turn changes it or " (choose)" while a turn chooses the control */
         pthread_mutex_lock(&focus_mux);

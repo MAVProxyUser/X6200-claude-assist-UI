@@ -2361,6 +2361,53 @@ def _shot_at(o, r, label):
     return p, (t0 + time.time()) / 2
 
 
+def _wf_count(r):
+    """The rows the GUI has given its main waterfall (the remote's cfg? wf_rows, from 2026-11-29); None from an older
+    GUI: the test judges pictures then"""
+    try:
+        return int(oa.cfg(r, "wf_rows"))
+    except (Refused, ValueError, TypeError):
+        return None
+
+
+def _js8_wf_by_count(o, r, n, out):
+    """The judge by the GUI's own count of the main waterfall's rows (the pictures could not settle it on a quiet band:
+    the X6200's near-empty waterfall matched itself as well 80 rows on as anywhere, 2026-11-29): rows while JS8 is
+    closed; none from a second after JS8 opens (main_dsp rests it) until it closes, 12 s; rows again after"""
+    with o.step(f"{n}: the main waterfall's rows counted, JS8 closed") as s:
+        c0 = _wf_count(r)
+        time.sleep(2.0)
+        c1 = _wf_count(r)
+        out["closed_rows_2s"] = c1 - c0
+        if c1 - c0 < 2:
+            raise Refused(f"{n}: the main waterfall got {c1 - c0} rows in 2 s with JS8 closed")
+        s.confirm(f"{c1 - c0} rows in 2 s")
+    with o.step(f"{n}: JS8 open: its own waterfall moves, the main one gets no rows; closed: rows again") as s:
+        r.take_control()
+        r.send(f"open {JS8_ACTION}")
+        r.wait("the JS8 window", lambda: oa.win(r).upper().startswith("JS8"), 12)
+        a = oa.shot(o, r, "js8 waterfall a")
+        time.sleep(1.0)
+        k0 = _wf_count(r)
+        time.sleep(1.0)
+        b = oa.shot(o, r, "js8 waterfall b")
+        own = _diff(a, b, (12, 150, 790, 200), thr=20) if a and b else 0
+        time.sleep(10.0)
+        k1 = _wf_count(r)
+        r.send("close")
+        r.wait("JS8 closed", lambda: not oa.win(r).upper().startswith("JS8"), 8)
+        time.sleep(2.5)
+        k2 = _wf_count(r)
+        out["js8"] = {"js8_moves": round(own, 3), "rows_open_11s": k1 - k0, "rows_after_2s": k2 - k1}
+        if own < 0.01:
+            raise Refused(f"{n}: JS8's own waterfall did not move ({own:.1%})")
+        if k1 - k0 > 1:
+            raise Refused(f"{n}: the main waterfall got {k1 - k0} rows in 11 s under JS8")
+        if k2 - k1 < 2:
+            raise Refused(f"{n}: the main waterfall got {k2 - k1} rows in the 2.5 s after JS8 closed")
+        s.confirm(str(out["js8"]))
+
+
 def t_js8_wf_still(o):
     """Each radio on its classic screen (its waterfall in 2D for the test, wf_3d put back after), both on 14.078 USB-D:
     the waterfall's own scroll measured (two pictures: how many rows it moved, rows a second); a picture, JS8 opened
@@ -2386,6 +2433,9 @@ def t_js8_wf_still(o):
             s.confirm("classic, 2D, 14.078 USB-D")
         for n, r in _both(o):
             out = res[n] = {}
+            if _wf_count(r) is not None:
+                _js8_wf_by_count(o, r, n, out)
+                continue
             with o.step(f"{n}: the main waterfall's own scroll, JS8 closed") as s:
                 pa, ta = _shot_at(o, r, "main waterfall a")
                 pb, tb = _shot_at(o, r, "main waterfall b")
@@ -3985,8 +4035,9 @@ def tests(Test, A, B):
              t_owner_poweroff, 1200),
         Test("sys-wr12-bypass", "X6200", "the WR12 put back in bypass after a GUI kill and an S95gui restart",
              t_wr12_bypass, 90),
-        Test("sys-js8-wf-still", "both RX", "the classic screen's waterfall stands still while JS8 is open (its rows the "
-             "same after), JS8's own moves", t_js8_wf_still, 240),
+        Test("sys-js8-wf-still", "both RX", "the classic screen's waterfall stands still while JS8 is open (the GUI's "
+             "count of its rows: none while open, some before and after; pictures on an older GUI), JS8's own moves",
+             t_js8_wf_still, 240),
         Test("sys-cluster-status", "both RX", "internet: the Cluster app's status line says what the web Link card says, "
              "connected", t_cluster_status, 60),
         Test("sys-theme-font", "both", "a theme with its own font keeps it whatever font is chosen ('this theme has its "

@@ -227,6 +227,7 @@ static std::atomic<float> own_tone_gain{1.0f};  /* cw_own_tone_gain() at the KEY
 
 /* FT8 and other dialogs switch the panorama off to save CPU */
 static std::atomic<bool> waterfall_enabled{true};
+static std::atomic<uint32_t> waterfall_rows{0};     /* rows given to the main waterfall: the remote's cfg? wf_rows */
 static std::atomic<bool> spectrum_enabled{true};
 /* Spectrum off the screen: its FFT is not run (the walkie bandscope always needs it) */
 static std::atomic<bool> spectrum_shown{true};
@@ -429,8 +430,10 @@ static void frame_out(uint64_t now, bool tx, uint32_t base_freq, uint32_t covers
         pthread_mutex_unlock(&snap_mux);
     }
 
-    if (waterfall_enabled.load(std::memory_order_relaxed))
+    if (waterfall_enabled.load(std::memory_order_relaxed)) {
         waterfall_data(wf_db, WATERFALL_NFFT, tx, base_freq, span);
+        waterfall_rows.fetch_add(1, std::memory_order_relaxed);
+    }
 
     if (tx)
         after_tx = 2;
@@ -771,6 +774,10 @@ void dsp_reset() {
     psd_sp_tx->reset();
     psd_wf_rx->reset();
     psd_wf_tx->reset();
+}
+
+uint32_t dsp_waterfall_rows(void) {
+    return waterfall_rows.load(std::memory_order_relaxed);
 }
 
 void dsp_set_waterfall_enabled(bool enabled) {

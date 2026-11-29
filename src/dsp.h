@@ -43,6 +43,8 @@ void dsp_reset();
 int dsp_meter_lag_ms();
 
 void dsp_set_waterfall_enabled(bool enabled);
+/* The rows given to the main waterfall since the start: still while an app rests it (JS8), for the bench */
+uint32_t dsp_waterfall_rows(void);
 void dsp_set_spectrum_enabled(bool enabled);
 
 void dsp_put_audio_samples(size_t nsamples, int16_t *samples);
