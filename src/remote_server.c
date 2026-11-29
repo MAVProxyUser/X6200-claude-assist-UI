@@ -172,6 +172,7 @@
 #include "tci_ws.h"
 #include "tx_meters.h"
 #include "update_watch.h"   /* "cfg? upd_state" */
+#include "knob_info.h"      /* "cfg? mfk_ctrl" */
 #include "wefax_window.h"
 #include "voice.h"
 
@@ -1482,6 +1483,11 @@ static int utf8_seq(const unsigned char *s) {
 static pthread_mutex_t focus_mux = PTHREAD_MUTEX_INITIALIZER;
 static char            focus_txt[320], focus_kind[12];
 static bool            focus_edit;
+/* "cfg? mfk_ctrl"'s, taken with it: the MFK's control as its knob line says it, "Name: value", and whether a turn
+ * changes the value (edit) or chooses the control. The knob line's own text is drawn dim over the frequency scale,
+ * where the bench's OCR could not find "Cluster order" in 40 turns (2026-11-29) */
+static char            mfk_txt[96];
+static bool            mfk_edit;
 
 static size_t json_str(char *out, size_t n, const char *s) {
     size_t k = 0;
@@ -1830,6 +1836,13 @@ static bool cfg_value(const char *name, char *out, size_t n) {
     if (!strcmp(name, "audio_held")) {          /* read only: the listeners a voice link holds ("station" while a
                                                  * Zello or SVX message plays over the Internet radio), "" none */
         audio_held_names(out, n);
+        return true;
+    }
+    if (!strcmp(name, "mfk_ctrl")) {            /* read only: the MFK's control "Name: value", then " (edit)" while a
+                                                   turn changes it or " (choose)" while a turn chooses the control */
+        pthread_mutex_lock(&focus_mux);
+        snprintf(out, n, "%s (%s)", mfk_txt[0] ? mfk_txt : "none", mfk_edit ? "edit" : "choose");
+        pthread_mutex_unlock(&focus_mux);
         return true;
     }
     if (!strcmp(name, "rx_dsp_off")) {          /* read only: an app holds the base's NR, NB and notches off: 1/0 */
@@ -4133,12 +4146,24 @@ static void focus_follow(void) {
     lv_obj_t   *f = keyboard_group ? lv_group_get_focused(keyboard_group) : NULL;
     bool        edit = keyboard_group && lv_group_get_editing(keyboard_group);
 
+    const char *kname = NULL;
+    char        kval[48] = "";
+    float       klevel;
+    bool        kedit = false, kok;
+
     if (f)
         obj_texts(f, txt, sizeof(txt), 0, 0, &kind);
+    kok = knobs_info(false, &kname, kval, sizeof(kval), &klevel, &kedit) && kname;  /* the knob's value() runs here,
+                                                                                       on the GUI's thread */
     pthread_mutex_lock(&focus_mux);
     snprintf(focus_txt, sizeof(focus_txt), "%s", txt);
     snprintf(focus_kind, sizeof(focus_kind), "%s", f ? kind : "none");
     focus_edit = edit;
+    if (kok)
+        snprintf(mfk_txt, sizeof(mfk_txt), "%s: %s", kname, kval);
+    else
+        mfk_txt[0] = 0;
+    mfk_edit = kedit;
     pthread_mutex_unlock(&focus_mux);
 }
 

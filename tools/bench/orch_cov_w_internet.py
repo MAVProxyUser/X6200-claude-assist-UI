@@ -701,6 +701,8 @@ def t_cluster_app(o):
 
                 def on_s1(n, r):
                     p, txt = _text(o, r, "cluster app s1", box=oa.WINDOW_BOX)
+                    if not oa.ocr_alike(txt, s1["c"]):     # S1 is the chosen row, amber: read line by line
+                        txt += "\n" + oa.ocr_bars(p, LIST_ROWS_BOX)
                     if not oa.ocr_has(txt, "VFO") or not oa.ocr_alike(txt, s1["c"]):
                         raise Refused(f"{n}: the list without the VFO row or {s1['c']} ({' '.join(txt.split())[:160]!r})")
                     fresh = [x["c"] for x in spots(r) if band_of(x["f"]) == band and x["a"] <= 1
@@ -1098,6 +1100,7 @@ COLUMN_BOX = (520, 60, 800, 430)            # cluster_column.c: COL_W 244 at the
 # its title and rows alone, under the frequency scale: the scale's labels (14.004, 14.006...) are kHz too, and in
 # COLUMN_BOX they passed the kHz check whatever the column showed (2026-11-29)
 COLUMN_ROWS_BOX = (800 - 244, 172, 800, 430)
+LIST_ROWS_BOX = (14, 164, 786, 394)        # the Cluster app's list rows (dialog_cluster.c), under its header
 # OCR lookalikes made one for comparing (11-28: the column's 'Cluster 20m - Freq' read 'Cluster 26m - Freg', 14006 as
 # 14446; 'All' may come as 'A11')
 LOOSE = str.maketrans({"O": "0", "@": "0", "Q": "0", "D": "0", "6": "0", "8": "0", "I": "L", "1": "L", "|": "L",
@@ -1182,21 +1185,22 @@ def t_cluster_column(o):
                     nxt = str(oa.cfg(r, "knob_press_next")) == "1"
                     if not nxt:
                         _keys(r, "MFK")                 # a press: the knob chooses the control
-                    found = None
+                    found, seen = None, []
                     for i in range(40):
-                        t0 = time.time()
                         if nxt:
                             _keys(r, "MFK")
                         else:
                             r.send("knob mfk 1")
                             time.sleep(0.6)
-                        said = " ".join(oa.msgs_since(r, t0))
-                        if "Cluster order" in said or oa.ocr_has(_text(o, r, "mfk control")[1], "Cluster order"):
+                        time.sleep(0.4)                 # the remote's snapshot is taken each frame
+                        now = str(oa.cfg(r, "mfk_ctrl"))    # "Name: value (edit|choose)": the knob line's own words,
+                        seen.append(now.split(":")[0])      # drawn dim over the scale, where OCR missed them (11-29)
+                        if now.startswith("Cluster order:"):
                             found = i + 1
                             break
                     if not found:
-                        raise Refused(f"{n}: 'Cluster order' not found among the MFK's controls in 40 turns (needs a "
-                                      f"GUI hook: the MFK's control as a state key, 'mfk')")
+                        raise Refused(f"{n}: 'Cluster order' not among the MFK's controls in 40 turns: "
+                                      f"{list(dict.fromkeys(seen))}")
                     if not nxt:
                         _keys(r, "MFK")                 # back to changing its value
                     v0 = oa.cfg(r, "cluster_order")

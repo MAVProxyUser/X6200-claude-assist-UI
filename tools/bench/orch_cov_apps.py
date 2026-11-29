@@ -355,6 +355,29 @@ def ocr_alike(text, word):
     return re.search("".join(f"[{ALIKE_WIDE[c]}]" if c in ALIKE_WIDE else c for c in w), t) is not None
 
 
+def ocr_bars(path, box, least=12):
+    """The highlighted bars in box (the lines whose middle pixel is light: the theme's amber behind a chosen row) each
+    read alone as one line, their texts joined: such a row (dark text on the bar) is lost in a read of the whole list
+    (2026-11-29: the cluster list's chosen G3VMW), and read alone it reads right"""
+    if not path or not os.path.exists(path):
+        return ""
+    from PIL import Image
+    im = Image.open(path).convert("L").crop(box)
+    light = [sorted(im.crop((0, y, im.width, y + 1)).getdata())[im.width // 2] > 100 for y in range(im.height)]
+    out, y = [], 0
+    while y < len(light):
+        if not light[y]:
+            y += 1
+            continue
+        y1 = y
+        while y1 < len(light) and light[y1]:
+            y1 += 1
+        if y1 - y >= least:
+            out.append(ocr(path, box=(box[0], box[1] + y, box[2], box[1] + y1), psm=7))
+        y = y1
+    return "\n".join(out)
+
+
 def shot_text(o, r, label, box=None, psm=11):
     """(picture path, its OCR text)"""
     p = shot(o, r, label)
