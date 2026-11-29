@@ -179,7 +179,14 @@ While the radios charged (11-28 eve): CI-V `11 20` (Icom's 20 dB) stored 32 as t
 now (civ-split-step-att); x6x00-df ends after 30 s when no client ever came (ffd9ae1, its repo); the remote's
 `focus?` (the MFK's focus: kind, edit, text) and cfg `font`/`theme_name` (set, applied live), `language`/`spmode`
 (read): orch remote-focus; hkey F1/F2 (the hand mic's F keys), cfg freq_accel. The 253 partly-tested features: six
-writers, orch_cov_p_look (26), _nets (41), _sys (39), _tx (56) registered (1078 tests); _web and _apps still writing.
+writers, orch_cov_p_look (26), _nets (41), _sys (39), _tx (56), _web (50), _apps (73): all registered, 1201 tests,
+none run yet. More reviewed: tci-always and remote-admin-first stopped the GUI alone before putting files back (now
+one stop-write-start), the SSH page test keeps authorized_keys, first-start's F/Q1TST runs with the cluster link off;
+bench.py testcall kept a compound test call (Q1TST/6Y, F/Q1TST) as the owner's: never now. Owner files new in them:
+update_install, svx_enroll, svx_remove, own_call (FT8 grid/modifier send the owner's call), trainer_off_band (the
+trainer's 0 W sidetone on 9.500 MHz), patched_base. Hooks the apps writer wants: state bicon/bcol + set batt_fake,
+remote dark 1|0, cfg? audio_held, key ESC, remote nodata 1|0. Code against the manual (tests fail on them): CW
+messages' Undo puts it at the end; account key files on FAT read 0755, not root only.
 Reviewed before registering: the cluster takeover test (a public node, the station's call, from this computer) and the
 updater's crafted kernel bundles (the real install, --kernel) behind owner files of their own (owner_ok_cluster_takeover,
 owner_ok_update_kernel); TUNE pinned to 0.1 W; TCI's Forget all reloads the owner's allowed list whatever happens.

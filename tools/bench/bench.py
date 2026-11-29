@@ -74,6 +74,7 @@ DEAF_MIN_POWERED = 10       # passes (50 ms each) with power before an over can 
 FULL_RATING_MAX_W = 10.0
 FULL_RATING_KEY_S = 10
 TEST_CALL = re.compile(r"^Q[0-9]TST$")
+TEST_CALL_ANY = re.compile(r"(^|/)Q\dTST(/|$)")      # a test call, alone or with a prefix or suffix
 
 FT8_DIAL = {"40m": 7074000, "30m": 10136000, "20m": 14074000, "17m": 18100000, "15m": 21074000,
             "12m": 24915000, "10m": 28074000, "6m": 50313000}
@@ -2764,7 +2765,9 @@ def cmd_testcall(c, a):
     else:
         if not TEST_CALL.match(a.call):
             raise Refused("a test callsign is Q<digit>TST")
-        if not TEST_CALL.match(cur):
+        # a test call in any form is never kept as the radio's own: a compound one a cut run left there (Q1TST/6Y,
+        # F/Q1TST) went into calls.json over the owner's call (2026-11-28)
+        if not TEST_CALL_ANY.search(cur):
             saved[a.name] = cur
             saved[a.name + ".pskreporter"] = pskr
         q = (f"insert or replace into params(name,val) values('callsign','{a.call}'); "
