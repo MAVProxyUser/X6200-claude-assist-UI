@@ -310,6 +310,26 @@ NO_MIC_JS = r"""
 CHIPS_JS = "() => [...document.querySelectorAll('#hl span.hc')].map(s => [s.className, s.innerText.trim()])"
 
 
+# The pages _page has open, with the thread that made each: sync Playwright hands a page's events (an alert, a
+# confirm, beforeunload) to its handlers only inside a Playwright call on that thread, so a wait in time.sleep never
+# saw the Time page's Sync answer (2026-11-29). _pump waits by the newest page of the calling thread when there is one
+_OPEN_PAGES = []
+
+
+def _pump(secs):
+    import threading
+    me = threading.get_ident()
+    page = next((p for p, t in reversed(_OPEN_PAGES) if t == me), None)
+    if page is not None:
+        try:
+            if not page.is_closed():
+                page.wait_for_timeout(secs * 1000)
+                return
+        except Exception:  # noqa: BLE001  (a page closing meanwhile)
+            pass
+    time.sleep(secs)
+
+
 @contextlib.contextmanager
 def _page(r, path="/panel", kind="rx", https=False, wav=None, mic=True, drop=None, viewport=None, extra_js=(),
           token=True):
@@ -336,10 +356,17 @@ def _page(r, path="/panel", kind="rx", https=False, wav=None, mic=True, drop=Non
         for js in extra_js:
             ctx.add_init_script(js)
         page = ctx.new_page()
+        import threading
+        mine = (page, threading.get_ident())
+        _OPEN_PAGES.append(mine)
         page.goto(f"{'https' if https else 'http'}://{r.host}{path}", wait_until="domcontentloaded", timeout=25000)
-        time.sleep(3)
+        page.wait_for_timeout(3000)
         yield page, ctx
     finally:
+        try:
+            _OPEN_PAGES.remove(mine)
+        except (NameError, UnboundLocalError, ValueError):
+            pass
         try:
             br.close()
         finally:
@@ -376,7 +403,7 @@ def _wait_page(page, what, js, secs, every=0.25):
             last = None
         if last:
             return last
-        time.sleep(every)
+        page.wait_for_timeout(every * 1000)     # not time.sleep: the page's dialogs answered meanwhile
     raise Refused(f"the page: {what} not seen in {secs:.0f} s (last {last!r})")
 
 
@@ -401,8 +428,8 @@ keep = set(x for x in sys.argv[1].split(',') if x)
 n = 0
 pat = re.compile(r'(?i)<call:\d+(?::\w)?>Q\dTST')
 for p in glob.glob('/mnt/field/logs/*.adi'):
-    if time.time() - os.path.getmtime(p) > 6 * 3600:
-        continue
+    # every log file: a test call is never the owner's (Q<digit>TST), and one an earlier test left in yesterday's
+    # file (older than the 6 h this looked at) failed every test after it (web-delete-undo, 2026-11-29)
     s = open(p, errors='replace').read()
     h = re.search(r'(?i)<eoh>', s)
     e = h.end() if h else 0
@@ -705,7 +732,7 @@ def _until_true(what, cond, secs, every=0.5):
             last = None
         if last:
             return last
-        time.sleep(every)
+        _pump(every)
     raise Refused(f"{what} not within {secs:.0f} s (last {last!r})")
 
 
@@ -3036,10 +3063,20 @@ def t_web_rows(o):
                             raise Refused(f"{n}: the bar does not count the changed row: {bar!r}")
                         s.confirm(f"{row}; {bar}")
                     with o.step(f"{n}: leaving with a row unsaved asks first") as s:
+                        # sync Playwright hands events over only inside its own calls: the dialog waited for by one
+                        # (expect_event); a handler and time.sleep never saw it (2026-11-29, '[]' on a page that asks)
                         kinds = []
-                        page.on("dialog", lambda dg: (kinds.append(dg.type), dg.accept()))
-                        page.close(run_before_unload=True)
-                        time.sleep(1.5)
+                        try:
+                            with page.expect_event("dialog", timeout=6000) as ev:
+                                page.close(run_before_unload=True)
+                            kinds.append(ev.value.type)
+                            try:
+                                ev.value.accept()
+                            except Exception:
+                                pass
+                        except Exception as e:
+                            if "Timeout" not in type(e).__name__ and "imeout" not in str(e):
+                                raise
                         out["leave"] = kinds
                         if "beforeunload" not in kinds:
                             raise Refused(f"{n}: leaving with unsaved rows asked nothing ({kinds})")

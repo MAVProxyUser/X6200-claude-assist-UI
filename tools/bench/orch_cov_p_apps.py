@@ -4338,29 +4338,27 @@ def t_b_iradio_network(o):
                     return out
                 res["list"] = oa.each(o, lists, wait=120)
                 s.confirm(str(res["list"]))
-            with o.step("the countries: 23 h old kept, 25 h old asked again, as Country shows them") as s:
+            with o.step("the countries: Country shows them; the helper keeps them 23 h, asks again at 25 h") as s:
+                # The day is the helper's rule (x6100-iradio countries, DAY_S): the GUI asks it once a run and keeps
+                # the list in memory, so a Country press after aging the file never reached the rule (11-29: '25 h
+                # old kept' on both). The helper run as the GUI runs it, on the file aged
                 def countries(n, r):
                     path = f"{wi.IR_CACHE}/countries.tsv"
                     out = {}
+                    oa.press_label(r, r"^Country$", _B_IR)
+                    wi._wait_text(o, r, "iradio countries", lambda t: oa.ocr_has(t, "Countries"), 30)
+                    end = time.time() + 30
+                    while time.time() < end and not oa.ssh(r, f"[ -e {path} ] && echo y; true").strip():
+                        time.sleep(1)
                     for secs, again in ((23 * 3600, False), (25 * 3600, True)):
-                        if not oa.ssh(r, f"[ -e {path} ] && echo y; true").strip():
-                            oa.press_label(r, r"^Country$", _B_IR)
-                            wi._wait_text(o, r, "iradio countries", lambda t: oa.ocr_has(t, "Countries"), 30)
                         age(r, path, secs)
                         m0 = _mtime(r, path)
-                        bench.close_apps(r)
-                        r.take_control()
-                        r.send("open 201")
-                        r.wait("Internet radio", lambda: oa.win(r).startswith("Internet radio"), 10)
-                        time.sleep(3)
-                        oa.press_label(r, r"^Country$", _B_IR)
-                        wi._wait_text(o, r, "iradio countries again", lambda t: oa.ocr_has(t, "Countries"), 30)
-                        time.sleep(3)
+                        got = oa.ssh(r, "x6100-iradio countries 2>&1 | wc -l", 60).strip()
                         m1 = _mtime(r, path)
                         if (m1 != m0) != again:
                             raise Refused(f"{n}: the countries {secs // 3600} h old "
-                                          f"{'asked again' if m1 != m0 else 'kept'}")
-                        out[f"{secs // 3600} h"] = "asked again" if again else "kept"
+                                          f"{'asked again' if m1 != m0 else 'kept'} ({got} lines)")
+                        out[f"{secs // 3600} h"] = ("asked again" if again else "kept") + f", {got} countries"
                     return out
                 res["countries"] = oa.each(o, countries, wait=150)
                 s.confirm(str(res["countries"]))

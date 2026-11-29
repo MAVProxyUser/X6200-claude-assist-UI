@@ -2567,7 +2567,7 @@ def t_delete_undo(o):
                                        "('table.log tbody tr')) if (tr.innerText.indexOf('Q9TST') >= 0) return true; "
                                        "return false; })()", 20)
                             page.locator("table.log tbody tr", has_text="Q9TST").first.locator("button.remove").click()
-                            time.sleep(1.0)
+                            page.wait_for_timeout(1000)     # the confirm answered meanwhile
                             q_left = bool(nw._logs_item(r, "Q9TST"))
                         with _page(r, "/field") as (page2, _):
                             asked2 = _dialogs(page2, accept=False)
@@ -2575,7 +2575,7 @@ def t_delete_undo(o):
                                        ">= 0", 20)
                             page2.locator("#logs tbody tr", has_text=log_name).first.locator(
                                 "button", has_text="Delete").click()
-                            time.sleep(1.0)
+                            page2.wait_for_timeout(1000)     # the confirm answered meanwhile
                         f_left = bool(oa.ssh(r, f"ls /mnt/field/logs/{log_name} 2>/dev/null; true").strip())
                         out["no_undo"] = {"qso_q": (asked[-1] if asked else "")[:90], "qso_kept": q_left,
                                           "log_q": (asked2[-1] if asked2 else "")[:90], "log_kept": f_left}
