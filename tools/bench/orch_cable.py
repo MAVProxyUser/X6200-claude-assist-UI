@@ -4509,7 +4509,9 @@ def t_pskreporter(o, s, l):
     except Refused as e:
         return False, str(e), res
     finally:
-        ssh(L.host, "pkill -f pskr_catch.py; [ -f /tmp/hosts.bench ] && cp /tmp/hosts.bench /etc/hosts; "
+        # no pkill on the radios: the catcher found by ps (11-29)
+        ssh(L.host, "for p in $(ps w | grep '[p]skr_catch.py' | awk '{print $1}'); do kill $p; done; "
+                    "[ -f /tmp/hosts.bench ] && cp /tmp/hosts.bench /etc/hosts; "
                     + "; ".join(f"ip route del blackhole {ip}/32 2>/dev/null" for ip in real)
                     + "; rm -f /tmp/hosts.bench /tmp/pskr_catch.py /tmp/pskr_catch.bin")
         if ssh(L.host, "cat /etc/hosts") != hosts0:

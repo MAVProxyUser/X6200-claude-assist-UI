@@ -3789,7 +3789,7 @@ def t_btgps_backoff(o):
         return False, _err(e), res
     finally:
         if r is not None:
-            _ssh_q(r, f"pkill -f {_m('orch_cov_w_btinput').MON_SCRIPT} 2>/dev/null; rm -f "
+            _ssh_q(r, oa.ps_kill(_m('orch_cov_w_btinput').MON_SCRIPT) + "; rm -f "
                       f"{_m('orch_cov_w_btinput').MON_FILE} {_m('orch_cov_w_btinput').MON_SCRIPT}; true")
         oa.home_both(o)
 

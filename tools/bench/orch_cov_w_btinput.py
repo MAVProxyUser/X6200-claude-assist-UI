@@ -2766,7 +2766,7 @@ def t_btgps_backoff(o):
     finally:
         if r is not None:
             try:
-                oa.ssh(r, f"pkill -f {MON_SCRIPT} 2>/dev/null; rm -f {MON_FILE} {MON_SCRIPT}; true")
+                oa.ssh(r, oa.ps_kill(MON_SCRIPT) + f"; rm -f {MON_FILE} {MON_SCRIPT}; true")
             except (Refused, OSError, subprocess.SubprocessError):
                 pass
         oa.home_both(o)

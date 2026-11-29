@@ -3382,12 +3382,12 @@ srv.serve_forever()
 def _b_server_start(r, name, src, args, secs=90):
     """A small Python server of the test's own started on r in the background (its source sent over SSH), waited for
     until it says it listens; Refused with what it said when it does not"""
-    oa.ssh(r, f"pkill -f '/tmp/bench_{name}.py' 2>/dev/null; true")
+    oa.ssh(r, oa.ps_kill(f"/tmp/bench_{name}.py") + "; true")
     bench.ssh(r.host, f"cat > /tmp/bench_{name}.py", input=src)
     oa.ssh(r, f"(python3 /tmp/bench_{name}.py {args} </dev/null >/tmp/bench_{name}.out 2>&1 &) ; true")
     end = time.time() + secs
     while True:
-        out = oa.ssh(r, f"cat /tmp/bench_{name}.out 2>/dev/null; pgrep -f /tmp/bench_{name}.py >/dev/null || "
+        out = oa.ssh(r, f"cat /tmp/bench_{name}.out 2>/dev/null; {oa.ps_alive(f'/tmp/bench_{name}.py')} || "
                         f"echo GONE; true")
         if "ready" in out:
             return name
@@ -3398,7 +3398,7 @@ def _b_server_start(r, name, src, args, secs=90):
 
 def _b_server_stop(r, name):
     try:
-        oa.ssh(r, f"pkill -f '/tmp/bench_{name}.py' 2>/dev/null; rm -f /tmp/bench_{name}.py /tmp/bench_{name}.out; true")
+        oa.ssh(r, oa.ps_kill(f"/tmp/bench_{name}.py") + f"; rm -f /tmp/bench_{name}.py /tmp/bench_{name}.out; true")
     except (Refused, OSError):
         pass
 

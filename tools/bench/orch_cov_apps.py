@@ -180,6 +180,24 @@ def win(r):
     return r.state.get("win") or ""
 
 
+def _ps_rx(pat):
+    """pat as a grep pattern that cannot match the grep's own command line ('/tmp/x.py' -> '[/]tmp/x.py')"""
+    return f"[{pat[0]}]{pat[1:]}" if pat else pat
+
+
+def ps_kill(pat):
+    """A radio shell line that kills the processes whose command line holds pat: the radios have no pkill or pgrep
+    (busybox without them; 11-29: the second wave's test servers were left running, 'pkill: command not found')"""
+    # not this shell itself ($$): its own command line holds pat when the same line goes on with pat in it (an rm)
+    return (f"for p in $(ps w | grep '{_ps_rx(pat)}' | awk -v me=$$ '$1 != me {{print $1}}'); do "
+            f"kill $p 2>/dev/null; done")
+
+
+def ps_alive(pat):
+    """A radio shell test: true while a process's command line holds pat (no pgrep on the radios)"""
+    return f"ps w | awk -v me=$$ '$1 != me' | grep -q '{_ps_rx(pat)}'"
+
+
 def poll(r, what, cond, secs, every=0.3):
     """Until cond() holds, looked at here every few tenths: for a condition that asks the radio something (fkeys?,
     cfg?, focus?), which must never run inside r.wait: its condition runs under r.lock, which the reader needs to hand
