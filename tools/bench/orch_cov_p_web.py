@@ -2582,7 +2582,10 @@ def t_delete_undo(o):
                         out["no_undo"] = {"qso_q": (asked[-1] if asked else "")[:90], "qso_kept": q_left,
                                           "log_q": (asked2[-1] if asked2 else "")[:90], "log_kept": f_left}
                         x = out["no_undo"]
-                        if "cannot be undone" not in x["qso_q"] or "cannot be undone" not in x["log_q"] or \
+                        # the whole questions: "cannot be undone" comes after the first 90 characters kept to show
+                        # (11-29: both said it, the test looked in the cut text)
+                        q1, q2 = (asked[-1] if asked else ""), (asked2[-1] if asked2 else "")
+                        if "cannot be undone" not in q1.lower() or "cannot be undone" not in q2.lower() or \
                                 not x["qso_kept"] or not x["log_kept"]:
                             raise Refused(f"{n}: {x}")
                     s.confirm(str(out["no_undo"]))
