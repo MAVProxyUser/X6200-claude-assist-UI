@@ -222,7 +222,12 @@ pair? shows the same code; the countries' day is the helper's rule). Receive-onl
 Real faults the reruns found and fixed: the Panel's message buttons (Turn it on, Try now) never got their click (the
 spectrum took the pointer, and the tap tuned the radio); the radios have no pkill/pgrep (test servers left running).
 Open: once (of six tries), the X6100's main waterfall got no rows for 15 s after JS8 closed (rows back in 0.7 s the
-other five; sys-js8-wf-still checks it each run).
+other five; sys-js8-wf-still checks it each run). An MFK press on the classic screen seemed not to switch the knob
+between changing and choosing (Zoom read "edit" before and after): try by hand. The screen recording's 52.6 s was
+right (stopped 53 s after its start). Batch 4 stopped after 11 of 73 when both radios went off (13:57): rerun
+remote-focus, inet-cluster-app, plook-classic, plook-screen-rec, plook-keys-long and chunk A's remaining 62
+(scratchpad chunk lists: A 68, B 77, C 45, D 39, E 85 never-run receive-only tests); then the TX tests on the
+owner's cable word.
 
 **2026-11-21 to 11-24: the owner's asks, audited 2026-11-24 07:45 UTC** (172 messages, direct and queued, since the
 11-21 audit, checked against git's 177 commits and the orchestrator's results; the older blocks below are kept as
