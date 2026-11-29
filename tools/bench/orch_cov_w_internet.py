@@ -1869,7 +1869,8 @@ def t_iradio_offline(o):
                 time.sleep(1.5)
                 for n, r in o.r.items():
                     txt = _text(o, r, "iradio favourites", box=oa.WINDOW_BOX)[1]
-                    if not oa.ocr_has(txt, "Favourites") or not all(oa.ocr_has(txt, nm) for nm, _ in BENCH_STATIONS):
+                    # ocr_alike: the font's 404 reads 484 (2026-11-29, on a screen with both)
+                    if not oa.ocr_has(txt, "Favourites") or not all(oa.ocr_alike(txt, nm) for nm, _ in BENCH_STATIONS):
                         raise Refused(f"{n}: not the favourites with both ({' '.join(txt.split())[:160]!r})")
                 s.confirm("Favourites")
             with o.step("Play on the radio's own page: Error 'not a stream: a web page'; on the missing page: 'the "

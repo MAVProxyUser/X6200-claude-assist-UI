@@ -1073,11 +1073,13 @@ def t_base_fw_online(o):
                     end = time.time() + 900
                     new = set()
                     while time.time() < end:
-                        new = _xgf_list(r) - before
                         busy = _ssh(r, "ps w | grep -q '[x]6x00-base-fetch get' && echo BUSY; true")
                         if "BUSY" not in busy:
                             break
                         time.sleep(10)
+                    # the folder read once the fetch is over: read before the look at ps, a fetch ending between the
+                    # two left it empty (2026-11-29: 1.0.7's file there at 16:11:52, the test said none)
+                    new = _xgf_list(r) - before
                     if not new:
                         raise Refused(f"x6200: no new .xgf in /mnt/base_update after Get ({cands} on xiegu.eu)")
                     free1 = int(_ssh(r, "df -k /mnt | tail -1").split()[3])
@@ -1661,10 +1663,16 @@ def _upd_state(r):
         return ""
 
 
+# update_watch.c's question box (landscape px): read on its own as well, the wide read mixing in the dimmed Settings
+# page behind it (2026-11-29: the X6200's 'MD5' row not read in the wide box, read in this one)
+QUESTION_BOX = (85, 100, 715, 380)
+
+
 def _box_ocr(o, r, label):
     p = oa.shot(o, r, label)
     return p, (oa.ocr(p, box=(40, 20, 760, 470), psm=6, scale=2) + "\n" +
-               oa.ocr(p, box=(40, 20, 760, 470), psm=6, scale=2, stretch=True)).upper()
+               oa.ocr(p, box=(40, 20, 760, 470), psm=6, scale=2, stretch=True) + "\n" +
+               oa.ocr(p, box=QUESTION_BOX, psm=6, scale=3)).upper()
 
 
 # Info's Update row (its button Check, Install once Check found a newer release), not Broadcast list's Update button
