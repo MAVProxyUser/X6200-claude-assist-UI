@@ -1374,13 +1374,20 @@ def t_flights_live(o):
                     raise Refused(f"{n}: refreshed at {ts} (gaps {gaps}), not every {nxt} s")
                 # the web page's ask right after one of the app's (within the helper's 10 s, CACHE_S): that answer
                 last = ts[-1] if ts else None
+                m_last = _mtime(r, FLIGHTS_STATE)
                 end = time.time() + nxt + 15
-                while time.time() < end and _json(r, FLIGHTS_JSON).get("t") == last:
+
+                def polled():
+                    # a new answer, or the helper run and held back by a service's own spacing (its state file
+                    # written, the answer kept: 2026-11-29, airplanes.live's turn not yet at 11:29:21)
+                    return _json(r, FLIGHTS_JSON).get("t") != last or _mtime(r, FLIGHTS_STATE) > m_last
+                while time.time() < end and not polled():
                     time.sleep(0.7)
-                if _json(r, FLIGHTS_JSON).get("t") == last:
+                if not polled():
                     raise Refused(f"{n}: no poll within {nxt + 15} s of the last ({last})")
                 c0 = _json(r, FLIGHTS_CACHE).get("t")
-                _web(r, f"/api/flights?km={res['first'][n]['km']}", timeout=50)
+                # whole km, as the page sends them (the API refuses '100.0': 'Range: one of 25, 50, ... km')
+                _web(r, f"/api/flights?km={int(float(res['first'][n]['km']))}", timeout=50)
                 c1 = _json(r, FLIGHTS_CACHE).get("t")
                 if c0 != c1:
                     raise Refused(f"{n}: the web page's ask fetched again ({c0} -> {c1}) within 10 s of the app's")
@@ -1827,6 +1834,7 @@ IR_NAMES = ("Internet radio",)
 PLAYER = r"[x]6100-iradio play|[m]pg123|[f]fmpeg"
 BENCH_STATIONS = [("BENCH PAGE", "http://127.0.0.1/"), ("BENCH 404", "http://127.0.0.1/bench-no-such-station")]
 BENCH_URL = "http://127.0.0.1/bench-stream-address"
+IR_STATUS_BOX = (18, 175, 782, 240)       # the window's "now playing" box: the station, its status line (red errors)
 
 
 def _ir_status(r):
@@ -1883,8 +1891,9 @@ def t_iradio_offline(o):
                     oa.turn(r, "mfk", -20, IR_NAMES, rest=0.6)
                     oa.press_label(r, r"^Play$", IR_NAMES)
                     a = _ir_wait(r, r"^error not a stream: a web page", 20, "the web page played")
-                    txt = _text(o, r, "iradio error page", box=oa.WINDOW_BOX)[1]
-                    if not oa.ocr_has(txt, "Error") or not oa.ocr_has(txt, "not a stream"):
+                    p, txt = _text(o, r, "iradio error page", box=oa.WINDOW_BOX)
+                    txt += "\n" + oa.ocr(p, box=IR_STATUS_BOX, psm=6)     # the red line, read on its own
+                    if not oa.ocr_has(txt, "Error") or not oa.ocr_alike(txt, "not a stream"):
                         raise Refused(f"{n}: the screen without Error / not a stream ({' '.join(txt.split())[:120]!r})")
                     oa.turn(r, "mfk", 1, IR_NAMES, rest=0.6)
                     k = oa.fkey_of(r, r"^(Play|Stop)$")
@@ -1892,8 +1901,9 @@ def t_iradio_offline(o):
                         oa.press(r, k, IR_NAMES)
                     oa.press_label(r, r"^Play$", IR_NAMES)
                     b = _ir_wait(r, r"^error the station answered HTTP 404", 20, "the missing page played")
-                    txt = _text(o, r, "iradio error 404", box=oa.WINDOW_BOX)[1]
-                    if not oa.ocr_has(txt, "HTTP 404"):
+                    p, txt = _text(o, r, "iradio error 404", box=oa.WINDOW_BOX)
+                    txt += "\n" + oa.ocr(p, box=IR_STATUS_BOX, psm=6)
+                    if not oa.ocr_alike(txt, "HTTP 404"):
                         raise Refused(f"{n}: the screen without HTTP 404 ({' '.join(txt.split())[:120]!r})")
                     return [a, b]
                 res["errors"] = oa.each(o, errors, wait=90)
