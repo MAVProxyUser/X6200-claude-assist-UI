@@ -178,7 +178,15 @@ Update through 5 MFK turns after Check, sys-pair-code read '?' on every row: the
 While the radios charged (11-28 eve): CI-V `11 20` (Icom's 20 dB) stored 32 as the attenuator: any byte but 00 is on
 now (civ-split-step-att); x6x00-df ends after 30 s when no client ever came (ffd9ae1, its repo); the remote's
 `focus?` (the MFK's focus: kind, edit, text) and cfg `font`/`theme_name` (set, applied live), `language`/`spmode`
-(read): orch remote-focus. Six writers on the 253 partly-tested features (orch_cov_p_*.py), to register and run.
+(read): orch remote-focus; hkey F1/F2 (the hand mic's F keys), cfg freq_accel. The 253 partly-tested features: six
+writers, orch_cov_p_look (26), _nets (41), _sys (39), _tx (56) registered (1078 tests); _web and _apps still writing.
+Reviewed before registering: the cluster takeover test (a public node, the station's call, from this computer) and the
+updater's crafted kernel bundles (the real install, --kernel) behind owner files of their own (owner_ok_cluster_takeover,
+owner_ok_update_kernel); TUNE pinned to 0.1 W; TCI's Forget all reloads the owner's allowed list whatever happens.
+Hooks still wanted: cfg? vnet_path (Zello/SVX relay pauses), cfg? cw_tune_view (Amber Trey's bars), the temperature
+shown, the ALC row's grey.
+The X6100's TCI-tone skirt: its PulseAudio sink runs at 44.1 kHz as the GUI plays TCI audio (no resampling there);
+next suspect the base's ALC on the tone (skirt x6100 levels drives TCI at 0.3, ALC 9.9): rerun at lower drives.
 skirt-carrier x6200>x6100's skirt is the X6200's CW transmit: discrete sidebands at +-154.5 and +-237.5 Hz (-23..-30
 dBc) and the floor 25 dB up with the carrier, none without it, its SSB tone clean (-50): to find with the X6200 back.
 

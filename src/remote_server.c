@@ -69,7 +69,7 @@
  *  "on":0,"head":..,"tune":..,"ant":..,"sched":[..],"keys":[..]}', app_sentry_ghostnet_t; "set gnp 1|0" opens it, only
  *  on F), "tribal?" F's TRIBAL KNOWLEDGE page open ('tribal {"open":1,"page":3,"pages":9,"text":..}').
  *  "type TEXT" gives the text window open (a reference, a QSO line, a callsign) TEXT and its Enter, as a keyboard;
- *  "hkey VM|UP|DOWN 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
+ *  "hkey VM|UP|DOWN|F1|F2 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
  *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it.
  *  A panel thread reads the radio (the settings' getters are safe from any thread, as the TCI
  *  server uses them) and tells the panel clients what changed every 50 ms. The apps: the FT8
@@ -1776,6 +1776,7 @@ static const struct {
     {&params.qth, LP_STR},               {&params.callsign, LP_STR},
     /* the look (the bench's tests put back what a Settings walk could not, 2026-11-28) */
     {&params.font, LP_U8, look_after},   {&params.theme_name, LP_STR, look_after},
+    {&params.freq_accel, LP_U8},
 };
 
 static int cfg_legacy_find(const char *name) {
@@ -1980,7 +1981,7 @@ static void type_apply(void *arg) {
     textarea_window_enter(q->text);
 }
 
-/* "hkey NAME 1|0": a hand mic key pressed or let go, as the base reports one (the bench's: V/M, UP, DOWN) */
+/* "hkey NAME 1|0": a hand mic key pressed or let go, as the base reports one (the bench's: V/M, UP, DOWN, F1, F2) */
 static void hkey_apply(void *arg) {
     hkey_put(*(const uint32_t *)arg);
 }
@@ -3232,11 +3233,12 @@ static void handle_text(client_t *c, char *text) {
         scheduler_put(cwsend_apply, t, strlen(t) + 1);
         return;
     }
-    if (!strncmp(text, "hkey ", 5)) {       /* a hand mic key (the bench's): "hkey VM|UP|DOWN 1|0" */
+    if (!strncmp(text, "hkey ", 5)) {       /* a hand mic key (the bench's): "hkey VM|UP|DOWN|F1|F2 1|0" */
         static const struct {
             const char *name;
             uint32_t    code;
-        } hk[] = {{"VM", RADIO_HKEY_VM}, {"UP", RADIO_HKEY_UP}, {"DOWN", RADIO_HKEY_DOWN}};
+        } hk[] = {{"VM", RADIO_HKEY_VM}, {"UP", RADIO_HKEY_UP}, {"DOWN", RADIO_HKEY_DOWN},
+                  {"F1", RADIO_HKEY_F1}, {"F2", RADIO_HKEY_F2}};     /* F1/F2: their key actions (Settings > Keys) */
         char     name[8] = "";
         int      down = -1;
         uint32_t code = 0;
@@ -3249,7 +3251,7 @@ static void handle_text(client_t *c, char *text) {
                     code = hk[i].code;
         }
         if (!code) {
-            client_text(c, "err hkey: VM, UP or DOWN, then 1 or 0");
+            client_text(c, "err hkey: VM, UP, DOWN, F1 or F2, then 1 or 0");
             return;
         }
         code = down ? code : 0;

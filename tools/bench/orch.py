@@ -7696,7 +7696,9 @@ ORCH_COVERS.update(_osk.COVERS)
 # stubs in orch_cable.py). A test that needs the owner (internet, Bluetooth, GPS, hands, the HackRF's cable, or a
 # risk of its own) is NOT RUN till their owner_ok_* file is there (owner_gate)
 for _mod in ("orch_cov_w_gated", "orch_cov_w_internet", "orch_cov_w_system", "orch_cov_w_network",
-             "orch_cov_w_catsdr", "orch_cov_w_cwtx", "orch_cov_w_sentry", "orch_cov_w_btinput", "orch_cov_w_screens"):
+             "orch_cov_w_catsdr", "orch_cov_w_cwtx", "orch_cov_w_sentry", "orch_cov_w_btinput", "orch_cov_w_screens",
+             # the second wave (2026-11-28 eve): the rest of the partly-tested features
+             "orch_cov_p_look", "orch_cov_p_nets", "orch_cov_p_sys", "orch_cov_p_tx"):
     _m = __import__(_mod)
     _m.H = sys.modules[__name__]
     TESTS += _m.tests(Test, A, B)
