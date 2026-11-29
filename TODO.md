@@ -219,6 +219,10 @@ the orc answers an update question a test left up before the next test (the X620
 no radio query inside r.wait's condition (oa.poll: its reader needs r.lock); sync Playwright's dialogs pumped while
 waiting (_pump); test QSOs cleaned from every log; tests that wanted what the GUI never does reshaped (a second
 pair? shows the same code; the countries' day is the helper's rule). Receive-only reruns: batch 1 29, 1b 25, 2 17.
+Real faults the reruns found and fixed: the Panel's message buttons (Turn it on, Try now) never got their click (the
+spectrum took the pointer, and the tap tuned the radio); the radios have no pkill/pgrep (test servers left running).
+Open: once (of six tries), the X6100's main waterfall got no rows for 15 s after JS8 closed (rows back in 0.7 s the
+other five; sys-js8-wf-still checks it each run).
 
 **2026-11-21 to 11-24: the owner's asks, audited 2026-11-24 07:45 UTC** (172 messages, direct and queued, since the
 11-21 audit, checked against git's 177 commits and the orchestrator's results; the older blocks below are kept as
