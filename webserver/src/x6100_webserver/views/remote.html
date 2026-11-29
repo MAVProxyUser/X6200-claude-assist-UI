@@ -280,33 +280,46 @@
     view();
   }
   function pictureLine() { return lastFrame ? "The picture is from " + RadioLink.age(Date.now() - lastFrame) + " ago. " : "No picture from the radio yet. "; }
+  /* The message drawn again only when what it says changes, its buttons kept: rebuilt each second (view), a button
+   * pressed across a rebuild lost its click: the remote's Turn it on did nothing in the bench's runs (2026-11-29) */
+  function msgShow(key, build) {
+    if ($msg.data("key") === key && !$msg.prop("hidden")) return $msg;
+    build($msg.empty().prop("hidden", false).data("key", key));
+    return $msg;
+  }
   function view() {
     const now = Date.now();
     if (link.up && !link.stalled) {
-      if (now - lastFrame > 4000) $msg.text("No picture from the radio...").prop("hidden", false); else $msg.prop("hidden", true);
+      if (now - lastFrame > 4000) $msg.text("No picture from the radio...").data("key", "").prop("hidden", false); else $msg.prop("hidden", true);
       return;
     }
-    const $m = $msg.empty().prop("hidden", false);
-    if (link.up) { $m.append("The radio does not answer. ", pictureLine()); return; }
+    if (link.up) { msgShow("noanswer", function($m) { $m.append("The radio does not answer. ", $("<span class='age'>")); }).find(".age").text(pictureLine()); return; }
     if (awayless) {
-      $m.append("This browser is not paired for use away from home. At home, on the Panel, press Use away from home: it opens the Panel with this browser's key, and this page has it too. Or open this page once with Tailscale on, and pair it here as at home. ",
-                $("<button type='button' class='primary'>Try again</button>").on("click", function() { location.reload(); }));
+      msgShow("awayless", function($m) {
+        $m.append("This browser is not paired for use away from home. At home, on the Panel, press Use away from home: it opens the Panel with this browser's key, and this page has it too. Or open this page once with Tailscale on, and pair it here as at home. ",
+                  $("<button type='button' class='primary'>Try again</button>").on("click", function() { location.reload(); }));
+      });
       return;
     }
-    if (conf && conf.name_refused) { $m.text(conf.name_refused); return; }   /* opened by a name the radio's sockets refuse */
+    if (conf && conf.name_refused) { msgShow("refused|" + conf.name_refused, function($m) { $m.text(conf.name_refused); }); return; }   /* opened by a name the radio's sockets refuse */
     if (conf && !conf.enabled) {
-      $m.html("The browser remote is off on the radio.<br><br>Settings &gt; General &gt; BROWSER REMOTE, or ").append($("<button type='button' class='primary'>Turn it on</button>").on("click", function() {
-        $.ajax({url: "/api/remote", type: "POST", data: JSON.stringify({enabled: true}), contentType: "application/json", success: function() { conf.enabled = true; $msg.text("Turning on..."); setTimeout(function() { link.tryNow(); }, 2500); }});
-      }));
+      msgShow("off", function($m) {
+        $m.html("The browser remote is off on the radio.<br><br>Settings &gt; General &gt; BROWSER REMOTE, or ").append($("<button type='button' class='primary'>Turn it on</button>").on("click", function() {
+          $.ajax({url: "/api/remote", type: "POST", data: JSON.stringify({enabled: true}), contentType: "application/json", success: function() { conf.enabled = true; $msg.text("Turning on...").data("key", ""); setTimeout(function() { link.tryNow(); }, 2500); }});
+        }));
+      });
       return;
     }
-    if (unreachable) $m.append("The radio is not reachable. ", updating ? "" : "It may be off, restarting, or on another address since a network change. ");
-    else if (!conf) $m.append("Connecting... ");
-    else $m.append("Connection lost. ");
-    if (updating) $m.append("The radio is installing an update (" + updating + "): this page comes back when it has restarted. ");
-    $m.append(pictureLine());
+    const head = unreachable ? "The radio is not reachable. " + (updating ? "" : "It may be off, restarting, or on another address since a network change. ")
+               : !conf ? "Connecting... " : "Connection lost. ";
     const n = link.retryIn();
-    $m.append(n ? "Trying again in " + n + " s." : "Trying again...", $("<button type='button' class='primary'>Try now</button>").on("click", function() { link.tryNow(); }));
+    msgShow("retry|" + head + "|" + (updating || ""), function($m) {
+      $m.append(head);
+      if (updating) $m.append("The radio is installing an update (" + updating + "): this page comes back when it has restarted. ");
+      $m.append($("<span class='age'>"), $("<span class='retry'>"), $("<button type='button' class='primary'>Try now</button>").on("click", function() { link.tryNow(); }));
+    });
+    $msg.find(".age").text(pictureLine());
+    $msg.find(".retry").text(n ? "Trying again in " + n + " s." : "Trying again...");
   }
   function showHealth() {
     const now = Date.now(), ch = [];
