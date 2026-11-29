@@ -1024,6 +1024,17 @@ def _keys_set(r, key, val=None):
     cb.keys_set(cb.ip_of(r), key, val)
 
 
+def _key_val(r, group, kid, want, secs=4.0):
+    """A key's action as GET /api/keys reads it, waited for until it is want (the GUI applies a keys_set on its own
+    thread, later: read at once it was the old one, 'long_gen reads 1 after asking 11', 11-29); the last read"""
+    end, got = time.time() + secs, None
+    while True:
+        got = next((p["val"] for p in _keys(r)[group] if p["id"] == kid), None)
+        if got == want or time.time() > end:
+            return got
+        time.sleep(0.3)
+
+
 def _keys_back(o, n, r, k0):
     import suite_cover_b as cb
     try:
@@ -1063,7 +1074,7 @@ def t_keys_long(o):
                     _oc().classic(r)
                     rec = _action(k0, "Screen rec on/off")
                     _keys_set(r, "long_gen", rec)
-                    got = next(p["val"] for p in _keys(r)["page"] if p["id"] == "long_gen")
+                    got = _key_val(r, "page", "long_gen", rec)
                     if got != rec:
                         raise Refused(f"{n}: long_gen reads {got} after asking {rec}")
                     t0 = time.time()
@@ -1083,7 +1094,7 @@ def t_keys_long(o):
                     wf = _action(k0, "WF 3D on/off")
                     for key in PAGE_KEYS[1:]:
                         _keys_set(r, f"long_{key.lower()}", wf)
-                        got = next(p["val"] for p in _keys(r)["page"] if p["id"] == f"long_{key.lower()}")
+                        got = _key_val(r, "page", f"long_{key.lower()}", wf)
                         if got != wf:
                             raise Refused(f"{n}: long_{key.lower()} reads {got} after asking {wf}")
                         flips = []
@@ -1264,7 +1275,7 @@ def t_keys_mic(o):
                     wf = _action(k0, "WF 3D on/off", mic=True)
                     for key, name, held in plan:
                         _keys_set(r, key, wf)
-                        got = next(p["val"] for p in _keys(r)["mic"] if p["id"] == key)
+                        got = _key_val(r, "mic", key, wf)
                         if got != wf:
                             raise Refused(f"{n}: {key} reads {got} after asking {wf}")
                         v = _wf3d(r)
