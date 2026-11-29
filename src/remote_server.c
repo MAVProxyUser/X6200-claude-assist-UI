@@ -63,9 +63,9 @@
  *  S-METER's Measure as its button, "smc put PRE,ATT,RFG" sets its three figures, "smc?" answers "smc RUN PRE ATT RFG
  *  NOTE" (the bench's front-end check: it measures, checks and puts back what it found). "his?" answers what MSG > CW's
  *  {HIS} would send now: 'his {"call":..,"chars":..,"shown":..}' (the decoder panel's text length, the panel shown).
- *  "focus?" answers what the MFK's focus is on: 'focus {"kind":..,"edit":0|1,"text":..,"row":..,"cell":..}'
+ *  "focus?" answers what the MFK's focus is on: 'focus {"kind":..,"edit":0|1,"text":..,"row":..,"cell":..,"id":..}'
  *  (focus_follow; row: the label of the grid row it is in, a Settings row's name; cell: the selected cell of the
- *  first list under it, a window's chosen row).
+ *  first list under it, a window's chosen row; id: which object, to tell a move from none).
  *  "fkeys?" answers what F1-F5 show now: 'fkeys {"hid":0,"t":[TEXT x5],"m":[N x5]}' (each as the code gives it,
  *  its line break a space, "" for none; m: 1 marked, 2 greyed; hid: the buttons hidden), so a test sees an
  *  app's page before it presses a key. "ghostnet?" answers the Sentry F's GHOSTNET page as drawn ('ghostnet {"open":1,
@@ -1497,6 +1497,9 @@ static char            focus_row[96];
 /* and the selected cell of the first list (a table) under the focus: a window that keeps the focus itself (MSG > CW)
  * shows its list's row there, which the whole window's text buried (2026-11-29) */
 static char            focus_cell[160];
+/* and which object it is (its address): a row of three switches without text read alike three detents running, and
+ * the walks took it for the page's end (Display's Popups Freq/Info/TX, 2026-11-29) */
+static uintptr_t       focus_id;
 
 static size_t json_str(char *out, size_t n, const char *s) {
     size_t k = 0;
@@ -3210,8 +3213,9 @@ static void handle_text(client_t *c, char *text) {
         json_str(tj, sizeof(tj), focus_txt);
         json_str(rj, sizeof(rj), focus_row);
         json_str(cj, sizeof(cj), focus_cell);
-        snprintf(out, sizeof(out), "focus {\"kind\":\"%s\",\"edit\":%d,\"text\":%s,\"row\":%s,\"cell\":%s}",
-                 focus_kind, focus_edit, tj, rj, cj);
+        snprintf(out, sizeof(out),
+                 "focus {\"kind\":\"%s\",\"edit\":%d,\"text\":%s,\"row\":%s,\"cell\":%s,\"id\":\"%lx\"}",
+                 focus_kind, focus_edit, tj, rj, cj, (unsigned long)focus_id);
         pthread_mutex_unlock(&focus_mux);
         client_text(c, out);
         return;
@@ -4243,6 +4247,7 @@ static void focus_follow(void) {
     focus_edit = edit;
     snprintf(focus_row, sizeof(focus_row), "%s", rowtxt);
     snprintf(focus_cell, sizeof(focus_cell), "%s", cell);
+    focus_id = (uintptr_t)f;
     if (kok)
         snprintf(mfk_txt, sizeof(mfk_txt), "%s: %s", kname, kval);
     else

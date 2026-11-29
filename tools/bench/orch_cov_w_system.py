@@ -336,7 +336,9 @@ def _focus_row(r):
     if "row" not in f:
         return None
     text = " | ".join(x for x in (f.get("row") or "", f.get("text") or "") if x).upper()
-    return text, (f.get("kind"), f.get("row"))
+    # which object (focus?'s id, from 11-29): the walk's "the focus did not move" by it, a row of three switches
+    # without text (Display's Popups Freq/Info/TX) reading alike three detents running
+    return text, (f.get("kind"), f.get("row"), f.get("id"))
 
 
 def _focus_read(path):
@@ -437,7 +439,8 @@ def _walk(o, r, want, steps=70, label="settings"):
         pics.append(p)
         while len(pics) > 3:
             _drop(pics.pop(0))
-        key = (fb, oa.squash(row)[:16])     # the label's side: the values on the right may tick (a clock)
+        # the label's side: the values on the right may tick (a clock); with focus?'s id the object itself
+        key = (fb, oa.squash(row)[:16]) if not (isinstance(fb, tuple) and len(fb) > 2 and fb[2]) else fb
         same = same + 1 if key == last else 0
         last = key
         if same >= 2:
