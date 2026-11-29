@@ -2661,7 +2661,11 @@ def _clock_seen(path, tzname):
         t = now + timedelta(minutes=d)
         want |= {t.strftime("%H:%M"), t.strftime("%I:%M").lstrip("0")}
     found = re.findall(r"\b(\d{1,2}[:.]\d{2})", txt)
-    return any(f.replace(".", ":") in want for f in found), found[:4]
+
+    def alike(f, w):        # the font's digits as OCR reads them (02:45 read 82:45, 11-29): oa.ALIKE_WIDE
+        f = f.replace(".", ":")
+        return len(f) == len(w) and all(a == b or a in oa.ALIKE_WIDE.get(b, b) for a, b in zip(f, w))
+    return any(alike(f, w) for f in found for w in want), found[:4]
 
 
 def t_date_zone(o):
