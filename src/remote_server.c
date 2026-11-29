@@ -63,8 +63,9 @@
  *  S-METER's Measure as its button, "smc put PRE,ATT,RFG" sets its three figures, "smc?" answers "smc RUN PRE ATT RFG
  *  NOTE" (the bench's front-end check: it measures, checks and puts back what it found). "his?" answers what MSG > CW's
  *  {HIS} would send now: 'his {"call":..,"chars":..,"shown":..}' (the decoder panel's text length, the panel shown).
- *  "focus?" answers what the MFK's focus is on: 'focus {"kind":..,"edit":0|1,"text":..,"row":..}' (focus_follow; row:
- *  the label of the grid row it is in, a Settings row's name).
+ *  "focus?" answers what the MFK's focus is on: 'focus {"kind":..,"edit":0|1,"text":..,"row":..,"cell":..}'
+ *  (focus_follow; row: the label of the grid row it is in, a Settings row's name; cell: the selected cell of the
+ *  first list under it, a window's chosen row).
  *  "fkeys?" answers what F1-F5 show now: 'fkeys {"hid":0,"t":[TEXT x5],"m":[N x5]}' (each as the code gives it,
  *  its line break a space, "" for none; m: 1 marked, 2 greyed; hid: the buttons hidden), so a test sees an
  *  app's page before it presses a key. "ghostnet?" answers the Sentry F's GHOSTNET page as drawn ('ghostnet {"open":1,
@@ -1493,6 +1494,9 @@ static bool            mfk_edit;
  * switch or a slider having no text of its own: the walks' OCR read 'Daily base check's switch as 'C ___ | CS AL',
  * 2026-11-29) */
 static char            focus_row[96];
+/* and the selected cell of the first list (a table) under the focus: a window that keeps the focus itself (MSG > CW)
+ * shows its list's row there, which the whole window's text buried (2026-11-29) */
+static char            focus_cell[160];
 
 static size_t json_str(char *out, size_t n, const char *s) {
     size_t k = 0;
@@ -3197,16 +3201,17 @@ static void handle_text(client_t *c, char *text) {
         return;
     }
     if (!strcmp(text, "focus?")) {          /* what the MFK's focus is on (the bench's): reading touches nothing */
-        char out[sizeof(focus_txt) * 6 + sizeof(focus_row) * 6 + 80], tj[sizeof(focus_txt) * 6 + 8],
-            rj[sizeof(focus_row) * 6 + 8];
+        char out[sizeof(focus_txt) * 6 + sizeof(focus_row) * 6 + sizeof(focus_cell) * 6 + 96],
+            tj[sizeof(focus_txt) * 6 + 8], rj[sizeof(focus_row) * 6 + 8], cj[sizeof(focus_cell) * 6 + 8];
 
         if (!allowed(c, ROLE_OPERATE, false))
             return;
         pthread_mutex_lock(&focus_mux);
         json_str(tj, sizeof(tj), focus_txt);
         json_str(rj, sizeof(rj), focus_row);
-        snprintf(out, sizeof(out), "focus {\"kind\":\"%s\",\"edit\":%d,\"text\":%s,\"row\":%s}", focus_kind,
-                 focus_edit, tj, rj);
+        json_str(cj, sizeof(cj), focus_cell);
+        snprintf(out, sizeof(out), "focus {\"kind\":\"%s\",\"edit\":%d,\"text\":%s,\"row\":%s,\"cell\":%s}",
+                 focus_kind, focus_edit, tj, rj, cj);
         pthread_mutex_unlock(&focus_mux);
         client_text(c, out);
         return;
@@ -4127,7 +4132,23 @@ static size_t obj_texts(lv_obj_t *o, char *out, size_t n, size_t k, int depth, c
         t = lv_label_get_text(o);
         if (!*kind) *kind = "label";
     } else if (lv_obj_check_type(o, &lv_dropdown_class)) {
-        lv_dropdown_get_selected_str(o, sel, sizeof(sel));
+        /* open, the option the knob has lit (sel_opt_id): get_selected_str gives the one chosen before it opened
+         * (sel_opt_id_orig), and a test reading the list turn by turn saw one option (2026-11-29) */
+        if (lv_dropdown_is_open(o)) {
+            const char *opts = lv_dropdown_get_options(o);
+            uint16_t    want = ((lv_dropdown_t *)o)->sel_opt_id, line = 0;
+            size_t      j = 0;
+
+            while (opts && *opts && line < want) {
+                if (*opts++ == '\n')
+                    line++;
+            }
+            while (opts && *opts && *opts != '\n' && j + 1 < sizeof(sel))
+                sel[j++] = *opts++;
+            sel[j] = 0;
+        } else {
+            lv_dropdown_get_selected_str(o, sel, sizeof(sel));
+        }
         t = sel;
         if (!*kind) *kind = "dropdown";
     } else if (lv_obj_check_type(o, &lv_textarea_class)) {
@@ -4177,6 +4198,25 @@ static void row_label(lv_obj_t *f, char *out, size_t n) {
     }
 }
 
+/* The selected cell of the first table at or under o (three levels down), "" when none or nothing selected */
+static void table_cell(lv_obj_t *o, char *out, size_t n, int depth) {
+    if (!o || depth > 3 || out[0])
+        return;
+    if (lv_obj_check_type(o, &lv_table_class)) {
+        uint16_t r, c;
+
+        lv_table_get_selected_cell(o, &r, &c);
+        if (r != LV_TABLE_CELL_NONE) {
+            const char *v = lv_table_get_cell_value(o, r, c);
+
+            snprintf(out, n, "%s", v ? v : "");
+        }
+        return;
+    }
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(o) && !out[0]; i++)
+        table_cell(lv_obj_get_child(o, i), out, n, depth + 1);
+}
+
 static void focus_follow(void) {
     char        txt[sizeof(focus_txt)] = "";
     const char *kind = NULL;
@@ -4188,11 +4228,12 @@ static void focus_follow(void) {
     float       klevel;
     bool        kedit = false, kok;
 
-    char        rowtxt[sizeof(focus_row)] = "";
+    char        rowtxt[sizeof(focus_row)] = "", cell[sizeof(focus_cell)] = "";
 
     if (f) {
         obj_texts(f, txt, sizeof(txt), 0, 0, &kind);
         row_label(f, rowtxt, sizeof(rowtxt));
+        table_cell(f, cell, sizeof(cell), 0);
     }
     kok = knobs_info(false, &kname, kval, sizeof(kval), &klevel, &kedit) && kname;  /* the knob's value() runs here,
                                                                                        on the GUI's thread */
@@ -4201,6 +4242,7 @@ static void focus_follow(void) {
     snprintf(focus_kind, sizeof(focus_kind), "%s", f ? kind : "none");
     focus_edit = edit;
     snprintf(focus_row, sizeof(focus_row), "%s", rowtxt);
+    snprintf(focus_cell, sizeof(focus_cell), "%s", cell);
     if (kok)
         snprintf(mfk_txt, sizeof(mfk_txt), "%s: %s", kname, kval);
     else

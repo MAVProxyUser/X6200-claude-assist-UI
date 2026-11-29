@@ -2418,13 +2418,15 @@ def _cw_list(r):
 
 
 def _msg_cw_row(o, r, index):
-    """MSG > CW on r's classic screen in CW, its row index focused: the text the MFK's focus is on (the remote's
-    focus?: a table's selected cell). Closed again"""
+    """MSG > CW on r's classic screen in CW, its row index focused: its list's chosen row (the remote's focus? 'cell':
+    the window keeps the focus itself, and its whole text, every label of it, was taken for the row until
+    2026-11-29). Closed again"""
     import orch_cable as oc
     m = oc.MsgCw(r, index)
     try:
         time.sleep(0.5)
-        return str(oa.focus(r).get("text") or "")
+        f = oa.focus(r)
+        return str(f.get("cell") if "cell" in f else f.get("text") or "")
     finally:
         m.close()
 

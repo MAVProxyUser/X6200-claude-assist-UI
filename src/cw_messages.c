@@ -126,6 +126,16 @@ void dialog_msg_cw_append(uint32_t id, const char *val) {
     count++;
 }
 
+/* The row chosen, told to the table as its own selected cell: the window draws the mark itself, the table only shows
+ * its cell's state while it has the focus, which it never has here, so nothing changes on the screen. The remote's
+ * focus? reads it ('cell': the bench's MSG > CW tests, 2026-11-29) */
+static void sel_tell(void) {
+    lv_table_t *t = (lv_table_t *)list;
+
+    t->row_act = count > 0 ? (uint16_t)sel : LV_TABLE_CELL_NONE;
+    t->col_act = count > 0 ? 0 : LV_TABLE_CELL_NONE;
+}
+
 static void load_msgs(int select) {
     clear_msgs();
     params_msg_cw_load();
@@ -137,6 +147,7 @@ static void load_msgs(int select) {
     sel = select < 0 ? count - 1 : select;
     if (sel >= count) sel = count - 1;
     if (sel < 0) sel = 0;
+    sel_tell();
     lv_label_set_text_fmt(head_right, "%i message%s", count, count == 1 ? "" : "s");
     lv_obj_invalidate(list);
 }
@@ -479,6 +490,7 @@ static void move_sel(int step) {
     sel += step;
     if (sel < 0) sel = 0;
     if (sel >= count) sel = count - 1;
+    sel_tell();
 
     lv_table_t *t = (lv_table_t *)list;
     lv_coord_t  y = 0;
