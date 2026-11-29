@@ -2396,15 +2396,20 @@ def _js8_wf_by_count(o, r, n, out):
         k1 = _wf_count(r)
         r.send("close")
         r.wait("JS8 closed", lambda: not oa.win(r).upper().startswith("JS8"), 8)
-        time.sleep(2.5)
-        k2 = _wf_count(r)
-        out["js8"] = {"js8_moves": round(own, 3), "rows_open_11s": k1 - k0, "rows_after_2s": k2 - k1}
+        # rows again once the base sends frames: closing puts the band and mode back, and the base retuning pauses
+        # its spectrum a few seconds (11-29: none in the first 2.5 s on the X6100)
+        t_close, k2 = time.time(), k1
+        while time.time() - t_close < 10 and k2 - k1 < 2:
+            time.sleep(0.5)
+            k2 = _wf_count(r)
+        out["js8"] = {"js8_moves": round(own, 3), "rows_open_11s": k1 - k0, "rows_after": k2 - k1,
+                      "after_s": round(time.time() - t_close, 1)}
         if own < 0.01:
             raise Refused(f"{n}: JS8's own waterfall did not move ({own:.1%})")
         if k1 - k0 > 1:
             raise Refused(f"{n}: the main waterfall got {k1 - k0} rows in 11 s under JS8")
         if k2 - k1 < 2:
-            raise Refused(f"{n}: the main waterfall got {k2 - k1} rows in the 2.5 s after JS8 closed")
+            raise Refused(f"{n}: the main waterfall got {k2 - k1} rows in the 10 s after JS8 closed")
         s.confirm(str(out["js8"]))
 
 
