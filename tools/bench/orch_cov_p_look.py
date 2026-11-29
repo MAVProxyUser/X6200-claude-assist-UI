@@ -557,8 +557,12 @@ def t_classic(o):
                 raise Refused(f"not in the Sentry's colours: {words}")
             if dark:
                 raise Refused(f"parts not drawn: {dark} ({parts})")
-            if keys[H.A] != keys[H.B]:
-                raise Refused(f"the buttons differ: {keys}")
+            # each radio's button page is its own (the one it was left on: VOL 1:2 here, MFK 2:4 there, 11-29), not a
+            # thing to make alike: each shows five buttons headed by a page key
+            bad_keys = {n: k for n, k in keys.items()
+                        if len(k) != 5 or not re.match(r"\(?(VOL|MFK|APP|MEM|KEY|DFN|DFL|GEN)\s*\d+:\d+\)?", k[0] or "")}
+            if bad_keys:
+                raise Refused(f"the buttons: no page of five headed by its page key: {bad_keys}")
             unread = [n for n, t in words_b.items() if not re.search(r"\b(VOL|MFK|APP|MEM|KEY|DFN|DFL)\s*\d", t)]
             if unread:
                 raise Refused(f"the buttons' page key not read on {unread}: {words_b}")
