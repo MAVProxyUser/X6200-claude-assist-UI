@@ -61,6 +61,7 @@ static lv_coord_t       power_col = 4;  /* the power row's gaps: between the lab
 static lv_coord_t       power_half = 4; /* (power_gaps) */
 
 static void check_time_sync_cb(lv_timer_t * t);
+static void tz_follow_cb(lv_timer_t *t);
 static time_t get_last_sync_time();
 
 #if BOARD_GSOC
@@ -481,6 +482,7 @@ lv_obj_t * clock_init(lv_obj_t * parent) {
         lv_timer_create(show_time, 500, NULL);
         last_time_sync = get_last_sync_time();
         timer_time_sync = lv_timer_create(check_time_sync_cb, 200, NULL);
+        lv_timer_create(tz_follow_cb, 2000, NULL);
     }
     return obj;
 }
@@ -527,19 +529,92 @@ static time_t get_last_sync_time() {
 /* Time zone: POSIX TZ string kept in /mnt/tz.conf, the system clock stays UTC */
 
 #define TZ_FILE BOARD_DATA "/tz.conf"
+/* The system's zone (the web configurator's Time page, the shell's date): a link into the zone database */
+#ifdef HOST_BUILD
+#define TZ_LINK BOARD_DATA "/localtime"
+#else
+#define TZ_LINK "/etc/localtime"
+#endif
+#define TZ_DB   "/usr/share/zoneinfo"
 
-void clock_tz_init() {
-    char  line[64] = "UTC0";
+/* tz.conf's first line, "" when there is none */
+static void tz_read(char *out, size_t n) {
     FILE *f = fopen(TZ_FILE, "r");
 
+    out[0] = 0;
     if (f) {
-        if (fgets(line, sizeof(line), f)) {
-            line[strcspn(line, "\r\n")] = 0;
+        if (!fgets(out, n, f)) {
+            out[0] = 0;
         }
         fclose(f);
     }
+    out[strcspn(out, "\r\n")] = 0;
+}
+
+/* A zone database file's rule as a POSIX TZ string: its last line (TZif version 2 and up end with it), "" if none */
+static void tz_rule_of(const char *path, char *out, size_t n) {
+    char buf[160];
+    int  fd = open(path, O_RDONLY);
+
+    out[0] = 0;
+    if (fd < 0) {
+        return;
+    }
+    off_t   end = lseek(fd, 0, SEEK_END);
+    off_t   at = end > (off_t)sizeof(buf) - 1 ? end - (off_t)(sizeof(buf) - 1) : 0;
+    ssize_t got = lseek(fd, at, SEEK_SET) == at ? read(fd, buf, sizeof(buf) - 1) : -1;
+
+    close(fd);
+    if (got < 2 || buf[got - 1] != '\n') {
+        return;
+    }
+    buf[got - 1] = 0;
+    char *nl = strrchr(buf, '\n');
+
+    if (nl) {
+        snprintf(out, n, "%s", nl + 1);
+    }
+}
+
+/* The system's zone linked to the one chosen here (Settings, the first-start guide), so the web's Time page and the
+ * clock say the same (2026-11-29: the web said Etc/UTC under a radio on New York's time). Left when its rule is this
+ * one already (a zone of the same rule under another name, chosen on the web, stays), and for a rule none of
+ * clock_zones has */
+static void tz_link(const char *posix) {
+    char now[64];
+
+    tz_rule_of(TZ_LINK, now, sizeof(now));
+    if (!strcmp(now, posix)) {
+        return;
+    }
+    for (size_t i = 0; i < clock_zones_n; i++) {
+        if (strcmp(clock_zones[i].posix, posix)) {
+            continue;
+        }
+        char path[96];
+
+        /* "Europe/Lisbon, Canary (WET/WEST)": the database's name is the first word */
+        snprintf(path, sizeof(path), TZ_DB "/%.*s", (int)strcspn(clock_zones[i].label, " ,("), clock_zones[i].label);
+        if (access(path, R_OK) != 0) {
+            return;
+        }
+        unlink(TZ_LINK ".new");
+        if (symlink(path, TZ_LINK ".new") == 0 && rename(TZ_LINK ".new", TZ_LINK) != 0) {
+            unlink(TZ_LINK ".new");
+        }
+        return;
+    }
+}
+
+void clock_tz_init() {
+    char line[64];
+
+    tz_read(line, sizeof(line));
     setenv("TZ", line[0] ? line : "UTC0", 1);
     tzset();
+    if (line[0]) {
+        tz_link(line);      /* after an update put a new /etc/localtime */
+    }
 }
 
 void clock_tz_set(const char *posix) {
@@ -550,6 +625,24 @@ void clock_tz_set(const char *posix) {
         fclose(f);
     }
     setenv("TZ", posix, 1);
+    tzset();
+    tz_link(posix);
+    if (time_label) {
+        show_time();
+    }
+}
+
+/* A zone chosen on the web's Time page (it writes tz.conf as well): taken when the file's text differs from the zone
+ * in use, looked at every 2 s */
+static void tz_follow_cb(lv_timer_t *t) {
+    char        line[64];
+    const char *tz = getenv("TZ");
+
+    tz_read(line, sizeof(line));
+    if (!line[0] || (tz && !strcmp(tz, line))) {
+        return;
+    }
+    setenv("TZ", line, 1);
     tzset();
     if (time_label) {
         show_time();

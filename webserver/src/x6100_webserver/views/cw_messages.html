@@ -66,7 +66,7 @@ var messageRow = function(m) {
     call("DELETE", "/api/cw_messages/" + m.id, null, null, function(r) {
       render(r);
       EditFlow.undo($("#status"), 'Deleted "' + m.text + '".', function() {
-        call("POST", "/api/cw_messages", {text: m.text}, null, function(r2) { render(r2); showStatus("Brought back (at the end of the list)"); });
+        call("POST", "/api/cw_messages", {text: m.text, id: m.id}, null, function(r2) { render(r2); showStatus(r2.placed ? "Brought back where it was" : "Brought back (at the end of the list: a new message took its place)"); });
       });
     });
   }));

@@ -6351,7 +6351,7 @@ def _d_rows_read(o, r, chans, label, upto=7):
             bad.append(f"{shown} {_d_mhz(int(c['frequency']))} {c.get('mode')}: read {got}")
     if bad:
         raise Refused(f"{r.name}: the window's rows against the list: {bad} (read {' '.join(txt.split())[:220]!r})"
-                      + ("; dialog_channels.c draw_row_cb draws a channel's name alone, no 'CHANNEL n' for none"
+                      + ("; a channel without a name draws as 'CHANNEL n' from the GUI of 2026-11-29 (blank before)"
                          if any(not c.get("name") for c in chans[:upto]) else ""))
     return out
 

@@ -273,14 +273,46 @@ def clock_set():
     return {"status": "success", "msg": "Server time updated manually"}
 
 
+def zone_rule(path):
+    """A zone database file's rule as a POSIX TZ string ("CET-1CEST,M3.5.0,M10.5.0/3"): the last line TZif version 2
+    and up end with; None without one"""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 160))
+            tail = f.read()
+    except OSError:
+        return None
+    if not tail.endswith(b"\n") or b"\n" not in tail[:-1]:
+        return None
+    rule = tail[:-1].rpartition(b"\n")[2]
+    try:
+        return rule.decode("ascii") or None
+    except UnicodeDecodeError:
+        return None
+
+
+def clock_rule():
+    """The radio's clock's zone (the GUI's, /mnt/tz.conf), None when none was ever chosen"""
+    try:
+        with open(settings.TZ_CONF, errors="replace") as f:
+            return f.readline().strip() or None
+    except OSError:
+        return None
+
+
 @app.get('/api/get_timezone')
 def zone_get():
-    """The zone name of the /etc/localtime link ("Etc/UTC", "Europe/Rome")."""
+    """The zone name of the /etc/localtime link ("Etc/UTC", "Europe/Rome"); "clock": the radio's clock's zone rule
+    (tz.conf), "in_step": whether the two keep the same time (the GUI links /etc/localtime to a zone it chooses, this
+    page writes tz.conf: they differ only on a GUI older than 2026-11-29)"""
     path = os.path.realpath(settings.LOCALTIME)
     if not os.path.exists(path):
         return api_error(500, f"Failed to fetch timezone: {settings.LOCALTIME} is missing")
     marker = "/posix/" if "/posix/" in path else "/zoneinfo/"
-    return {"timezone": path.rpartition(marker)[2]}
+    clock = clock_rule()
+    return {"timezone": path.rpartition(marker)[2], "clock": clock,
+            "in_step": clock is None or zone_rule(path) == clock}
 
 
 @app.post('/api/set_timezone')
@@ -291,12 +323,26 @@ def zone_set():
     target = os.path.join(settings.ZONEINFO, str(zone))
     if not (isinstance(zone, str) and ZONE_NAME.fullmatch(zone) and os.path.isfile(target)):
         return api_error(400, f"Invalid timezone: {zone}")
+    rule = zone_rule(target)
+    if not rule:
+        return api_error(400, f"Invalid timezone: {zone} (no rule in its file)")
     tmp = settings.LOCALTIME + ".new"
-    try:   # a new link renamed over the old one: never a moment without /etc/localtime
-        if os.path.lexists(tmp):
-            os.remove(tmp)
-        os.symlink(target, tmp)
-        os.replace(tmp, settings.LOCALTIME)
-    except OSError as e:
-        return api_error(500, f"Failed to set timezone: {e}")
+    # a new link renamed over the old one: never a moment without /etc/localtime; the same zone left as it is
+    if os.path.realpath(settings.LOCALTIME) != os.path.realpath(target):
+        try:
+            if os.path.lexists(tmp):
+                os.remove(tmp)
+            os.symlink(target, tmp)
+            os.replace(tmp, settings.LOCALTIME)
+        except OSError as e:
+            return api_error(500, f"Failed to set timezone: {e}")
+    # and the radio's clock (the GUI's zone, which it takes from tz.conf within 2 s): the manual's "timezone" is the
+    # radio's; before 2026-11-29 only the system's link changed, the clock at the top right did not
+    if clock_rule() != rule:
+        try:
+            with open(settings.TZ_CONF + ".new", "w") as f:
+                f.write(rule + "\n")
+            os.replace(settings.TZ_CONF + ".new", settings.TZ_CONF)
+        except OSError as e:
+            return api_error(500, f"Timezone set for the system, not the radio's clock: {e}")
     return {"status": "success", "msg": "Timezone updated successfully"}

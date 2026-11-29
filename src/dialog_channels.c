@@ -107,7 +107,11 @@ static void draw_row_cb(lv_event_t *e) {
     a.x1 = cell->x1 + lv_obj_get_style_pad_left(obj, LV_PART_ITEMS);
     a.x2 = cell->x2 - 340;
     text.align = LV_TEXT_ALIGN_LEFT;
-    lv_draw_label(dsc->draw_ctx, &text, &a, c->name, NULL);
+    /* no name: "CHANNEL n", as the hand mic's overlay says it (the manual; it was blank until 2026-11-29) */
+    char numbered[24];
+
+    snprintf(numbered, sizeof(numbered), "CHANNEL %u", (unsigned)(dsc->id / cols + 1));
+    lv_draw_label(dsc->draw_ctx, &text, &a, c->name[0] ? c->name : numbered, NULL);
 
     snprintf(mhz, sizeof(mhz), "%u.%03u.%03u", c->freq / 1000000, c->freq / 1000 % 1000, c->freq % 1000);
     a.x1 = cell->x2 - 335;
@@ -133,7 +137,8 @@ static void row_said(lv_obj_t *t, uint16_t row, char *buf, size_t size) {
     }
     voice_freq_text(c->freq, f, sizeof(f));
     voice_mode_text(channels_mode_name(c->mode), m, sizeof(m));
-    snprintf(buf, size, "%s%s%s, %s", c->name[0] ? c->name : "", c->name[0] ? ", " : "", f, m);
+    if (c->name[0]) snprintf(buf, size, "%s, %s, %s", c->name, f, m);
+    else snprintf(buf, size, "Channel %u, %s, %s", (unsigned)row + 1, f, m);
 }
 
 static int16_t cursor_row(void) {

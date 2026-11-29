@@ -2670,14 +2670,19 @@ def t_date_zone(o):
     choices the 24 zones; Asia/Tokyo (JST) chosen: tz.conf 'JST-9' and the top bar's clock at once on Tokyo's time;
     Europe/Rome chosen: tz.conf with its summer-time rule and the clock on Rome's time as the zone database has it
     today (summer time or not by itself); a QSO logged meanwhile (the remote's log) has its ADIF TIME_ON in UTC in the
-    UTC day's file. The zone put back as found (the dropdown and tz.conf); the day's ADIF put back. Setting the date
-    and time by hand (the rows' spinboxes) is not made: it would fight NTP"""
+    UTC day's file. Each zone chosen also links the system's zone (/etc/localtime, the web's Time page) to it; and
+    the other way (2026-11-29: the web's zone did not reach the clock): Asia/Tokyo set on the web's Time page
+    (POST /api/set_timezone) writes tz.conf 'JST-9', the clock on Tokyo's time within 3 s, the page's GET in step. The
+    zone put back as found (the dropdown, tz.conf, the link); the day's ADIF put back. Setting the date and time by
+    hand (the rows' spinboxes) is not made: it would fight NTP"""
     sy = _sy()
+    nw = _nw()
     res = {}
     try:
         for n, r in _both(o):
             out = res[n] = {}
             tz0 = _ssh(r, "cat /mnt/tz.conf 2>/dev/null; true").strip()
+            link0 = _ssh(r, "readlink /etc/localtime; true").strip()
             day, path = sy._day_adi(r)
             label0 = None
             with oa.file_kept(r, "/mnt/tz.conf", path):
@@ -2707,13 +2712,29 @@ def t_date_zone(o):
                             _dd_pick(r, zone)
                             time.sleep(1.5)
                             tzc = _ssh(r, "cat /mnt/tz.conf").strip()
+                            link = _ssh(r, "readlink -f /etc/localtime; true").strip()
                             _close_settings(r)
                             ok, found = _clock_seen(oa.shot(o, r, f"clock in {tzname}"), tzname)
-                            out[tzname] = {"tz": tzc == ZONE_POSIX[zone], "clock": ok, "read": found}
-                            if tzc != ZONE_POSIX[zone] or not ok:
-                                raise Refused(f"{n}: {zone}: tz.conf {tzc!r}, the clock read {found}")
-                            st.confirm(f"{tzc}, the clock {found[:1]}")
+                            out[tzname] = {"tz": tzc == ZONE_POSIX[zone], "clock": ok, "read": found,
+                                           "link": link.endswith("/" + tzname)}
+                            if tzc != ZONE_POSIX[zone] or not ok or not out[tzname]["link"]:
+                                raise Refused(f"{n}: {zone}: tz.conf {tzc!r}, the clock read {found}, /etc/localtime "
+                                              f"{link!r}")
+                            st.confirm(f"{tzc}, the clock {found[:1]}, the system's zone {tzname}")
                             _settings(o, r, "General")
+                    with o.step(f"{n}: Asia/Tokyo set on the web's Time page: tz.conf, the clock within 3 s") as st:
+                        _close_settings(r)
+                        code, d = nw._web(r, "/api/set_timezone", "POST", {"timezone": "Asia/Tokyo"})
+                        time.sleep(3)
+                        tzc = _ssh(r, "cat /mnt/tz.conf").strip()
+                        ok, found = _clock_seen(oa.shot(o, r, "clock in Asia/Tokyo from the web"), "Asia/Tokyo")
+                        code2, g = nw._web(r, "/api/get_timezone")
+                        g = g if isinstance(g, dict) else {}
+                        out["web"] = {"set": code, "tz": tzc, "clock": ok, "read": found, "get": g}
+                        if code != 200 or tzc != "JST-9" or not ok or g.get("timezone") != "Asia/Tokyo" or \
+                                g.get("in_step") is not True:
+                            raise Refused(f"{n}: the web's zone: {out['web']}")
+                        st.confirm(f"{tzc}, the clock {found[:1]}, the page in step")
                     with o.step(f"{n}: a QSO logged now: TIME_ON in UTC, the UTC day's file") as st:
                         t0 = time.time()
                         r.send("log Q3TST|59|59|")
@@ -2738,8 +2759,10 @@ def t_date_zone(o):
                             _dd_pick(r, label0)
                     except CATCH as e:
                         o.st.ev(f"{n}: the zone not put back through the dropdown ({e}): tz.conf put back, the GUI's "
-                                f"clock follows at its next start", "bad")
+                                f"clock follows it within 2 s", "bad")
                     _close_settings(r)
+            if link0 and _ssh(r, "readlink /etc/localtime; true").strip() != link0:
+                _ssh(r, f"ln -sfn '{link0}' /etc/localtime")
             if _ssh(r, "cat /mnt/tz.conf 2>/dev/null; true").strip() != tz0:
                 o.st.ev(f"{n}: tz.conf not as found", "bad")
         return True, f"the Zone's 24 choices, at once, summer time by the rule, the logs in UTC, on both: {res}", res
@@ -3639,7 +3662,8 @@ def tests(Test, A, B):
         Test("sp-plan-auto-gps", "both RX", "sp-plan-auto's steps and a GPS fix first over the locator (gps)",
              t_plan_auto_gps, 360),
         Test("sp-date-zone", "both RX", "Settings' Zone: 24 zones, Tokyo and Rome at once on the clock, summer time "
-             "by the rule, the log in UTC; put back", t_date_zone, 400),
+             "by the rule, the system's zone linked, the web's zone on the clock too, the log in UTC; put back",
+             t_date_zone, 430),
         Test("sp-freq-accel", "both RX", "Freq acceleration None/Lite/Strong and the onset on 20 fast detents; 10 kHz "
              "steps never grow; put back", t_freq_accel, 500),
         Test("sp-indep-vfo", "both RX", "Independent VFOs: a band key moves A only, B kept through a restart, A=B, B "

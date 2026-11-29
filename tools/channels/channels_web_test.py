@@ -43,7 +43,7 @@ try:
     import bottle  # noqa: F401
 except ImportError:
     sys.exit("bottle not found: give BOTTLE=<a folder with bottle.py>, to make or in the environment")
-from x6100_webserver import apps, settings  # noqa: E402
+from x6100_webserver import apps, config_pages, settings  # noqa: E402,F401  (config_pages: its routes)
 
 X6100 = b"xiegu,x6100\0allwinner,sun8i-r16\0"
 X6200 = b"xiegu,x6200\0allwinner,sun50i-h616\0"
@@ -713,6 +713,107 @@ class Memories(unittest.TestCase):
         code, r = self.req("GET", "/api/memories")
         self.assertEqual([s["frequency"] for s in r["slots"][:5]], [98_500_000, 118_100_000, 100_000, 144_300_000,
                                                                      None])
+
+
+class CwMessages(unittest.TestCase):
+    """Operating > CW messages (/api/cw_messages): Delete's Undo brings a message back where it was (the manual:
+    "Undo, which puts the entry back where it was"; it came back at the end until 2026-11-29)"""
+    model, req, ok = Memories.model, Memories.req, Memories.ok
+
+    def setUp(self):
+        Memories.setUp(self)
+        con = sqlite3.connect(DB.path)
+        con.execute("CREATE TABLE msg_cw (id INTEGER PRIMARY KEY, val INTEGER)")
+        con.commit()
+        con.close()
+
+    def texts(self, r):
+        return [m["text"] for m in r["messages"]]
+
+    def test_undo_keeps_the_place(self):
+        for t in ("CQ CQ", "QRZ?", "TU 73"):
+            r = self.ok("POST", "/api/cw_messages", {"text": t})
+        self.assertFalse(r["placed"])                   # a new one: at the end
+        gone = r["messages"][0]
+        r = self.ok("DELETE", f"/api/cw_messages/{gone['id']}")
+        self.assertEqual(self.texts(r), ["QRZ?", "TU 73"])
+        r = self.ok("POST", "/api/cw_messages", {"text": gone["text"], "id": gone["id"]})
+        self.assertTrue(r["placed"])
+        self.assertEqual(self.texts(r), ["CQ CQ", "QRZ?", "TU 73"])
+
+    def test_undo_after_its_id_was_taken(self):
+        """Its id taken meanwhile (another page's add reused it): at the end, and the answer says so"""
+        r = self.ok("POST", "/api/cw_messages", {"text": "CQ CQ"})
+        gone = r["messages"][0]
+        self.ok("DELETE", f"/api/cw_messages/{gone['id']}")
+        self.ok("POST", "/api/cw_messages", {"text": "NEW ONE"})    # the free id again (no AUTOINCREMENT)
+        r = self.ok("POST", "/api/cw_messages", {"text": gone["text"], "id": gone["id"]})
+        self.assertFalse(r["placed"])
+        self.assertEqual(self.texts(r), ["NEW ONE", "CQ CQ"])
+
+    def test_undo_id_checked(self):
+        """Only a whole number over 0 is a place: anything else is an add at the end"""
+        self.ok("POST", "/api/cw_messages", {"text": "A"})
+        for bad in (0, -3, "1", True, 1.5, None):
+            r = self.ok("POST", "/api/cw_messages", {"text": "B", "id": bad})
+            self.assertFalse(r["placed"], bad)
+
+
+class TimeZone(unittest.TestCase):
+    """System > Time's zone (/api/set_timezone, /api/get_timezone) is the radio's clock's too: the zone's rule written
+    to tz.conf, which the GUI takes (src/clock.c tz_follow_cb); the same zone set again leaves the link. Until
+    2026-11-29 it relinked /etc/localtime only, the clock at the top right on its own zone"""
+    model, req, ok = Memories.model, Memories.req, Memories.ok
+    RULES = {"Etc/UTC": "UTC0", "Asia/Tokyo": "JST-9", "Europe/Rome": "CET-1CEST,M3.5.0,M10.5.0/3",
+             "Old/NoRule": None}
+
+    def setUp(self):
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="x6100-tz-web."))     # macOS: /var is /private/var
+        self.addCleanup(shutil.rmtree, self.root)
+        for name in ("ZONEINFO", "LOCALTIME", "TZ_CONF"):
+            self.addCleanup(setattr, settings, name, getattr(settings, name))
+        settings.ZONEINFO = os.path.join(self.root, "zoneinfo")
+        settings.LOCALTIME = os.path.join(self.root, "localtime")
+        settings.TZ_CONF = os.path.join(self.root, "tz.conf")
+        for zone, rule in self.RULES.items():     # TZif files as zic writes them: v2 data, then "\n<rule>\n"
+            path = os.path.join(settings.ZONEINFO, zone)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as f:
+                f.write(b"TZif2" + b"\0" * 200 + (b"\n" + rule.encode() + b"\n" if rule else b""))
+        os.symlink(os.path.join(settings.ZONEINFO, "Etc/UTC"), settings.LOCALTIME)
+
+    def clock(self):
+        with open(settings.TZ_CONF) as f:
+            return f.read()
+
+    def test_sets_the_clock(self):
+        with open(settings.TZ_CONF, "w") as f:
+            f.write("EST5EDT,M3.2.0,M11.1.0\n")         # the GUI's own choice, the link still UTC
+        r = self.ok("GET", "/api/get_timezone")
+        self.assertEqual((r["timezone"], r["clock"], r["in_step"]), ("Etc/UTC", "EST5EDT,M3.2.0,M11.1.0", False))
+        self.ok("POST", "/api/set_timezone", {"timezone": "Europe/Rome"})
+        self.assertEqual(self.clock(), "CET-1CEST,M3.5.0,M10.5.0/3\n")
+        self.assertEqual(os.path.realpath(settings.LOCALTIME), os.path.join(settings.ZONEINFO, "Europe/Rome"))
+        r = self.ok("GET", "/api/get_timezone")
+        self.assertEqual((r["timezone"], r["in_step"]), ("Europe/Rome", True))
+
+    def test_same_zone_leaves_the_link(self):
+        os.remove(settings.LOCALTIME)
+        os.symlink("zoneinfo/Asia/Tokyo", settings.LOCALTIME)      # relative, as the image makes it
+        self.ok("POST", "/api/set_timezone", {"timezone": "Asia/Tokyo"})
+        self.assertEqual(os.readlink(settings.LOCALTIME), "zoneinfo/Asia/Tokyo")
+        self.assertEqual(self.clock(), "JST-9\n")
+
+    def test_refused(self):
+        for zone in ("Mars/Base_Q9TST", "../zoneinfo/Asia/Tokyo", "Old/NoRule", 5, ""):
+            code, r = self.req("POST", "/api/set_timezone", {"timezone": zone})
+            self.assertEqual(code, 400, zone)
+        self.assertFalse(os.path.exists(settings.TZ_CONF))
+        self.assertEqual(os.path.realpath(settings.LOCALTIME), os.path.join(settings.ZONEINFO, "Etc/UTC"))
+
+    def test_no_clock_zone_yet(self):
+        r = self.ok("GET", "/api/get_timezone")
+        self.assertEqual((r["clock"], r["in_step"]), (None, True))
 
 
 if __name__ == "__main__":

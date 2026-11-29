@@ -3589,15 +3589,25 @@ def get_cw_messages(dbcon):
 
 @app.post('/api/cw_messages')
 def add_cw_message(dbcon):
+    """A new message at the end; with "id" (Delete's Undo: the id it had) back in its place, the list being in id
+    order, when no message has taken that id since; "placed" says which"""
     try:
         text = cw_text()
+        data = bottle.request.json
+        want = data.get("id") if isinstance(data, dict) else None
+        placed = False
         with dbcon:
-            dbcon.execute("INSERT INTO msg_cw (val) VALUES (?)", (text,))
+            if isinstance(want, int) and not isinstance(want, bool) and want > 0 and \
+                    dbcon.execute("SELECT 1 FROM msg_cw WHERE id = ?", (want,)).fetchone() is None:
+                dbcon.execute("INSERT INTO msg_cw (id, val) VALUES (?, ?)", (want, text))
+                placed = True
+            else:
+                dbcon.execute("INSERT INTO msg_cw (val) VALUES (?)", (text,))
     except ValueError as ex:
         return api_error(400, str(ex))
     except sqlite3.Error as ex:
         return api_error(500, f"Can't save: {ex}")
-    return read_cw_messages(dbcon)
+    return dict(read_cw_messages(dbcon), placed=placed)
 
 
 @app.put('/api/cw_messages/<id:int>')
