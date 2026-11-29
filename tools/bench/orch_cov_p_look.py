@@ -971,8 +971,9 @@ def t_screen_rec(o):
                 keys = [oa.flat(t) for t in oa.fkeys(r)[0]]
                 raise Refused(f"{n}: APP 3:6 does not read Stop rec while recording ({keys})")
             time.sleep(20.0)
-            stop = ws._rec_stop(o, r)
-            time.sleep(1.5)
+            t_stop, stop = ws._rec_stop_t(o, r)
+            out["pressed_s"] = round(t_stop - t0, 1)     # start press to stop press (11-29: 53 s, the way back to
+            time.sleep(1.5)                               # APP 3:6 slow; the file 52.6 s, right)
             new = sorted(ws._rec_files(r) - before)
             out.update(said=said, stop=stop, files=[os.path.basename(x) for x in new])
             if len(new) != 1 or not REC_NAME.search(new[0]):
@@ -983,8 +984,9 @@ def t_screen_rec(o):
             info = out["info"] = _avi_info(r, new[0])
             if (info.get("video") != "mjpeg" or (info.get("w"), info.get("h")) != (800, 480) or
                     abs(info.get("fps", 0) - 8) > 0.6 or not info.get("audio") or not info.get("mono") or
-                    not 15 <= info.get("secs", 0) <= 26):
-                raise Refused(f"{n}: the recording reads {info} (MJPEG 800x480 8 fps, mono audio, ~20 s wanted)")
+                    abs(info.get("secs", 0) - out["pressed_s"]) > 3):
+                raise Refused(f"{n}: the recording reads {info} (MJPEG 800x480 8 fps, mono audio, as long as from "
+                              f"its start press to Stop rec, {out['pressed_s']} s, wanted)")
             st, items = oa.http_json(r, "/api/gallery?kind=screenrec")
             listed = isinstance(items, list) and any(x.get("name") == name for x in items)
             ts, body = oa.http(r, f"/gallery/thumb/screenrec/{name}")

@@ -1551,8 +1551,14 @@ def _rec_start(o, r):
 
 
 def _rec_stop(o, r):
+    return _rec_stop_t(o, r)[1]
+
+
+def _rec_stop_t(o, r):
+    """Stop rec pressed: (the time of the press, what the radio said). Getting back to APP 3:6 first can take a while
+    (the classic screen looked for): a recording's length is from its start press to this one"""
     t0 = _rec_press(o, r, r"^Stop rec")
-    return oa.wait_msg(r, t0, r"^Saved|SD card full|error", 15)
+    return t0, oa.wait_msg(r, t0, r"^Saved|SD card full|error", 15)
 
 
 def _rec_off(o, r):
