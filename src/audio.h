@@ -68,6 +68,8 @@ void audio_user_claim(audio_user_t u);
 void audio_user_release(audio_user_t u);
 /* A voice link recording the hand mic for its message: the speaker in Rec mode until off (any thread) */
 void audio_user_rec(audio_user_t u, bool on);
+/* The listeners a voice link holds now, by name ("station", "dmr"), joined by ' ': the bench's cfg? audio_held */
+void audio_held_names(char *out, size_t n);
 /* What fits now of a write, the samples taken, from its thread: in pieces of about a thousand samples, a stream never
  * has room for much more. While held (a voice link over the station) all is taken and dropped */
 size_t audio_user_write(audio_user_t u, const int16_t *buf, size_t samples);

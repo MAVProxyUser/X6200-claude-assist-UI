@@ -811,6 +811,24 @@ void audio_user_rec(audio_user_t u, bool on) {
     pthread_mutex_unlock(&owner_lock);
 }
 
+/* The listeners a voice link holds now, their names joined by ' ' ("" none): the bench's "cfg? audio_held" (the
+ * Internet radio's 'station' while a Zello or SVX message plays) */
+void audio_held_names(char *out, size_t n) {
+    static const char *const names[AUDIO_USERS] = {"station", "zello", "svx", "dmr", "speech"};
+    size_t k = 0;
+
+    if (!n) return;
+    out[0] = 0;
+    pthread_mutex_lock(&owner_lock);
+    for (int u = 0; u < AUDIO_USERS; u++) {
+        if (audio_owner_is_listener((audio_user_t)u) && audio_owner_held(&owner, (audio_user_t)u) && k + 1 < n) {
+            int w = snprintf(out + k, n - k, "%s%s", k ? " " : "", names[u]);
+            k = w < 0 ? k : (size_t)w >= n - k ? n - 1 : k + (size_t)w;
+        }
+    }
+    pthread_mutex_unlock(&owner_lock);
+}
+
 size_t audio_user_write(audio_user_t u, const int16_t *buf, size_t samples) {
     size_t took = 0;
 

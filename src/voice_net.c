@@ -356,6 +356,15 @@ static void leave_path(void) {
     }
 }
 
+/* The path applied now, by name: "radio" (the radio's own: the network's audio dropped, as while it transmits and
+ * half a second after), "listen" (a message on the speaker) or "talk" (the hand mic to the network). The bench's
+ * cfg? vnet_path; read without gate_lock (one enum) */
+const char *vnet_path_name(void) {
+    vpath_t p = applied;
+
+    return p == VPATH_LISTEN ? "listen" : p == VPATH_TALK ? "talk" : "radio";
+}
+
 /* To path, with gate_lock held. LISTEN claims the speaker (or the headphones standing in for it): a message from the
  * network over an Internet radio station, which goes on after it; TALK records the hand mic */
 static void apply_path(vpath_t to) {

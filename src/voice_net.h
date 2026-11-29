@@ -75,6 +75,8 @@ typedef struct {
 
 /* GUI thread */
 void vnet_status(const vnet_app_t *a, vnet_status_t *out);
+/* The network audio's path now: "radio", "listen" or "talk" (the bench's cfg? vnet_path); any thread */
+const char *vnet_path_name(void);
 /* The app whose session is on or about to be, NULL none */
 const vnet_app_t *vnet_current(void);
 /* The app's session started: its helper (another app's session ends first; a running one of its own too, for a new

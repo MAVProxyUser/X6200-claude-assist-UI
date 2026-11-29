@@ -160,6 +160,8 @@
 #include "screen_light.h"
 #include "screen_main.h"
 #include "key_input.h"
+#include "audio.h"           /* cfg? audio_held */
+#include "voice_net.h"       /* cfg? vnet_path */
 #include "app_sentry.h"      /* "open sentry L" */
 #include "bench_banner.h"    /* "banner TEXT" */
 #include "bench_player.h"    /* "play PATH", "play stop" */
@@ -1800,6 +1802,15 @@ static bool cfg_value(const char *name, char *out, size_t n) {
     }
     if (!strcmp(name, "digi_dx")) {             /* read only: the keyboard modes' DX call (PSK's DX button; the bench) */
         snprintf(out, n, "%s", digi_qso_dx());
+        return true;
+    }
+    if (!strcmp(name, "audio_held")) {          /* read only: the listeners a voice link holds ("station" while a
+                                                 * Zello or SVX message plays over the Internet radio), "" none */
+        audio_held_names(out, n);
+        return true;
+    }
+    if (!strcmp(name, "vnet_path")) {           /* read only: Zello's/SVX's audio path: radio, listen or talk */
+        snprintf(out, n, "%s", vnet_path_name());
         return true;
     }
     if (!strcmp(name, "language")) {            /* read only: the GUI's language ("" English), applied at a start */
