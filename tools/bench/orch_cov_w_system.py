@@ -1663,6 +1663,28 @@ def _upd_state(r):
         return ""
 
 
+def _answer_no(o, r):
+    """The update question a test leaves up answered No (nothing applied): the MFK turned toward No, the last choice,
+    where a turn stops (update_watch.c key_cb), then pressed. 2026-11-29: sys-update-ask-no failed in its judge step
+    and left the X6200's question up, holding the keys through the next tests, Yes one turn away from a walk's MFK"""
+    if _upd_state(r) != "asking":
+        return
+    try:
+        r.take_control()
+        r.send("knob mfk 3")
+        time.sleep(0.8)
+        r.send("key MFK 1")
+        time.sleep(0.15)
+        r.send("key MFK 0")
+        end = time.time() + 8
+        while time.time() < end and _upd_state(r) == "asking":
+            time.sleep(0.5)
+        o.st.ev(f"{r.name}: the update question left up by the test, answered No: upd_state {_upd_state(r)}",
+                "bad" if _upd_state(r) == "asking" else "conf")
+    except CATCH as e:
+        o.st.ev(f"{r.name}: the update question left up, not answered No: {e}", "bad")
+
+
 # update_watch.c's question box (landscape px): read on its own as well, the wide read mixing in the dimmed Settings
 # page behind it (2026-11-29: the X6200's 'MD5' row not read in the wide box, read in this one)
 QUESTION_BOX = (85, 100, 715, 380)
@@ -1793,6 +1815,7 @@ def t_update_ask_no(o):
         return False, str(e), res
     finally:
         for r in o.r.values():
+            _answer_no(o, r)
             _close_settings(r)
         oa.home_both(o)
 
@@ -1891,6 +1914,7 @@ def t_update_owner_yes(o):
         return False, str(e), res
     finally:
         for r in o.r.values():
+            _answer_no(o, r)            # a question still up when the test ends (unanswered, timed out): No
             _close_settings(r)
         oa.home_both(o)
 

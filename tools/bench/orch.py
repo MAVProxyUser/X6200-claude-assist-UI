@@ -1291,6 +1291,13 @@ class Orch:
                             raise Refused(f"{n}: not back within 2 minutes: the run stops")
                         time.sleep(3)
                 self.st.ev(f"{n}: connected again (GUI {hello(r)})", "ok")
+        for r in rs:                        # an update question a test left up holds the keys, Yes a turn away from the
+            try:                            # next test's MFK (2026-11-29): answered No first. The daily look's own is
+                if bench.cfg_get(r, "upd_state") == "asking":   # put away by the bench's no-check, never seen here
+                    import orch_cov_w_system as _sy
+                    _sy._answer_no(self, r)
+            except (Refused, OSError):
+                pass
         bad = []
         if any(r.tx for r in rs):
             bad.append("a radio on the air")
