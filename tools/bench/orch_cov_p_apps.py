@@ -2082,6 +2082,13 @@ def _b_version(r):
     return oa.ssh(r, "cat /usr/share/x6100/app-version 2>/dev/null; true").strip()
 
 
+def _b_gui_version(r):
+    """The running GUI's own version (its hello: 'GoldCorpHF - v0.3.12.49'), what the helpers' User-Agent carries
+    (X6100_FW): a hot-installed GUI is newer than the image's app-version (11-29: 0.3.12.49 against 0.3.12.48)"""
+    m = re.search(r"v?(\d+\.\d+(?:\.\d+)+)", str(H.hello(r) or ""))
+    return m.group(1) if m else ""
+
+
 def _b_call(r):
     try:
         return (oa.cfg(r, "callsign") or "").strip().upper()
@@ -4375,9 +4382,10 @@ def t_b_iradio_network(o):
                     if _b_log(r, "/tmp/bench_ir.log"):
                         raise Refused(f"{n}: the station asked for before Play")
                     full, procs, log, _ = _b_ir_play(o, r, 0)
-                    ver = _b_version(r)
+                    vers = [v for v in (_b_version(r), _b_gui_version(r)) if v]
                     ua = (log[0] if log else {}).get("ua", "")
-                    if not full.startswith("playing") or not ua.startswith("GoldCorpHF/") or (ver and ver not in ua):
+                    if not full.startswith("playing") or not ua.startswith("GoldCorpHF/") or \
+                            (vers and not any(v in ua for v in vers)):
                         raise Refused(f"{n}: the station played {full.splitlines()[:1]}, asked by {ua!r}")
                     call = _b_call(r)
                     if call and call in ua.upper():
