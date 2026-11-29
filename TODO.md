@@ -214,6 +214,11 @@ users too (FAT has no owners; a 077 mask once broke a staged update, S00adata): 
 `pos` and tci-ask's Allowed list were the feature list's words, not the code. Judges groomed on saved pictures: the
 cluster list's DP9A read DPSA, the column's kHz and the flights' "updated 10:46" read through the slashed zero
 (oa.ocr_alike), the column's kHz only in its rows (the scale's labels passed it before).
+Later 11-29: new remote hooks for the judges (cfg? mfk_ctrl, wf_rows; focus? row, cell, an open dropdown's lit option);
+the orc answers an update question a test left up before the next test (the X6200's held the keys, Yes a turn away);
+no radio query inside r.wait's condition (oa.poll: its reader needs r.lock); sync Playwright's dialogs pumped while
+waiting (_pump); test QSOs cleaned from every log; tests that wanted what the GUI never does reshaped (a second
+pair? shows the same code; the countries' day is the helper's rule). Receive-only reruns: batch 1 29, 1b 25, 2 17.
 
 **2026-11-21 to 11-24: the owner's asks, audited 2026-11-24 07:45 UTC** (172 messages, direct and queued, since the
 11-21 audit, checked against git's 177 commits and the orchestrator's results; the older blocks below are kept as
