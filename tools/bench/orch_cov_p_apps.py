@@ -4308,7 +4308,8 @@ def t_b_iradio_network(o):
         with wi.kept_each(o, wi.FAV, wi.CC_FILE, wi.IR_STATUS), wi.dir_kept(o, wi.IR_CACHE):
             with o.step("the country's list: 58 min old kept, 62 min old asked again, as the app opens") as s:
                 for r in o.r.values():
-                    oa.ssh(r, f"mkdir -p /mnt/iradio; : > {wi.FAV}; echo DE > {wi.CC_FILE}")
+                    # 'Name<TAB>CC' as the GUI writes it: a bare 'DE' is no country to it (iradio_load_country)
+                    oa.ssh(r, f"mkdir -p /mnt/iradio; : > {wi.FAV}; printf 'Germany\\tDE\\n' > {wi.CC_FILE}")
                 oa.open_both(o, 201, "Internet radio")
 
                 def lists(n, r):

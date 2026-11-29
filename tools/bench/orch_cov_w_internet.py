@@ -701,7 +701,7 @@ def t_cluster_app(o):
 
                 def on_s1(n, r):
                     p, txt = _text(o, r, "cluster app s1", box=oa.WINDOW_BOX)
-                    if not oa.ocr_has(txt, "VFO") or not oa.ocr_has(txt, s1["c"]):
+                    if not oa.ocr_has(txt, "VFO") or not oa.ocr_alike(txt, s1["c"]):
                         raise Refused(f"{n}: the list without the VFO row or {s1['c']} ({' '.join(txt.split())[:160]!r})")
                     fresh = [x["c"] for x in spots(r) if band_of(x["f"]) == band and x["a"] <= 1
                              and re.search(re.escape(x["c"].upper()) + r"\s?\*", txt.upper())]
@@ -1095,6 +1095,9 @@ def t_cluster_waterfall(o):
 # ---- inet-cluster-column: the column's box and title, its order and bands from the web, its MFK items ----
 
 COLUMN_BOX = (520, 60, 800, 430)            # cluster_column.c: COL_W 244 at the waterfall's right (landscape px)
+# its title and rows alone, under the frequency scale: the scale's labels (14.004, 14.006...) are kHz too, and in
+# COLUMN_BOX they passed the kHz check whatever the column showed (2026-11-29)
+COLUMN_ROWS_BOX = (800 - 244, 172, 800, 430)
 # OCR lookalikes made one for comparing (11-28: the column's 'Cluster 20m - Freq' read 'Cluster 26m - Freg', 14006 as
 # 14446; 'All' may come as 'A11')
 LOOSE = str.maketrans({"O": "0", "@": "0", "Q": "0", "D": "0", "6": "0", "8": "0", "I": "L", "1": "L", "|": "L",
@@ -1129,8 +1132,12 @@ def t_cluster_column(o):
             oa.wait_cfg(r, name, lambda v: str(v) == str(val), name)
         time.sleep(1.5)
 
+    rows_txt = {}
+
     def title(n, r, label):
-        txt = _text(o, r, label, box=COLUMN_BOX)[1]
+        p, txt = _text(o, r, label, box=COLUMN_BOX)
+        rows_txt[n] = oa.ocr(p, box=COLUMN_ROWS_BOX, psm=6, stretch=True) + "\n" + \
+            oa.ocr(p, box=COLUMN_ROWS_BOX, psm=11)
         return _col_title(txt), txt
     try:
         with cfg_each(o, {"cluster_order": 0, "cluster_all_bands": 0}):
@@ -1151,7 +1158,7 @@ def t_cluster_column(o):
                                       f"({' '.join(txt.split())[:120]!r})")
                     mine = [x for x in spots(r) if band_of(x["f"]) == band]
                     calls = [x["c"] for x in mine if oa.ocr_has(txt, x["c"])]
-                    khz = [x["f"] // 1000 for x in mine if _loose(str(x["f"] // 1000)) in _loose(txt)]
+                    khz = [x["f"] // 1000 for x in mine if oa.ocr_alike(rows_txt[n], str(x["f"] // 1000))]
                     if not calls or not khz:
                         raise Refused(f"{n}: the column shows none of the band's calls/kHz ({' '.join(txt.split())[:120]!r})")
                     res[n] = {"title": m[2], "calls": calls[:5]}
@@ -1339,7 +1346,7 @@ def t_flights_live(o):
                 if not seen:
                     raise Refused(f"{n}: none of the nearest {[_ident(a) for a in ac[:4]]} on the screen")
                 credit = (j.get("credit") or j.get("src") or "?").split()[0]
-                if not oa.ocr_has(txt, credit) or not oa.ocr_has(txt, j.get("time", "")[:5]):
+                if not oa.ocr_has(txt, credit) or not oa.ocr_alike(txt, "updated " + j.get("time", "")[:5]):
                     raise Refused(f"{n}: the bottom line without {credit!r} and {j.get('time')!r}")
                 oa.turn(r, "mfk", 1, names, rest=1.0)
                 txt2 = _text(o, r, "flights mfk 1", box=oa.WINDOW_BOX)[1]
@@ -1802,6 +1809,14 @@ def t_prop_fetch(o):
 
 FAV = "/mnt/iradio/favorites.tsv"
 CC_FILE = "/mnt/iradio/country"
+
+
+def _cc(r):
+    """The country Internet radio is on, its two-letter code: CC_FILE is 'Name<TAB>CC' (iradio_list.c fill_country),
+    'CC<TAB>Name' as v0.3.13 wrote it (the X6200's since 11-18 is one); '' for none. The whole line was taken for the
+    code until 2026-11-29 (inet-iradio's 'list index out of range', its Country step never passing)"""
+    line = oa.ssh(r, f"head -n 1 {CC_FILE} 2>/dev/null; true").strip()
+    return next((f for f in line.split("\t") if re.fullmatch(r"[A-Z]{2}", f.strip())), "").strip()
 IR_STATUS = "/tmp/x6100-iradio.status"
 IR_CACHE = "/tmp/x6100-iradio"
 IR_NAMES = ("Internet radio",)
@@ -1941,7 +1956,7 @@ def t_iradio_live(o):
                 oa.open_both(o, 201, "Internet radio")
 
                 def opened(n, r):
-                    cc = oa.ssh(r, f"cat {CC_FILE} 2>/dev/null; true").strip()
+                    cc = _cc(r)
                     p, txt = _wait_text(o, r, "iradio opened", lambda t: not oa.ocr_has(t, "Loading"), 30,
                                         box=oa.WINDOW_BOX)
                     if not cc:
@@ -1963,7 +1978,7 @@ def t_iradio_live(o):
                 s.confirm(str(res["open"]))
             with o.step("Country: the countries, one chosen by the MFK into /mnt/iradio/country") as s:
                 def country(n, r):
-                    was = oa.ssh(r, f"cat {CC_FILE} 2>/dev/null; true").strip()
+                    was = _cc(r)
                     oa.press_label(r, r"^Country$", IR_NAMES)
                     _wait_text(o, r, "iradio countries", lambda t: oa.ocr_has(t, "Countries"), 30)
                     oa.turn(r, "mfk", 3, IR_NAMES, rest=0.6)
@@ -1971,7 +1986,7 @@ def t_iradio_live(o):
                     end = time.time() + 20
                     now = was
                     while time.time() < end and now == was:
-                        now = oa.ssh(r, f"cat {CC_FILE} 2>/dev/null; true").strip()
+                        now = _cc(r)
                         time.sleep(1)
                     if now == was or not re.fullmatch(r"[A-Z]{2}", now):
                         raise Refused(f"{n}: /mnt/iradio/country {was!r} -> {now!r}")

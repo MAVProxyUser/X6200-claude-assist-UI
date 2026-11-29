@@ -204,6 +204,16 @@ The X6100's TCI-tone skirt: its PulseAudio sink runs at 44.1 kHz as the GUI play
 next suspect the base's ALC on the tone (skirt x6100 levels drives TCI at 0.3, ALC 9.9): rerun at lower drives.
 skirt-carrier x6200>x6100's skirt is the X6200's CW transmit: discrete sidebands at +-154.5 and +-237.5 Hz (-23..-30
 dBc) and the floor 25 dB up with the carrier, none without it, its SSB tone clean (-50): to find with the X6200 back.
+11-29 (radios back, the cable word lapsed: receive-only runs; TX tests NOT RUN till the owner's word): every orc test
+sorted by what it needs of the owner (interaction.py, INTERACTION.md). Code against the manual, fixed f07f7eb8: the
+web's time zone reaches the radio's clock (tz.conf, the GUI following it in 2 s) and the radio's choice links
+/etc/localtime; CW messages' Undo back in place; CHANNELS' unnamed rows "CHANNEL n". Left as found: the cluster
+alerts' Beep switch (upstream's page) stores the option only, the GUI plays no beep (its speaker is the TX audio path);
+the account keys on DATA "readable by root only" (Zello, SVX, DMR) read 0755 to PulseAudio, Avahi, D-Bus and gpsd's
+users too (FAT has no owners; a 077 mask once broke a staged update, S00adata): the owner's call. The band plan's
+`pos` and tci-ask's Allowed list were the feature list's words, not the code. Judges groomed on saved pictures: the
+cluster list's DP9A read DPSA, the column's kHz and the flights' "updated 10:46" read through the slashed zero
+(oa.ocr_alike), the column's kHz only in its rows (the scale's labels passed it before).
 
 **2026-11-21 to 11-24: the owner's asks, audited 2026-11-24 07:45 UTC** (172 messages, direct and queued, since the
 11-21 audit, checked against git's 177 commits and the orchestrator's results; the older blocks below are kept as

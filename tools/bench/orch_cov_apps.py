@@ -337,6 +337,24 @@ def ocr_has(text, *words):
     return all(squash(w) in t for w in words)
 
 
+# What the screen's font is read as by OCR, wide (its slashed zero as 4, 6, 8 or @; 9 as S; 1 as I or 7), for words
+# whose place is fixed by their neighbours (2026-11-29: the cluster list's DP9A read DPSA, the column's 14006 kHz
+# 14446, the flights' 'updated 10:46:57' 16:46:57: three judges failed on working screens)
+ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T", "2": "2Z", "3": "38", "4": "40A", "5": "5S6", "6": "6508G",
+              "7": "71T", "8": "8B036", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
+              "G": "G6"}
+
+
+def ocr_alike(text, word):
+    """word in the OCR text, each digit (and each letter OCR mixes with one) standing for its look-alikes: both
+    compared upper case with letters and digits only ('@' an 0)"""
+    t = re.sub(r"[^A-Z0-9]", "", text.upper().replace("@", "0"))
+    w = re.sub(r"[^A-Z0-9]", "", word.upper())
+    if not w:
+        return False
+    return re.search("".join(f"[{ALIKE_WIDE[c]}]" if c in ALIKE_WIDE else c for c in w), t) is not None
+
+
 def shot_text(o, r, label, box=None, psm=11):
     """(picture path, its OCR text)"""
     p = shot(o, r, label)
