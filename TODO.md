@@ -170,6 +170,11 @@ favourites with one blank row (construct_cb's show() waited for dialog.run); Zel
 not start (no account, no certificate) behind 'Not connected' as the session ended with the error: kept on the top
 line till the next Connect; their link buttons read 'On' on 27.185 with no session: the band words now without one.
 Open: the X6200 showed the Afghanistan station list with no country-AF.tsv in /tmp/x6100-iradio (a full /tmp?).
+The system module's nine were the tests' (no stat or timeout on the radios, whole-screen OCR, the Settings walk's
+exact words, Quick QSO's spot on a busy frequency, js8-wf-still judged the browser's frames: now the classic
+waterfall). sys-theme-font's walk lost and left the X6100 on Roboto (put back to DejaVu 21:10 by a stop-write-start);
+its put-back now does that when the walk fails. Unsettled: sys-update-ask-no's focus stayed on Broadcast list's
+Update through 5 MFK turns after Check, sys-pair-code read '?' on every row: their next fails keep the pictures.
 skirt-carrier x6200>x6100's skirt is the X6200's CW transmit: discrete sidebands at +-154.5 and +-237.5 Hz (-23..-30
 dBc) and the floor 25 dB up with the carrier, none without it, its SSB tone clean (-50): to find with the X6200 back.
 

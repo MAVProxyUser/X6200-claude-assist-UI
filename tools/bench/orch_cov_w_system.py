@@ -236,6 +236,22 @@ def _sqlite_val(r, name, db="/mnt/params.db"):
     return _ssh(r, f"sqlite3 -readonly {db} \"select val from params where name='{name}'\" 2>/dev/null; true").strip()
 
 
+def _mtime(r, path):
+    """path's modification time on r, 0 when it is not there. The radios' BusyBox has no stat and its ls no
+    --time-style (2026-11-28: sys-update-on-disk read 'no dmesg_kexec.txt' with the file there): its date -r"""
+    out = _ssh(r, f"[ -e {path} ] && date -r {path} +%s; true").strip()
+    try:
+        return int(out.split()[-1])
+    except (ValueError, IndexError):
+        return 0
+
+
+def _btime(r):
+    """r's boot time (epoch s, /proc/stat's btime)"""
+    m = re.search(r"^btime\s+(\d+)", _ssh(r, "cat /proc/stat"), re.M)
+    return int(m.group(1)) if m else 0
+
+
 # ---- The Settings window walked with the MFK: the focus found by its corner brackets ----
 
 def _focus_box(path, box=PAGE_BOX, arm=8):
@@ -308,18 +324,65 @@ def _label_bands(path, box=(165, 118, 440, 422)):
     return bands[:4]
 
 
-def _focus_text(path):
-    """The focused row's text (its label and its control) read across the page, upper case; '' when none found: the
-    row inside the focus's corner brackets, else the label rows drawn in the focus colour (each read)"""
+def _focus_read(path):
+    """The focused row's text (its label and its control) read across the page, upper case ('' when none found), and
+    the focus's box (None without corner brackets): the row inside the focus's corner brackets, else the label rows
+    drawn in the focus colour (each read). The corner brackets read as 'R |' and '| L' too"""
     if not path:
-        return ""
+        return "", None
     fb = _focus_box(path)
     rows = [(fb[1], fb[3])] if fb else _label_bands(path)
     out = []
     for y0, y1 in rows:
         strip = (PAGE_BOX[0] + 4, max(PAGE_BOX[1], y0 - 6), PAGE_BOX[2], min(PAGE_BOX[3], y1 + 6))
         out.append(" ".join(oa.ocr(path, box=strip, psm=6, scale=2).upper().split()))
-    return " | ".join(out)
+    return " | ".join(out), fb
+
+
+def _focus_text(path):
+    return _focus_read(path)[0]
+
+
+def _lev(a, b):
+    """The edit distance of a and b"""
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1]
+
+
+def _tokens(text):
+    return [oa.squash(t) for t in re.findall(r"[A-Za-z0-9@$|]+", text.upper()) if oa.squash(t)]
+
+
+def _word_in(word, toks):
+    """word (squashed) among the tokens within one letter (two from seven letters): the pixel font reads 'Pairing'
+    'PAIRINE', 'Time' 'TINE' (2026-11-27, -28)"""
+    w = oa.squash(word)
+    k = 1 if len(w) < 7 else 2
+    return any(abs(len(t) - len(w)) <= k and _lev(t, w) <= k for t in toks)
+
+
+def _words_like(text, *phrases):
+    """Whether the OCR text holds one of phrases: every word of it as a token (_word_in), or the phrase's words run
+    together as one token ('PAIRCODE')"""
+    toks = _tokens(text)
+    for ph in phrases:
+        words = ph.split()
+        if all(_word_in(w, toks) for w in words) or (len(words) > 1 and _word_in("".join(words), toks)):
+            return True
+    return False
+
+
+def _row_like(*phrases, without=()):
+    """A walk's wish: the focused row reads like one of phrases and like none of without"""
+    def want(text):
+        return _words_like(text, *phrases) and not (without and _words_like(text, *without))
+    want.what = " or ".join(repr(p) for p in phrases) + (f" (not {' or '.join(without)})" if without else "")
+    return want
 
 
 def _settings(o, r, tab):
@@ -332,20 +395,46 @@ def _settings(o, r, tab):
     oa.press_label(r, rf"^{tab}\b", SET, rest=1.4)
 
 
-def _walk(o, r, pattern, steps=70, label="settings"):
-    """The MFK turned a detent at a time until the focused row reads like pattern (a regex, upper case OCR): that
-    text and its picture"""
-    rx = re.compile(pattern, re.I)
-    seen = []
-    for _ in range(steps):
+def _walk(o, r, want, steps=70, label="settings"):
+    """The MFK turned a detent at a time until the focused row reads like want (_row_like's, or a regex on the upper
+    case OCR): that text and its picture. Down the page first (the focus looked at before any turn: it may be there
+    already), then, at the page's end (three looks alike: the MFK stops there), up it. A walk that finds nothing keeps
+    its last pictures with the test and says what it read on the way (only the last five, the X6100's update walk
+    stuck on Broadcast list and its font walk passing Font, were too little to tell why, 2026-11-28)"""
+    if isinstance(want, str):
+        rx = re.compile(want, re.I)
+        what = repr(want)
+
+        def wish(text):
+            return bool(rx.search(text))
+    else:
+        what, wish = getattr(want, "what", "the row wanted"), want
+    seen, pics, last, same, way, k = [], [], None, 0, 1, 0
+    for k in range(steps + 1):
         p = _snap(r, f"{label} walk")
-        row = _focus_text(p)
-        if row and rx.search(row):
+        row, fb = _focus_read(p)
+        if row and wish(row):
+            for q in pics:
+                _drop(q)
             return row, p
-        _drop(p)
-        seen.append(row[:28] or "?")
-        oa.turn(r, "mfk", 1, SET, rest=0.45)
-    raise Refused(f"{r.name}: no focused row like {pattern!r} in {steps} MFK steps (last seen {seen[-5:]})")
+        seen.append(row[:40] or "?")
+        pics.append(p)
+        while len(pics) > 3:
+            _drop(pics.pop(0))
+        key = (fb, oa.squash(row)[:16])     # the label's side: the values on the right may tick (a clock)
+        same = same + 1 if key == last else 0
+        last = key
+        if same >= 2:
+            if way < 0:
+                break
+            way, same, last = -1, 0, None
+        if k < steps:
+            oa.turn(r, "mfk", way, SET, rest=0.45)
+    for i, q in enumerate(pics[-2:]):
+        _keep_shot(o, r, f"{label}: the walk's last looks ({i + 1})", q)
+    trail = [x for i, x in enumerate(seen) if i == 0 or x != seen[i - 1]]
+    raise Refused(f"{r.name}: no focused row like {what} in {k + 1} looks, down and up (read on the way: "
+                  f"{trail[-14:]})")
 
 
 def _mfk(r, names=SET, hold=0.15, rest=0.8):
@@ -519,7 +608,7 @@ def t_update_on_disk(o):
             with o.step(f"{n}: the SD card's kernel and U-Boot as the last install left them") as s:
                 rel = _ssh(r, "uname -r").strip()
                 mods = _ssh(r, "ls /lib/modules").split()
-                prev = _ssh(r, "stat -c %s /var/lib/x6100-update/uboot-prev.bin 2>/dev/null; true").strip()
+                prev = _ssh(r, "f=/var/lib/x6100-update/uboot-prev.bin; [ -f $f ] && wc -c < $f; true").strip()
                 bj = _py(r, "import json\ntry:\n j=json.load(open('/var/lib/x6100-update/boot-journal.json'))\n"
                             "except Exception: j={}\nk=j.get('kernel') or {}\n"
                             "print(json.dumps({'state':j.get('state'),'files':[[f.get('name'),f.get('prev'),f.get('done')]"
@@ -555,12 +644,24 @@ def t_update_on_disk(o):
             with o.step(f"{n}: the restarts and shutdowns the trace and the logs show") as s:
                 text = _trace_text(r).splitlines()
                 if n == H.A:
+                    # rcS keeps the new kernel's log (0, 60 and 180 s after the init scripts) in a start by kexec, rcK
+                    # the old one's before it (x6x00-reboot): read by their times (BusyBox: date -r, no stat nor
+                    # ls --time-style, whose refusal read as 'no dmesg_kexec.txt' with the file there, 2026-11-28)
                     cmd = _ssh(r, "cat /proc/cmdline")
-                    k = _ssh(r, "ls -l --time-style=+%s /mnt/app_logs/dmesg_kexec.txt "
-                                "/mnt/app_logs/dmesg_before_kexec.txt 2>/dev/null; true")
-                    out["kexec"] = {"cmdline": "x6x00.kexec=1" in cmd, "dmesg": len(k.split("\n")) - 1}
-                    if "x6x00.kexec=1" in cmd and "dmesg_kexec.txt" not in k:
-                        raise Refused(f"{n}: started by kexec, no app_logs/dmesg_kexec.txt")
+                    boot = _btime(r)
+                    kx = _mtime(r, "/mnt/app_logs/dmesg_kexec.txt")
+                    bk = _mtime(r, "/mnt/app_logs/dmesg_before_kexec.txt")
+                    out["kexec"] = {"cmdline": "x6x00.kexec=1" in cmd, "dmesg_kexec_after_boot_s": kx - boot if kx else
+                                    None, "dmesg_before_kexec": bool(bk)}
+                    if "x6x00.kexec=1" in cmd:
+                        if not kx:
+                            raise Refused(f"{n}: started by kexec, no app_logs/dmesg_kexec.txt")
+                        if kx < boot - 120:
+                            raise Refused(f"{n}: started by kexec, app_logs/dmesg_kexec.txt from before this boot "
+                                          f"({boot - kx} s before it)")
+                        if not bk:
+                            raise Refused(f"{n}: started by kexec, no app_logs/dmesg_before_kexec.txt (the old "
+                                          f"kernel's last words)")
                 else:
                     blocks, cur = [], None
                     for x in text:
@@ -722,6 +823,9 @@ def t_updater_logic(o):
 
 # ---- sys-base-fw: F SYSTEM > BASE FIRMWARE on both; the X6200's window and its daily check (no internet) ----
 
+WHAT_BOX = (312, 76, 798, 205)          # the Sentry's F SYSTEM: WHAT IT DOES' text (landscape px)
+
+
 def _f_select(r, item, turns=16):
     """The Sentry's F SYSTEM with item chosen (its state's fsel), turned to with the MFK"""
     bench.open_page(r, "F")
@@ -779,10 +883,22 @@ def _bw_close(r):
         pass
 
 
+BW_HEAD_LIST = (0, 0, 800, 140)         # the window's head (2 lines) and its list (6 rows): it fills the screen from the
+                                        # top, its log under the list (dialog_base_update.c; the old box, 118-418, held
+                                        # only the log: 'no release of xiegu.eu after Check', 2026-11-28)
+
+
 def _bw_text(o, r, label):
+    """The base firmware window's head and list read (not its log, whose lines name xiegu.eu and versions too)"""
     p = oa.shot(o, r, label)
-    return p, (oa.ocr(p, box=(10, 118, 790, 418), psm=6, scale=2) + "\n" +
-               oa.ocr(p, box=(10, 118, 790, 418), psm=6, scale=2, stretch=True)).upper()
+    return p, (oa.ocr(p, box=BW_HEAD_LIST, psm=6, scale=2) + "\n" +
+               oa.ocr(p, box=BW_HEAD_LIST, psm=6, scale=2, stretch=True)).upper()
+
+
+def _digits_loose(s):
+    """Text made comparable with the pixel font's slashed zero read 0, 8, 6, 9 or @ ('1.0.8' read '1.8.8'): those and
+    their letter lookalikes (O, B) as one sign. Both sides of a comparison go through it"""
+    return re.sub(r"[O0869B@]", "0", oa.squash(s))
 
 
 def _base_here(r):
@@ -811,14 +927,18 @@ def t_base_fw(o):
             _f_select(r, "BASE FIRMWARE")
             time.sleep(1.0)
             p = oa.shot(o, r, "f base firmware x6100")
-            txt = oa.ocr(p, psm=6, scale=2).upper()
+            # WHAT IT DOES' box only (right of the list, under the title): the whole screen's read lost the box's
+            # words among the rest, and the pixel font's slashed zeros read X6100 'X61@@', 'X6186' (2026-11-28)
+            txt = oa.ocr(p, box=WHAT_BOX, psm=6, scale=2).upper()
             t0 = time.time()
             bench.tap(r, "F2")
             said = oa.wait_msg(r, t0, r"Base firmware updates are not supported on the X6100", 6)
-            res["x6100"] = {"what": "NOT SUPPORTED" in txt, "said": said}
-            if not oa.ocr_has(txt, "NOT SUPPORTED", "X6100"):
+            sq = _digits_loose(txt)
+            what = _digits_loose("NOT SUPPORTED ON THE X6100") in sq and _digits_loose("BASE FIRMWARE UPDATER") in sq
+            res["x6100"] = {"what": what, "said": said}
+            if not what:
                 raise Refused(f"x6100: F's BASE FIRMWARE says no NOT SUPPORTED ON THE X6100 "
-                              f"({' '.join(txt.split())[:120]!r})")
+                              f"({' '.join(txt.split())[:160]!r})")
             s.confirm(f"NOT SUPPORTED shown; F2: {said!r}")
         r = o.r[H.B]
         out = res["x6200"] = {}
@@ -855,7 +975,7 @@ def t_base_fw(o):
             miss = []
             if not oa.ocr_has(txt, "BASE FIRMWARE") or not re.search(r"THIS\s*BASE", txt):
                 miss.append("the head 'BASE FIRMWARE this base:'")
-            if base and oa.squash(base) not in sq:
+            if base and _digits_loose(base) not in _digits_loose(txt):
                 miss.append(f"this base's version {base}")
             if "XIEGU" not in txt:
                 miss.append("the xiegu.eu line")
@@ -921,7 +1041,7 @@ def t_base_fw_online(o):
                 p, txt = _bw_text(o, r, "base firmware checked")
                 hm = c1["checked"][11:16]
                 res["check"] = {"checked": c1["checked"], "latest": c1.get("latest"), "online": c1.get("online")}
-                if hm.replace(":", "") not in txt.replace(":", "").replace(" ", "") or "XIEGU" not in txt:
+                if _digits_loose(hm) not in _digits_loose(txt) or "XIEGU" not in txt:
                     raise Refused(f"x6200: the window's xiegu.eu line does not say {c1['checked']} "
                                   f"({' '.join(txt.split())[:140]!r})")
                 if c1.get("online") and "ONXIEGU" not in txt.replace(" ", "").replace(".", "") and \
@@ -980,7 +1100,7 @@ def t_base_fw_online(o):
                 with o.step("x6200: Settings > Info > Daily base check on: xiegu.eu looked at within 11 min") as s:
                     c0 = _check_json(r)
                     _settings(o, r, "Info")
-                    _walk(o, r, r"DAILY\s*BASE", 30, "daily base check")
+                    _walk(o, r, _row_like("DAILY BASE"), 30, "daily base check")
                     _mfk(r)
                     turned = True
                     if _sqlite_val(r, "base_daily_check") != "1":
@@ -1004,7 +1124,7 @@ def t_base_fw_online(o):
                 if turned:
                     with o.step("x6200: the daily base check off again") as s:
                         _settings(o, r, "Info")
-                        _walk(o, r, r"DAILY\s*BASE", 30, "daily base check off")
+                        _walk(o, r, _row_like("DAILY BASE"), 30, "daily base check off")
                         _mfk(r)
                         time.sleep(4)
                         v = _sqlite_val(r, "base_daily_check")
@@ -1325,35 +1445,78 @@ class _FakeCluster:
             pass
 
 
-SPOT_ALONE = (14285.0, "Q7TST", "POTA US-0001")
-SPOT_SOTA = (14290.0, "Q5TST", "SOTA W8O/NE-001")
-SPOT_PAIR = ((14270.0, "Q8TST", "CQ"), (14270.4, "Q9TST", "CQ"))
+TEST_SPOT_CALLS = ("Q7TST", "Q5TST", "Q8TST", "Q9TST")
 
 
-def _spots_seen(r, calls):
+def _feed(r):
+    """The radio's spot feed as the remote last sent it ('spots [...]': each {"f": Hz, "c": call, ...}, newest first,
+    at most 80, its filters applied)"""
     with r.lock:
         lines = [t for _, t in list(r.lines) if t.startswith("spots [")]
-    if not lines:
-        return set()
     try:
-        return {s.get("c") for s in json.loads(lines[-1][6:])} & set(calls)
+        return json.loads(lines[-1][6:]) if lines else []
     except ValueError:
-        return set()
+        return []
+
+
+def _spot_plan(spots):
+    """The bench cluster's spots placed where the radio's feed has no other call within 3 kHz, on 20 m's phone band,
+    8 kHz apart: Q7TST (POTA), Q5TST (SOTA), Q8TST and Q9TST 400 Hz apart. The radio keeps the spots of the cluster
+    it was on before (2026-11-28: on 14.285, a busy QRP calling frequency, the box opened empty: two calls within
+    1 kHz, as the manual says it should)"""
+    taken = [x.get("f", 0) / 1000.0 for x in spots if x.get("c") not in TEST_SPOT_CALLS]
+    out, k = [], 14345.0
+    while k >= 14150.0 and len(out) < 3:
+        if all(abs(k - t) > 3.0 and abs(k + 0.4 - t) > 3.0 for t in taken) and all(abs(k - x) >= 8.0 for x in out):
+            out.append(k)
+        k -= 1.0
+    if len(out) < 3:
+        raise Refused(f"no three places on 14.150-14.345 without a spot within 3 kHz ({len(taken)} spots in the feed)")
+    a, b, c = out
+    return [(a, "Q7TST", "POTA US-0001"), (b, "Q5TST", "SOTA G/LD-001"), (c, "Q8TST", "CQ"), (c + 0.4, "Q9TST", "CQ")]
+
+
+def _crowd(spots, khz, window=1.2):
+    """The other calls of the feed within window kHz of khz"""
+    return sorted({x.get("c") for x in spots if x.get("c") not in TEST_SPOT_CALLS and
+                   abs(x.get("f", 0) / 1000.0 - khz) <= window})
+
+
+def _spots_seen(r, calls, plan=None):
+    """calls in the feed (at their planned place, when plan given)"""
+    where = {c: k for k, c, _ in plan} if plan else {}
+    got = set()
+    for x in _feed(r):
+        c = x.get("c")
+        if c in calls and (c not in where or abs(x.get("f", 0) / 1000.0 - where[c]) < 0.05):
+            got.add(c)
+    return got
+
+
+LOG_BOX = (104, 90, 696, 204)   # the Log QSO box's line (textarea_window near the top), above the waterfall's spot
+                                # names, which the old read took in (a call on the waterfall read as the box's)
 
 
 def _box_text(o, r, label):
-    """The Log QSO box's text (sony_44 over the screen's middle), read off a picture"""
+    """The Log QSO box's text ('Call [sent [rcvd]]: ...'), read off a picture: the box alone"""
     p = oa.shot(o, r, label)
-    return (oa.ocr(p, box=(20, 120, 780, 330), psm=6, scale=2) + "\n" + oa.ocr(p, psm=11)).upper()
+    return (oa.ocr(p, box=LOG_BOX, psm=6, scale=2) + "\n" + oa.ocr(p, box=LOG_BOX, psm=6, scale=2, stretch=True)).upper()
+
+
+def _call_in(call, text):
+    """call in the OCR text (squashed both: 5 read S, 0 read O; a Q read O)"""
+    return oa.squash(call).replace("Q", "O") in oa.squash(text).replace("Q", "O")
 
 
 def t_quick_qso_spot(o):
     """On each radio in turn, its DX cluster pointed at a cluster of the bench's own on this computer (the web
-    Cluster page's API: a server added and used, the link on; cluster.conf put back after) that spots Q7TST on
-    14.2850 with 'POTA US-0001', Q5TST on 14.2900 with 'SOTA W8O/NE-001' and Q8TST/Q9TST 400 Hz apart on 14.2700: the
-    spots in the remote's feed; on 14.2850 USB Log QSO's box opens with 'Q7TST' in it, and logged as 'Q7TST 57 58'
-    the day's ADIF has SIG POTA, SIG_INFO and POTA_REF US-0001; on 14.2900 'Q5TST' logged with SOTA_REF W8O/NE-001; on
-    14.2702 (two calls within 1 kHz) the box opens empty. The day's log put back after (test calls only)"""
+    Cluster page's API: a server added and used, the link on; cluster.conf put back after) that spots Q7TST with
+    'POTA US-0001', Q5TST with 'SOTA G/LD-001' and Q8TST/Q9TST 400 Hz apart, each where the radio's feed has no
+    other call within 3 kHz (_spot_plan: it keeps the spots of its own cluster), checked again once they are in the
+    feed: on Q7TST's place in USB Log QSO's box opens with 'Q7TST' in it (the box's line read alone, not the waterfall's
+    spot names), and logged as 'Q7TST 57 58' the day's ADIF has SIG POTA, SIG_INFO and POTA_REF US-0001; on Q5TST's
+    'Q5TST' logged with SOTA_REF G/LD-001; 200 Hz above Q8TST (two calls within 1 kHz) the box opens empty. The day's
+    log put back after (test calls only)"""
     res = {}
     me = None
     try:
@@ -1365,7 +1528,9 @@ def t_quick_qso_spot(o):
             me = _ssh(r, "echo ${SSH_CLIENT%% *}").strip()
             if not re.match(r"^\d+\.\d+\.\d+\.\d+$", me):
                 raise Refused(f"{n}: this computer's address as the radio sees it not known")
-            fake = _FakeCluster([SPOT_ALONE, SPOT_SOTA] + list(SPOT_PAIR))
+            plan = _spot_plan(_feed(r))
+            fake = _FakeCluster(plan)
+            k_alone, k_sota, k_pair = plan[0][0], plan[1][0], plan[2][0]
             day, path = _day_adi(r)
             import orch_cable as oc
             oc.classic(r)
@@ -1385,19 +1550,32 @@ def t_quick_qso_spot(o):
                             raise Refused(f"{n}: the bench's cluster not added ({st} {str(ans)[:80]})")
                         oa.http_json(r, f"/api/cluster/use/{idx}", "POST", {})
                         oa.http_json(r, "/api/cluster/link", "POST", {"enabled": True, "login": ""})
-                        calls = [x[1] for x in [SPOT_ALONE, SPOT_SOTA] + list(SPOT_PAIR)]
-                        end = time.time() + 90
-                        while time.time() < end and len(_spots_seen(r, calls)) < len(calls):
-                            time.sleep(2)
-                        seen = _spots_seen(r, calls)
-                        out["login"], out["seen"] = fake.logins[:1], sorted(seen)
-                        if not fake.logins:
-                            raise Refused(f"{n}: the radio never logged in to the bench's cluster on {fake.port}")
-                        if len(seen) < len(calls):
-                            raise Refused(f"{n}: its spot feed shows {sorted(seen)} of {calls} (its filters?)")
-                        s.confirm(f"logged in as {fake.logins[0]!r}; spots {sorted(seen)}")
+                        calls = list(TEST_SPOT_CALLS)
+                        for attempt in range(2):
+                            end = time.time() + 90
+                            while time.time() < end and len(_spots_seen(r, calls, plan)) < len(calls):
+                                time.sleep(2)
+                            seen = _spots_seen(r, calls, plan)
+                            out["login"], out["seen"] = fake.logins[:1], sorted(seen)
+                            if not fake.logins:
+                                raise Refused(f"{n}: the radio never logged in to the bench's cluster on {fake.port}")
+                            if len(seen) < len(calls):
+                                raise Refused(f"{n}: its spot feed shows {sorted(seen)} of {calls} at "
+                                              f"{[x[0] for x in plan]} kHz (its filters?)")
+                            crowd = {k: _crowd(_feed(r), k) for k in (k_alone, k_sota, k_pair)}
+                            if not any(crowd.values()):
+                                break
+                            # another call there after all (a spot older than the feed's newest 80): placed again
+                            o.st.ev(f"{n}: other spots by the bench's: {crowd}: placed again", "radio")
+                            plan[:] = _spot_plan(_feed(r) + [{"f": int(x[0] * 1000), "c": "?"} for x in plan])
+                            k_alone, k_sota, k_pair = plan[0][0], plan[1][0], plan[2][0]
+                        else:
+                            raise Refused(f"{n}: other calls within 1.2 kHz of the bench's spots twice: {crowd}")
+                        out["places"] = [x[0] for x in plan]
+                        s.confirm(f"logged in as {fake.logins[0]!r}; spots {sorted(seen)} at {out['places']} kHz, "
+                                  f"no other call within 1.2 kHz")
                     with o.step(f"{n}: on Q7TST's spot the box says Q7TST; logged: POTA US-0001") as s:
-                        o.both({"freq": 14285000, "mode": 2})
+                        o.both({"freq": int(round(k_alone * 1000)), "mode": 2})
                         time.sleep(1.5)
                         r.take_control()
                         r.send("btn cw_log")
@@ -1408,15 +1586,16 @@ def t_quick_qso_spot(o):
                         said = oa.wait_msg(r, t0, r"QSO logged: Q7TST 57 58", 8)
                         recs = {x.get("CALL"): x for x in _adif_recs(r, path)}
                         q = recs.get("Q7TST") or {}
-                        out["pota"] = {"box": "Q7TST" in txt.replace(" ", ""), "said": said,
+                        out["pota"] = {"box": _call_in("Q7TST", txt), "said": said,
                                        "adif": {k: q.get(k) for k in ("SIG", "SIG_INFO", "POTA_REF")}}
-                        if "Q7TST" not in txt.replace(" ", ""):
-                            raise Refused(f"{n}: the box on Q7TST's spot reads {' '.join(txt.split())[:100]!r}")
+                        if not _call_in("Q7TST", txt):
+                            raise Refused(f"{n}: the box on Q7TST's spot ({k_alone} kHz; other calls within 1.2 kHz: "
+                                          f"{_crowd(_feed(r), k_alone)}) reads {' '.join(txt.split())[:100]!r}")
                         if (q.get("SIG"), q.get("SIG_INFO"), q.get("POTA_REF")) != ("POTA", "US-0001", "US-0001"):
                             raise Refused(f"{n}: Q7TST logged with {out['pota']['adif']}")
                         s.confirm(f"pre-filled; {said!r}; {out['pota']['adif']}")
-                    with o.step(f"{n}: on Q5TST's spot: SOTA_REF W8O/NE-001") as s:
-                        o.both({"freq": 14290000, "mode": 2})
+                    with o.step(f"{n}: on Q5TST's spot: SOTA_REF G/LD-001") as s:
+                        o.both({"freq": int(round(k_sota * 1000)), "mode": 2})
                         time.sleep(1.5)
                         t0 = time.time()
                         r.send("btn cw_log")
@@ -1425,12 +1604,12 @@ def t_quick_qso_spot(o):
                         r.send("type Q5TST")
                         oa.wait_msg(r, t0, r"QSO logged: Q5TST", 8)
                         q = {x.get("CALL"): x for x in _adif_recs(r, path)}.get("Q5TST") or {}
-                        out["sota"] = {"box": "Q5TST" in txt.replace(" ", ""), "SOTA_REF": q.get("SOTA_REF")}
-                        if not out["sota"]["box"] or q.get("SOTA_REF") != "W8O/NE-001":
+                        out["sota"] = {"box": _call_in("Q5TST", txt), "SOTA_REF": q.get("SOTA_REF")}
+                        if not out["sota"]["box"] or q.get("SOTA_REF") != "G/LD-001":
                             raise Refused(f"{n}: on Q5TST's spot: box {out['sota']['box']}, SOTA_REF {q.get('SOTA_REF')}")
                         s.confirm(str(out["sota"]))
                     with o.step(f"{n}: between Q8TST and Q9TST (400 Hz apart): the box opens empty") as s:
-                        o.both({"freq": 14270200, "mode": 2})
+                        o.both({"freq": int(round(k_pair * 1000)) + 200, "mode": 2})
                         time.sleep(1.5)
                         r.send("btn cw_log")
                         time.sleep(1.5)
@@ -1438,9 +1617,8 @@ def t_quick_qso_spot(o):
                         t0 = time.time()
                         r.send("type Q6TST")
                         oa.wait_msg(r, t0, r"QSO logged: Q6TST", 8)
-                        flat = txt.replace(" ", "")
-                        out["pair"] = {"Q8TST": "Q8TST" in flat, "Q9TST": "Q9TST" in flat}
-                        if "Q8TST" in flat or "Q9TST" in flat:
+                        out["pair"] = {"Q8TST": _call_in("Q8TST", txt), "Q9TST": _call_in("Q9TST", txt)}
+                        if out["pair"]["Q8TST"] or out["pair"]["Q9TST"]:
                             raise Refused(f"{n}: between two spots the box was pre-filled ({out['pair']})")
                         s.confirm("no call pre-filled")
             finally:
@@ -1489,22 +1667,34 @@ def _box_ocr(o, r, label):
                oa.ocr(p, box=(40, 20, 760, 470), psm=6, scale=2, stretch=True)).upper()
 
 
+# Info's Update row (its button Check, Install once Check found a newer release), not Broadcast list's Update button
+# nor the X6200's Daily base check
+UPDATE_ROW = _row_like("UPDATE CHECK", "UPDATE INSTALL", without=("BROADCAST", "DAILY"))
+INSTALL_ROW = _row_like("UPDATE INSTALL", without=("BROADCAST", "DAILY"))
+
+
 def _ask_question(o, r, n):
     """Settings > Info > Update: Check, then (a newer release out) Install: the question box up. Its version, or None
-    when there is no newer release"""
+    when there is no newer release. Check's answer waited for by check.json written again (the GUI's mv; its mtime by
+    date -r: the radios have no stat, and the wait ran its whole minute, 2026-11-28); Install then pressed on the row
+    whose button reads Install, the focus looked at first (it stays on the button: Check only relabels it)"""
     _settings(o, r, "Info")
-    row, _ = _walk(o, r, r"UPDATE.*(CHECK|INSTALL)", 30, f"{n} update")
-    if "INSTALL" not in row:
-        c0 = _ssh(r, "stat -c %Y /mnt/update/check.json 2>/dev/null || echo 0").strip()
+    row, _ = _walk(o, r, UPDATE_ROW, 30, f"{n} update")
+    if not INSTALL_ROW(row):
+        c0 = _mtime(r, "/mnt/update/check.json")
         _mfk(r)
         end = time.time() + 60
-        while time.time() < end and _ssh(r, "stat -c %Y /mnt/update/check.json 2>/dev/null || echo 0").strip() == c0:
+        while time.time() < end and _mtime(r, "/mnt/update/check.json") == c0:
             time.sleep(2)
+        if _mtime(r, "/mnt/update/check.json") == c0:
+            p = oa.shot(o, r, f"{n} update check unanswered")
+            raise Refused(f"{n}: Check pressed, check.json not written in 60 s (the page reads "
+                          f"{' '.join(oa.ocr(p, box=PAGE_BOX, psm=6, scale=2).split())[:160]!r})")
         time.sleep(2)
         chk = json.loads(_ssh(r, "cat /mnt/update/check.json 2>/dev/null || echo {}") or "{}")
         if not chk.get("newer"):
             return None
-        row, _ = _walk(o, r, r"UPDATE.*INSTALL", 6, f"{n} install")
+        row, _ = _walk(o, r, INSTALL_ROW, 12, f"{n} install")
     ver = json.loads(_ssh(r, "cat /mnt/update/check.json")).get("latest")
     _mfk(r)
     end = time.time() + 600
@@ -1955,9 +2145,8 @@ def t_owner_reboot(o):
                     if miss:
                         bad.append(f"the new boot's block lacks {miss[:6]}")
                 if n == H.A:
-                    k = _ssh(r, "stat -c %Y /mnt/app_logs/dmesg_kexec.txt /mnt/app_logs/dmesg_before_kexec.txt "
-                                "2>/dev/null; date +%s; cut -d' ' -f1 /proc/uptime").split()
-                    if len(k) < 4 or int(k[0]) < int(k[2]) - float(k[3]) - 5:
+                    kx = _mtime(r, "/mnt/app_logs/dmesg_kexec.txt")      # BusyBox: no stat
+                    if not kx or kx < _btime(r) - 5:
                         bad.append("no new app_logs/dmesg_kexec.txt")
                 if _gui_pid(r.host) in ("", pid0):
                     bad.append("no new GUI")
@@ -2013,14 +2202,15 @@ def t_wr12_bypass(o):
     """The X6200 with a WR12 on its HOST port (STM 0483:5740): WR12 on and the dial in its range (145.500 NFM, declared
     apart: the X6100 stays on 14.200), /tmp/wr12-out marks it out of bypass; the GUI killed (kill -9, planned): the
     start loop's log says 'x6100-wr12-bypass: ttyACMn: AT+BYPASS=1 sent'; the same mark again, `S95gui restart`: its
-    syslog line says the bypass too. Fails at once when no WR12 is plugged in"""
+    syslog line says the bypass too. Without a WR12 on the HOST port it is NOT RUN (the bench has none: the owner's
+    to plug one in), never a fail: the refusal raised before anything is touched"""
     r = o.r[H.B]
     res = {}
+    tty = _ssh(r, "for t in /sys/class/tty/ttyACM*; do u=$t/device/..; [ \"$(cat $u/idVendor 2>/dev/null):"
+                  "$(cat $u/idProduct 2>/dev/null)\" = 0483:5740 ] && echo ${t##*/}; done; true").split()
+    if not tty:
+        raise Refused("needs the owner's word: a WR12 on the X6200's HOST port (USB 0483:5740: none plugged in)")
     try:
-        tty = _ssh(r, "for t in /sys/class/tty/ttyACM*; do u=$t/device/..; [ \"$(cat $u/idVendor 2>/dev/null):"
-                      "$(cat $u/idProduct 2>/dev/null)\" = 0483:5740 ] && echo ${t##*/}; done; true").split()
-        if not tty:
-            raise Refused("x6200: no WR12 on its HOST port (USB 0483:5740): plug one in for this test")
         w0 = oa.cfg(r, "wr12")
         with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED}, "wr12-bypass: the X6200 on 145.500 through its "
                                                                          "WR12, the X6100 waits on 14.200"):
@@ -2087,46 +2277,135 @@ def _spectrum_frames(r, secs):
     return len(seqs), len(bodies)
 
 
+WF_BOX = (140, 240, 790, 404)   # the classic screen's waterfall (landscape px; under the spectrum, or from 153 with it
+                                # off): its top's spot names, the knob lines' corner and the 3D floor's labels left out
+
+
+def _wf_rows(path):
+    import numpy as np
+    from PIL import Image
+    return np.asarray(Image.open(path).convert("L").crop(WF_BOX), dtype=np.float32)
+
+
+def _wf_shift(a, b):
+    """How far picture b's waterfall rows have moved from picture a's (+: down, the newest row on top): (rows, how
+    well they match there: the difference there over the typical one, a match under 0.6)"""
+    import numpy as np
+    h = a.shape[0]
+    most = h - 24
+    ds = []
+    for sh in range(-most, most + 1):
+        d = np.abs(b[sh:] - a[:h - sh]).mean() if sh >= 0 else np.abs(b[:h + sh] - a[-sh:]).mean()
+        ds.append((float(d), sh))
+    best = min(ds)
+    typical = float(np.median([d for d, _ in ds]))
+    return best[1], (best[0] / typical if typical > 0 else 1.0)
+
+
+class _Look(Exception):
+    """What the pictures cannot settle: the test a LOOK, its pictures kept"""
+
+
+def _shot_at(o, r, label):
+    """A picture and the moment it shows (the middle of its taking)"""
+    t0 = time.time()
+    p = oa.shot(o, r, label)
+    return p, (t0 + time.time()) / 2
+
+
 def t_js8_wf_still(o):
-    """Both radios: the main screen's spectrum (the remote's panel frames, the waterfall's own FFT) moving with JS8
-    closed; JS8 opened on both: its own waterfall moves (two pictures 2 s apart differ there) while the main screen's
-    stands still (its frames stop or repeat); JS8 closed: it moves again"""
+    """Each radio on its classic screen (its waterfall in 2D for the test, wf_3d put back after), both on 14.078 USB-D:
+    the waterfall's own scroll measured (two pictures: how many rows it moved, rows a second); a picture, JS8 opened
+    over it (APP 111), kept open long enough for a running waterfall to scroll its whole height 2.5 times over (12-45
+    s), JS8's own waterfall moving meanwhile; JS8 closed and a picture at once: its rows are the first picture's moved
+    only by what the seconds outside JS8 scroll (the waterfall stood still under JS8: js8_window.c main_dsp), not
+    gone. The remote's spectrum frames are the browser's copy, which goes on by design under JS8 (dsp.cpp frame_out
+    copies it before the waterfall's switch): counted, not judged (2026-11-28: the first version judged them)"""
+    import orch_cable as oc
+    import suite_cover_b as cb
     res = {}
+    kept = contextlib.ExitStack()
     try:
-        with o.step("both: the main spectrum moving, JS8 closed") as s:
+        H.test_calls(o)
+        o.both({"freq": 14078000, "mode": 3})
+        with o.step("both: the classic screen, its waterfall in 2D, on 14.078 USB-D") as s:
             for n, r in _both(o):
-                res[n] = {"closed": _spectrum_frames(r, 3.0)}
-                if res[n]["closed"][1] < 3:
-                    raise Refused(f"{n}: the main spectrum did not move with JS8 closed {res[n]['closed']}")
-            s.confirm(str({n: v["closed"] for n, v in res.items()}))
-        with o.step("both: JS8 open: its own waterfall moves, the main one stands still") as s:
-            oa._js8_open(o)
+                oc.classic(r)
+                kept.enter_context(oa.cfg_kept(r, {"wf_3d": 0}))
+            o.both({"freq": 14078000, "mode": 3})
+            o.both({"pwr": H.W})
             time.sleep(3.0)
-            for n, r in _both(o):
+            s.confirm("classic, 2D, 14.078 USB-D")
+        for n, r in _both(o):
+            out = res[n] = {}
+            with o.step(f"{n}: the main waterfall's own scroll, JS8 closed") as s:
+                pa, ta = _shot_at(o, r, "main waterfall a")
+                pb, tb = _shot_at(o, r, "main waterfall b")
+                if not pa or not pb:
+                    raise Refused(f"{n}: no pictures")
+                wa = _wf_rows(pa)
+                sh, q = _wf_shift(wa, _wf_rows(pb))
+                rate = abs(sh) / max(0.2, tb - ta)
+                out["scroll"] = {"rows": sh, "match": round(q, 2), "rows_s": round(rate, 1),
+                                 "texture": round(float(wa.std()), 1)}
+                if q > 0.6 or sh == 0 or wa.std() < 2.0:
+                    raise _Look(f"{n}: the main waterfall's scroll not measurable (moved {sh} rows in {tb - ta:.1f} s, "
+                                f"match {q:.2f}, texture {wa.std():.1f}): look at the pictures")
+                way = 1 if sh > 0 else -1
+                s.confirm(f"{rate:.1f} rows/s ({sh} rows in {tb - ta:.1f} s, match {q:.2f})")
+            with o.step(f"{n}: JS8 open: its own waterfall moves; closed: the main one's rows as before it opened") as s:
+                height = WF_BOX[3] - WF_BOX[1]
+                hold = min(45.0, max(12.0, 2.5 * height / rate))
+                p0, t0 = _shot_at(o, r, "main waterfall before JS8")
+                r.take_control()
+                r.send(f"open {JS8_ACTION}")
+                r.wait("the JS8 window", lambda: oa.win(r).upper().startswith("JS8"), 12)
+                t_open = time.time()
                 a = oa.shot(o, r, "js8 waterfall a")
                 time.sleep(2.0)
                 b = oa.shot(o, r, "js8 waterfall b")
                 own = _diff(a, b, (12, 150, 790, 200), thr=20) if a and b else 0
-                main = _spectrum_frames(r, 3.0)
-                res[n]["open"] = {"js8_moves": round(own, 3), "main": main}
+                frames = _spectrum_frames(r, 2.0)
+                while time.time() < t0 + hold:
+                    time.sleep(0.5)
+                t_close = time.time()
+                r.send("close")
+                r.wait("JS8 closed", lambda: not oa.win(r).upper().startswith("JS8"), 8)
+                try:
+                    r.wait("the classic screen again", lambda: cb.on_classic(r), 3)
+                except Refused:
+                    oc.classic(r)               # back on the Sentry instead: its time counts as the waterfall's
+                p1, t1 = _shot_at(o, r, "main waterfall after JS8")
+                ran = (t_open - t0) + (t1 - t_close) + 1.0          # the most the waterfall may have run
+                sh1, q1 = _wf_shift(_wf_rows(p0), _wf_rows(p1))
+                w1 = _wf_rows(p1)
+                out["js8"] = {"js8_moves": round(own, 3), "browser_frames": frames, "open_s": round(t_close - t_open, 1),
+                              "rows": sh1, "match": round(q1, 2), "still_rows_max": round(rate * ran),
+                              "run_on_rows": round(rate * (t1 - t0))}
                 if own < 0.01:
                     raise Refused(f"{n}: JS8's own waterfall did not move ({own:.1%})")
-                if main[1] > 1:
-                    raise Refused(f"{n}: the main spectrum went on moving under JS8 ({main[0]} frames, {main[1]} "
-                                  f"different)")
-            s.confirm(str({n: v["open"] for n, v in res.items()}))
-        with o.step("both: JS8 closed: the main spectrum moves again") as s:
-            oa.close_both(o)
-            time.sleep(2.0)
-            for n, r in _both(o):
-                res[n]["after"] = _spectrum_frames(r, 3.0)
-                if res[n]["after"][1] < 3:
-                    raise Refused(f"{n}: the main spectrum did not move again after JS8 {res[n]['after']}")
-            s.confirm(str({n: v["after"] for n, v in res.items()}))
+                if q1 <= 0.6 and -5 <= way * sh1 <= rate * ran * 1.3 + 12:
+                    s.confirm(f"moved {sh1} rows over {t1 - t0:.0f} s (at most {rate * ran:.0f} outside JS8; "
+                              f"{rate * (t1 - t0):.0f} had it run on); JS8's own moved {own:.0%}")
+                    continue
+                if w1.std() < 0.5 * float(wa.std()):
+                    raise _Look(f"{n}: the main waterfall looks cleared after JS8 (texture {w1.std():.1f} against "
+                                f"{wa.std():.1f}): look at the pictures")
+                raise Refused(f"{n}: the main waterfall ran on under JS8: after {t1 - t0:.0f} s its rows match the "
+                              f"picture before JS8 nowhere near the {rate * ran:.0f} rows the time outside JS8 "
+                              f"scrolls (best {sh1} rows, match {q1:.2f})")
         return True, f"the main waterfall stands still under JS8 on both: {res}", res
+    except _Look as e:
+        return None, str(e), res
     except CATCH as e:
         return False, str(e), res
     finally:
+        for r in o.r.values():
+            try:
+                bench.close_apps(r)
+            except CATCH:
+                pass
+        kept.close()
         oa.home_both(o)
 
 
@@ -2168,11 +2447,39 @@ def t_cluster_status(o):
 OWN_FONT = ("Amber Trey", "Classic", "Black Metal", "Total Black", "1bit")
 
 
+FONT_ROW = _row_like("FONT")
+
+
+def _on_display(r):
+    """Settings open on its Display tab (the tab's F key marked)"""
+    if not oa.win(r).lower().startswith("settings"):
+        return False
+    try:
+        texts, marks, _ = oa.fkeys(r)
+    except Refused:
+        return False
+    return any(m == 1 and oa.flat(t).upper().startswith("DISPLAY") for t, m in zip(texts, marks))
+
+
+def _settings_back(r, secs=10.0):
+    """Settings open again after a font chosen (theme_apply builds the screen again and opens Settings on Display,
+    the focus on Font: settings_window.cpp)"""
+    try:
+        r.wait("Settings open again", lambda: oa.win(r).lower().startswith("settings"), secs)
+    except Refused:
+        pass
+    time.sleep(1.0)
+
+
 def _font_step(o, r, turn):
-    """Settings > Display's Font list opened, turned by turn, chosen: the stored font after (params.db)"""
+    """Settings > Display's Font list opened, turned by turn, chosen: the stored font after (params.db). The focus
+    stays on Font after a choice (theme_apply opens Settings again on Display, Font focused; under a theme with its
+    own font the list just closes): the walk's first look finds it there, Display's tab is not pressed again (that
+    built the page again, the focus at its top, and the walk down it in the new font found no Font, 2026-11-28)"""
     was = _sqlite_val(r, "font") or "2"
-    _settings(o, r, "Display")
-    _walk(o, r, r"\bFONT\b", 120, "display font")
+    if not _on_display(r):
+        _settings(o, r, "Display")
+    _walk(o, r, FONT_ROW, 120, "display font")
     _mfk(r, rest=0.8)
     oa.turn(r, "mfk", turn, SET, rest=0.6)
     _mfk(r, rest=1.0)
@@ -2212,7 +2519,7 @@ def t_theme_font(o):
                         a = _snap(r, "rail before")
                         f1 = _font_step(o, r, turn)
                         time.sleep(2.0)
-                        _settings(o, r, "Display")
+                        _settings_back(r)
                         b = _snap(r, "rail after")
                         moved = _diff(a, b, RAIL_BOX) if a and b else 0
                         _font_step(o, r, -turn)
@@ -2233,7 +2540,7 @@ def t_theme_font(o):
                     f1 = _font_step(o, r, turn)
                     said = [t for t in oa.msgs_since(r, t0) if "own" in t.lower()]
                     time.sleep(2.0)
-                    _settings(o, r, "Display")
+                    _settings_back(r)
                     b = _snap(r, "own font rail after")
                     moved = _diff(a, b, RAIL_BOX) if a and b else 1.0
                     _drop(a)
@@ -2249,8 +2556,14 @@ def t_theme_font(o):
                     if (_sqlite_val(r, "font") or "2") != f0:
                         _font_step(o, r, -turn)
                 except CATCH as e:
-                    o.st.ev(f"{n}: the font not put back: {e}", "bad")
+                    o.st.ev(f"{n}: the font not put back by the walk: {e}", "bad")
                 _close_settings(r)
+                time.sleep(bench.DB_SETTLE_S)       # the GUI writes its settings each few s
+                if (_sqlite_val(r, "font") or "2") != f0 and re.fullmatch(r"\d+", f0):
+                    # the walk lost (11-28 it left the X6100 on Roboto): written while its GUI is stopped
+                    oa.gui_restart(o, n, f"the font put back to {f0} (the walk did not)",
+                                   f"sqlite3 -cmd '.timeout 3000' /mnt/params.db "
+                                   f"\"update params set val={f0} where name='font'\"")
                 if ca.disp(r.host).get("theme") != theme0:
                     ca.disp_set(r.host, "theme", theme0)
                     time.sleep(3.0)
@@ -2279,7 +2592,7 @@ def t_pair_code(o):
             out = res[n] = {}
             with o.step(f"{n}: Settings > General: Pair code in focus") as s:
                 _settings(o, r, "General")
-                row, _ = _walk(o, r, r"PAIR\s*CODE|PAIRING", 120, "pair code")
+                row, _ = _walk(o, r, _row_like("PAIRING", "PAIR CODE"), 120, "pair code")
                 s.confirm(row[:60])
             with o.step(f"{n}: a new browser's 'pair?' twice: a code, then paused") as s:
                 c = Remote(r.host, 50002, timeout=8)
@@ -2364,7 +2677,7 @@ def t_forget_all(o):
                 with o.step(f"{n}: Forget all: the sessions' files emptied, the bench's token no session") as s, \
                         _planned(o, n, "Forget all: the bench's own session revoked"):
                     _settings(o, r, "General")
-                    _walk(o, r, r"FORGET\s*ALL|SESSIONS", 120, "forget all")
+                    _walk(o, r, _row_like("FORGET ALL", "SESSIONS"), 120, "forget all")
                     _mfk(r, rest=2.0)
                     forgot = True
                     files = _ssh(r, "for f in /mnt/remote_sessions.conf /mnt/remote_sessions.conf.bak; do "
@@ -2425,16 +2738,16 @@ def t_broadcast_update(o):
             with _kept_mnt(r, ["/mnt/broadcast.csv", "/mnt/broadcast.csv.bak", "/mnt/broadcast.info"], "broadcast"):
                 try:
                     with o.step(f"{n}: Broadcast list > Update: updated, N stations, season") as s:
-                        i0 = _ssh(r, "cat /mnt/broadcast.info 2>/dev/null; stat -c %Y /mnt/broadcast.csv 2>/dev/null; "
+                        i0 = _ssh(r, "cat /mnt/broadcast.info 2>/dev/null; date -r /mnt/broadcast.csv +%s 2>/dev/null; "
                                      "true").split()
                         _settings(o, r, "Info")
-                        _walk(o, r, r"BROADCAST", 30, "broadcast list")
+                        _walk(o, r, _row_like("BROADCAST LIST"), 30, "broadcast list")
                         _mfk(r)
                         end = time.time() + 300
                         i1 = i0
                         while time.time() < end:
-                            i1 = _ssh(r, "cat /mnt/broadcast.info 2>/dev/null; stat -c %Y /mnt/broadcast.csv "
-                                         "2>/dev/null; true").split()
+                            i1 = _ssh(r, "cat /mnt/broadcast.info 2>/dev/null; date -r /mnt/broadcast.csv "
+                                         "+%s 2>/dev/null; true").split()
                             if i1 != i0 and len(i1) >= 3:
                                 break
                             time.sleep(5)
@@ -2451,7 +2764,7 @@ def t_broadcast_update(o):
                     with o.step(f"{n}: Info reopened: 'In use: season ..., N stations'") as s:
                         _close_settings(r)
                         _settings(o, r, "Info")
-                        _walk(o, r, r"BROADCAST", 30, "broadcast list again")
+                        _walk(o, r, _row_like("BROADCAST LIST"), 30, "broadcast list again")
                         p = oa.shot(o, r, "broadcast in use")
                         txt = oa.ocr(p, box=PAGE_BOX, psm=6, scale=2).upper()
                         n_txt = f"{int(stations):,}" if stations.isdigit() else stations
@@ -2486,7 +2799,10 @@ def t_gps_reconnect(o):
         ran = 0
         for n, r in _both(o):
             out = res[n] = {}
-            fix = _ssh(r, "timeout 8 gpspipe -w -n 12 2>/dev/null | grep -c '\"class\":\"TPV\".*\"mode\":[23]'; true")
+            # the radios have no timeout(1): gpspipe stopped after 8 s by hand
+            fix = _ssh(r, "gpspipe -w -n 12 > /tmp/bench_gpspipe.txt 2>/dev/null & p=$!; sleep 8; kill $p 2>/dev/null; "
+                          "grep -c '\"class\":\"TPV\".*\"mode\":[23]' /tmp/bench_gpspipe.txt; "
+                          "rm -f /tmp/bench_gpspipe.txt; true")
             if not fix.strip() or fix.strip() == "0":
                 out["skipped"] = "no GPS fix here"
                 continue
@@ -2713,7 +3029,7 @@ say() { echo "$(date -u +%H:%M:%S) $*" >> $T/run.log; }
 shot() { rm -f /tmp/screen.raw; kill -USR1 $(pidof x6100_gui) 2>/dev/null; i=0
          while [ ! -f /tmp/screen.raw ] && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
          sleep 0.3; mv /tmp/screen.raw $T/$1.raw 2>/dev/null; }
-sums() { for f in params.db $LIST; do [ -e /mnt/$f ] && echo "$f $(md5sum < /mnt/$f | cut -c1-32) $(stat -c %Y /mnt/$f)"; done; }
+sums() { for f in params.db $LIST; do [ -e /mnt/$f ] && echo "$f $(md5sum < /mnt/$f | cut -c1-32) $(date -r /mnt/$f +%s)"; done; }
 kept() { md5sum /mnt/qso_log.db /mnt/channels.json /etc/ssh/ssh_host_ed25519_key.pub 2>/dev/null | cut -c1-32
          grep -c . /mnt/remote_sessions.conf 2>/dev/null; ls /mnt/field/logs 2>/dev/null | md5sum | cut -c1-32
          ls /etc/NetworkManager/system-connections 2>/dev/null | md5sum | cut -c1-32; cat /etc/hostname 2>/dev/null; }
@@ -2801,7 +3117,7 @@ def t_factory_reset(o):
             try:
                 with o.step(f"{n}: Settings > Info > Reset...: the panel") as s:
                     _settings(o, r, "Info")
-                    _walk(o, r, r"FACTORY\s*RESET|RESET\.", 30, "factory reset")
+                    _walk(o, r, _row_like("FACTORY RESET"), 30, "factory reset")
                     _mfk(r, rest=1.5)
                     txt = _fr_text(o, r, "factory reset panel")
                     miss = [w for w in ("FACTORY RESET", "HOLD MFK DOWN", "WIFI NETWORKS", "KEPT", "BACK TO DEFAULTS",
@@ -3621,8 +3937,8 @@ def tests(Test, A, B):
              t_owner_poweroff, 1200),
         Test("sys-wr12-bypass", "X6200", "the WR12 put back in bypass after a GUI kill and an S95gui restart",
              t_wr12_bypass, 90),
-        Test("sys-js8-wf-still", "both RX", "the main screen's spectrum stands still while JS8 is open, JS8's own moves",
-             t_js8_wf_still, 90),
+        Test("sys-js8-wf-still", "both RX", "the classic screen's waterfall stands still while JS8 is open (its rows the "
+             "same after), JS8's own moves", t_js8_wf_still, 240),
         Test("sys-cluster-status", "both RX", "internet: the Cluster app's status line says what the web Link card says, "
              "connected", t_cluster_status, 60),
         Test("sys-theme-font", "both", "a theme with its own font keeps it whatever font is chosen ('this theme has its "
