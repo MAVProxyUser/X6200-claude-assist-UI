@@ -5538,17 +5538,20 @@ def t_orc_takes_back(o):
 
 
 def focus(r, timeout=3.0):
-    """What the MFK's focus is on (the remote's "focus?"): {kind, edit, text}. Refused from a GUI without it"""
-    t0 = time.time()
-    r.send("focus?")
-    end = t0 + timeout
-    while time.time() < end:
-        with r.lock:
-            got = [x for at, x in list(r.lines) if at >= t0 - 0.05 and x.startswith("focus ")]
-        if got:
-            return json.loads(got[-1][6:])
-        time.sleep(0.05)
-    raise Refused(f"{r.name}: no answer to focus? (a GUI from before it)")
+    """What the MFK's focus is on (the remote's "focus?"): {kind, edit, text, row, cell, id}. Asked once more when no
+    answer comes (the X6200's link stalls a few seconds now and then: sp-date-zone lost its walk to one, 11-29);
+    Refused from a GUI without it"""
+    for _ in range(2):
+        t0 = time.time()
+        r.send("focus?")
+        end = t0 + timeout
+        while time.time() < end:
+            with r.lock:
+                got = [x for at, x in list(r.lines) if at >= t0 - 0.05 and x.startswith("focus ")]
+            if got:
+                return json.loads(got[-1][6:])
+            time.sleep(0.05)
+    raise Refused(f"{r.name}: no answer to focus? (twice: a link stalled, or a GUI from before it)")
 
 
 def t_remote_focus(o):
