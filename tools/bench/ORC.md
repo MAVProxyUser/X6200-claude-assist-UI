@@ -286,6 +286,8 @@ The rest of the old batches stay outside until each is worth bringing in.
 this radio's base, and its `set`/`cfg` is refused. `lacks_check(r, res, cfgs=, sets=, buttons=, cmds=)` wants each
 button greyed (not live, not missing) and each setting refused with nothing changed.
 
+**What each test needs of the owner:** `python3 interaction.py` writes INTERACTION.md: every test sorted by the most it needs (nothing; the cable word; an approval of its own; hardware or a setup; hands at the radio, sorted by the kind of step; Bluetooth; GPS; the HackRF; the internet session), read from its own code, with the owner files there now.
+
 **Remote hooks for the tests** besides `set`/`cfg`: read-only `cfg?` names (`radio_caps`, `cwt_target`,
 `cwt_state`, `cwt_hint` and `cwt_heard` for the CW Trainer, `cw_tune_hz` for the tuning bars, `rtl_over` for the SDR channel's strength, `upd_state` for the update question, `a_tx_rows`,
 `beacons_heard_<band>`, `language`, `spmode`; `font`, `theme_name` and `freq_accel` settable, the look applied live; `audio_held`, `vnet_path` for the voice links, `rx_dsp_off` for the apps that hold the base's NR/NB/notches off), `focus?` (what the MFK's focus is on: kind, edit, its text as shown, for the Settings walks instead of OCR), and `cwsend TEXT` (operate, a session that may transmit): the radio's own keyer sends
