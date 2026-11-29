@@ -1280,7 +1280,7 @@ def t_wr12_setup(o):
                               f"{n0} -> {n1}")
             s.confirm(str(res["setup"]))
         with o.step("x6200: gpsd leaves the WR12's port alone; the start's 'USB on HOST' line") as s:
-            g = oa.ssh(r, "timeout 8 gpspipe -w -n 6 2>/dev/null | grep -o '\"path\":\"[^\"]*\"'; true", 20)
+            g = oa.ssh(r, "gpspipe -w -n 6 -x 8 2>/dev/null | grep -o '\"path\":\"[^\"]*\"'; true", 20)
             usb = "\n".join(_log(r, "USB on HOST"))
             res["gpsd"], res["usb_on_host"] = g.split(), usb.strip()[:120]
             if "ttyACM" in g:
@@ -1470,7 +1470,7 @@ def t_status_gps(o):
     try:
         for n, r in _both(o):
             with o.step(f"{n}: gpsd's fix and the status row's arrow") as s:
-                g = oa.ssh(r, "timeout 10 gpspipe -w -n 12 2>/dev/null | grep -o '\"class\":\"TPV\"[^}]*\"mode\":[0-9]'"
+                g = oa.ssh(r, "gpspipe -w -n 12 -x 10 2>/dev/null | grep -o '\"class\":\"TPV\"[^}]*\"mode\":[0-9]'"
                               " | tail -3; true", 25)
                 fix = bool(re.search(r'"mode":[23]', g))
                 _, lv = _status_shot(o, r, "status gps")

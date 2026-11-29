@@ -3148,9 +3148,12 @@ def t_winlink_guard(o):
 
 
 def _pat_cli(cmd):
-    """Pat's command line on the radio with its supervisor's folders (x6100-winlink start_pat), behind the GUI"""
-    return (f"env XDG_CONFIG_HOME=/var/lib/winlink XDG_DATA_HOME=/mnt/winlink XDG_STATE_HOME=/var/lib/winlink/state "
-            f"GOMAXPROCS=2 timeout 110 nice -n 10 pat {cmd} 2>&1 | head -60")
+    """Pat's command line on the radio with its supervisor's folders (x6100-winlink start_pat), behind the GUI, ended
+    after 110 s. The radios have no timeout (busybox): it ran 'timeout: not found' until 2026-11-29. The watcher's
+    output goes nowhere, so the SSH session ends with Pat, not 110 s later"""
+    return (f"{{ env XDG_CONFIG_HOME=/var/lib/winlink XDG_DATA_HOME=/mnt/winlink XDG_STATE_HOME=/var/lib/winlink/state "
+            f"GOMAXPROCS=2 nice -n 10 pat {cmd} & p=$!; (sleep 110; kill $p) </dev/null >/dev/null 2>&1 & w=$!; "
+            f"wait $p; kill $w 2>/dev/null; }} 2>&1 | head -60")
 
 
 def _rmslist_cached(r):

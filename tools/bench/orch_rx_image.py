@@ -387,17 +387,22 @@ def t_centre_spike(o):
                     parts.append(f"{n} centre {cen - dial:+d} Hz off the dial +{c_db}, within 1.5 kHz of the dial "
                                  f"+{lock_db}")
                 s.confirm("; ".join(parts))
-    says = []
+    # The question it answers (it was a measurement, LOOK every time, until 2026-11-29): may A's lock go quiet on
+    # these frequencies with nothing on the air? Not where the receiver's own centre (or anything) is 6 dB up within
+    # the lock's 1.5 kHz of the dial: such a place FAILs, named; a radio with no frames is no answer (FAIL too)
+    says, ok = [], True
     for n in names:
         r = rows[n]
         if not r:
             says.append(f"{n}: no frames")
+            ok = False
             continue
         held = [x for x in r if x["lock_db"] >= 6.0]
+        ok = ok and not held
         says.append(f"{n}: the centre {min(x['centre_db'] for x in r):+} to {max(x['centre_db'] for x in r):+} dB "
                     f"over A's floor; 6 dB up within 1.5 kHz of the dial (a lock never quiet) on " +
                     (", ".join(f"{x['hz'] / 1e6:.3f} {x['mode']} +{x['lock_db']}" for x in held) or "none"))
-    return None, "; ".join(says), {"rows": rows}
+    return ok, "; ".join(says), {"rows": rows}
 
 
 def tests(Test, A, B):
@@ -405,7 +410,7 @@ def tests(Test, A, B):
     return [
         Test("centre-spike", "both, receive only", "the receivers' own spike at their frames' centre (the base FFT's "
              "DC), where A's lock puts the signal and asks whether it is still 6 dB up: air sentry-lock's 20 m "
-             "frequencies in USB and CW; a measurement (LOOK)", lambda o: t_centre_spike(o), 90),
+             "frequencies in USB and CW, none 6 dB up within the lock's reach", lambda o: t_centre_spike(o), 90),
         Test("quiet-hz", "both, receive only", "where A's dial waits while SCAN CFG goes round the styles that stop on "
              "signals (suite_cover_b.quiet_hz): nothing 7 dB over the floor in A's view of each radio, ATT in; the "
              "candidates in no Sentry band measured", lambda o: t_quiet_hz(o), 60),
