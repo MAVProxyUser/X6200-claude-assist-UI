@@ -5567,7 +5567,7 @@ def t_remote_focus(o):
                 with o.step(f"{n}: focus? names its row: Display's Font walked to by it") as st:
                     if not a.get("row") or not b.get("row"):
                         raise Refused(f"{n}: focus? without its row: {a} / {b}")
-                    row, _ = sy._walk(o, r, sy.FONT_ROW, 40, "focus row font")
+                    row, _ = sy._walk(o, r, sy.FONT_ROW, 120, "focus row font")     # Display is long
                     fr = focus(r)
                     out["row"] = {"first": a.get("row"), "next": b.get("row"), "font": fr.get("row")}
                     if fr.get("row") != "Font":
