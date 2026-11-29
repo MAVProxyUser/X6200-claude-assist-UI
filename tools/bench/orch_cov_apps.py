@@ -5611,7 +5611,9 @@ def t_remote_focus(o):
                         o.st.ev(f"{n}: the font not put back to {f0}: {e}", "bad")
                 sy._close_settings(r)
             with o.step(f"{n}: the main screen: cfg? mfk_ctrl, an MFK press between edit and choose") as st:
-                home_both(o)
+                import orch_cable as oc
+                oc.classic(r)                       # the main screen's knob: on the Sentry the MFK press is its own
+                time.sleep(1.0)
                 rx = re.compile(r"^(.+?): (.*) \((edit|choose)\)$")
                 m0 = rx.match(str(cfg(r, "mfk_ctrl")))
                 nxt = str(cfg(r, "knob_press_next")) == "1"
