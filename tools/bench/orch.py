@@ -7699,7 +7699,10 @@ for _mod in ("orch_cov_w_gated", "orch_cov_w_internet", "orch_cov_w_system", "or
              "orch_cov_w_catsdr", "orch_cov_w_cwtx", "orch_cov_w_sentry", "orch_cov_w_btinput", "orch_cov_w_screens",
              # the second wave (2026-11-28 eve): the rest of the partly-tested features
              "orch_cov_p_look", "orch_cov_p_nets", "orch_cov_p_sys", "orch_cov_p_tx", "orch_cov_p_web",
-             "orch_cov_p_apps"):
+             "orch_cov_p_apps",
+             # the third wave (2026-11-29): features no orc test covered, or covered only in part
+             "orch_cov_x_look3", "orch_cov_x_sys3", "orch_cov_x_txcore3", "orch_cov_x_sentry3", "orch_cov_x_remote3",
+             "orch_cov_x_apps3"):
     _m = __import__(_mod)
     _m.H = sys.modules[__name__]
     TESTS += _m.tests(Test, A, B)

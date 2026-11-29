@@ -187,6 +187,14 @@ update_install, svx_enroll, svx_remove, own_call (FT8 grid/modifier send the own
 trainer's 0 W sidetone on 9.500 MHz), patched_base. Hooks the apps writer wants: state bicon/bcol + set batt_fake,
 remote dark 1|0, cfg? audio_held, key ESC, remote nodata 1|0. Code against the manual (tests fail on them): CW
 messages' Undo puts it at the end; account key files on FAT read 0755, not root only.
+11-29: "you've written ALL the coverage tests?": not then. Counted against the tests themselves (not the coverage
+report, which counts suite runs outside the orc): 152 features had no orc test (94 only in other sessions' or old
+suite runs, 58 never run anywhere), 113 more were partial. Third wave, orch_cov_x_look3 (12), _sys3 (47), _txcore3
+(52), _sentry3 (32), _remote3 (41), _apps3 (53): 1438 orc tests, every feature with one: 1408 whole, 30 in part
+(the 16 s key limit, hardware the bench lacks, accounts, public sites). Reviewed: clock tests behind owner_ok_clock,
+8 W behind owner_ok_pwr_8w, made-up FT8 calls now Q<digit>TST; the btcat 'bt off' runs with bluetoothctl stood in
+for. New owner files: lock_restart, trainer_oob, js8_aprs, bladerf_fw, pwr_8w. Hooks still wanted: knob ring (the
+X6200's MFK inner ring), cfg? rx_dsp_off, rade_rec_peak, rxwav, cw_tune_view, hkey F3. None of the 1438 run yet.
 Reviewed before registering: the cluster takeover test (a public node, the station's call, from this computer) and the
 updater's crafted kernel bundles (the real install, --kernel) behind owner files of their own (owner_ok_cluster_takeover,
 owner_ok_update_kernel); TUNE pinned to 0.1 W; TCI's Forget all reloads the owner's allowed list whatever happens.

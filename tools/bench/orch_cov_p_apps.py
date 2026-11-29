@@ -551,13 +551,13 @@ def _a_odd(t):
 def t_a_ft8_grid(o, s, l):
     """FT8 with a standard call on s (the owner's own, by their word: a non-standard one carries no grid at all), its
     QTH 'jo22ab' (a test square): its CQ decoded by l as 'CQ <call> JO22' (the square, in capitals); its answer to a CQ
-    l plays through its TCI ('CQ 0Q8TST JO33': a made-up call no country issues) as '0Q8TST <call> JO22'; with Hound on
-    its call to a Fox l plays ('CQ 0Q9TST JO33', first period) as '0Q9TST <call> JO22'; the QTH 'JO' (2 characters):
+    l plays through its TCI ('CQ Q8TST JO33': a test call) as 'Q8TST <call> JO22'; with Hound on
+    its call to a Fox l plays ('CQ Q9TST JO33', first period) as 'Q9TST <call> JO22'; the QTH 'JO' (2 characters):
     'CQ <call>' with no grid. Callsign, QTH and Hound as found after (the test calls set first: the run's own)"""
     _a_own_gate(s, "FT8's grid in a CQ, an answer and a Hound call")
     oc = _a_oc()
     S, L = o.r[s], o.r[l]
-    third, fox = "0Q8TST", "0Q9TST"
+    third, fox = "Q8TST", "Q9TST"
     res = {}
     call = ""
     try:
