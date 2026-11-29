@@ -1709,12 +1709,12 @@ def t_wifi_join(o):
         for n, r in _both(o):
             out = res[n] = {}
             mark = _log_mark(r)
-            m0 = oa.ssh(r, "stat -c %Y /mnt/app_logs/wifi.txt 2>/dev/null || echo 0").strip()
+            m0 = oa.ssh(r, "date -r /mnt/app_logs/wifi.txt +%s 2>/dev/null || echo 0").strip()
             with _hands(o), _silent(o, [n], "another network tried by the owner"):
                 with o.step(f"{n}: the owner: another network, the wrong password; wifi.txt written") as s:
                     def written():
                         try:
-                            m = oa.ssh(r, "stat -c %Y /mnt/app_logs/wifi.txt 2>/dev/null || echo 0").strip()
+                            m = oa.ssh(r, "date -r /mnt/app_logs/wifi.txt +%s 2>/dev/null || echo 0").strip()
                         except Refused:
                             return None
                         return m != m0 and m != "0"

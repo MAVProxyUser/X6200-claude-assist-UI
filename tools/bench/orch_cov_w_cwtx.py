@@ -3231,6 +3231,9 @@ def t_winlink_telnet(o):
 NICE = "for p in $(pidof pat) $(pidof x6100_gui); do echo $p $(cut -d' ' -f19 /proc/$p/stat) $(cat /proc/$p/comm); done"
 PAT_HOME_OFF = ("python3 -c \"import json;print(json.load(open('/var/lib/winlink/pat/config.json'))"
                 ".get('version_reporting_disabled'))\" 2>/dev/null; true")
+# the mode in octal and the owner of each, as `stat -c '%a %U'` would say (the radios have no stat: busybox ls -ld)
+PERM_OWNER = ("for f in /var/lib/winlink /var/lib/winlink/password; do [ -e $f ] && ls -ld $f | awk '{p=0; "
+              "s=substr($1,2,9); for(i=1;i<=9;i++) p=p*2+(substr(s,i,1)!=\"-\"); printf \"%o %s\\n\", p, $3}'; done")
 MTIME = "python3 -c \"import os;print(os.path.getmtime('/run/winlink/radio'))\" 2>/dev/null || echo 0"
 
 
@@ -3256,8 +3259,7 @@ def t_winlink_cli(o):
                     m1 = _num(oa.ssh(r, MTIME).strip())
                     time.sleep(2.5)
                     m2 = _num(oa.ssh(r, MTIME).strip())
-                    perm = oa.ssh(r, "stat -c '%a %U' /var/lib/winlink 2>/dev/null; "
-                                     "stat -c '%a %U' /var/lib/winlink/password 2>/dev/null; true").split("\n")
+                    perm = oa.ssh(r, PERM_OWNER + "; true").split("\n")
                     files = oa.ssh(r, "ls -d /mnt/winlink.conf /mnt/winlink/pat/mailbox /run/winlink/pat.log "
                                       "2>/dev/null; true").split()
                     home_off = oa.ssh(r, PAT_HOME_OFF).strip()

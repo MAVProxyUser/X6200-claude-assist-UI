@@ -434,7 +434,9 @@ static void show_state(void) {
     const svx_state_t *h = &ss.h;
     const char        *cw;
 
-    if (h->error[0] && ss.v.on) {
+    /* its error said till the next Connect clears it (s_reset), not only while the session is on: a helper that could
+     * not start (no certificate) ends the session with it, and 'Not connected' hid why (2026-11-28 svx-offline) */
+    if (h->error[0]) {
         lv_label_set_text_fmt(state_lbl, "#%06x %s#", theme_hex(TC_err), h->error);
     } else if (!ss.set_up) {
         lv_label_set_text_fmt(state_lbl, "#%06x %s#", theme_hex(TC_warn),

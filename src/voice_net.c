@@ -1107,7 +1107,16 @@ void vnet_status(const vnet_app_t *a, vnet_status_t *out) {
     }
     pthread_mutex_unlock(&st_lock);
     out->on = is_on(a);
-    if (!out->on) return;
+    if (!out->on) {
+        /* the band words with no session too, as the link would find them here: the labels read 'On' on 27.185 with
+         * no session (the link's loop keeps them only while it runs, 2026-11-28 svx-offline) */
+        bool mars = param_i_get(cfg_tx_outside_bands) != 0, rx_band = rx_in_ham_band();
+
+        out->off_band    = !in_ham_band();
+        out->rx_off_band = !rx_band && !mars;
+        out->rx_outside  = !rx_band && mars;
+        return;
+    }
     out->connected     = app_now() == a && atomic_load(&connected);
     out->talking       = atomic_load(&talk_want);
     out->talk_bt       = atomic_load(&talk_bt);

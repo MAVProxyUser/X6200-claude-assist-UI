@@ -417,11 +417,46 @@ def _spot_of(L, call, f100):
     return got[0] if got else None
 
 
-def _check_tuned(r, L, t0, what):
+SPOT_MAX = 80      # remote_server.c SPOT_MAX: the remote sends the newest 80 spots, the app lists its whole store (300)
+
+
+def _whole_list(r, bands, least=6):
+    """The web filters (cl_filters) narrowed to bands, and to a max age while 75 spots or more still pass, so the
+    remote's list (the newest 80 only) holds every spot the app lists. {spots, max_age, whole}: whole False when even
+    a max age of 3 min leaves too many (or too few on the bands); the caller's checks then allow for spots the remote
+    did not send"""
+    nums = [band_num(b) for b in bands]
+    cl_filters(r, bands=nums)
+    L, age = spots(r), 0
+    for _ in range(5):
+        if len(L) < SPOT_MAX - 5:
+            break
+        ages = sorted(x["a"] for x in L if x["a"] < 1435)
+        nxt = ages[len(ages) * 3 // 4] if ages else 0       # about 60 of these within it
+        if age:
+            nxt = min(nxt, age - 1)
+        if nxt < 3:
+            break
+        age = nxt
+        cl_filters(r, bands=nums, max_age=age)
+        L = spots(r)
+    on = sum(1 for x in L if band_of(x["f"]) in bands)
+    return {"spots": len(L), "max_age": age, "whole": len(L) < SPOT_MAX - 5 and on >= least}
+
+
+def _check_tuned(r, L, t0, what, capped_ok=False):
     """r tuned to a spot by the cluster (its message since t0): the dial on the spot's frequency, the mode by the
-    rule (guess_mode); the spot"""
+    rule (guess_mode); the spot. capped_ok: a spot in neither list while the remote's list is full (SPOT_MAX, an
+    older spot the app lists from its store) is judged by the dial alone, its comment unknown ('k' None)"""
     call, f100, said = _tuned_msg(r, t0)
-    x = _spot_of(L, call, f100) or _spot_of(spots(r), call, f100)
+    L2 = []
+    x = _spot_of(L, call, f100)
+    if not x:
+        L2 = spots(r)
+        x = _spot_of(L2, call, f100)
+    if not x and capped_ok and min(len(L), len(L2)) >= SPOT_MAX:
+        r.wait(f"{what}: the dial on {f100} (to 100 Hz)", lambda: abs(int(r.state.get("freq", 0)) - f100) < 100, 4)
+        return {"c": call, "f": int(r.state.get("freq", 0)), "k": None, "m": "", "a": None, "older": True}
     if not x:
         raise Refused(f"{r.name}: {what}: it said {said!r}, no such spot in its list")
     want_mode = guess_mode(x["f"], x["k"])
@@ -637,22 +672,29 @@ def t_cluster_app(o):
     both lists): the window lists it beside the VFO row, and Tune tunes S1 (the selection follows the VFO to the
     nearest spot); the dial on S2: Tune tunes S2; MFK +2 browses up the list, its press tunes that spot (its message,
     the dial on its frequency, the mode by the rule: the comment's word, else the band plan); Mode steps All > CW > SSB
-    > DIG > All, the header's 'CW only - N/M' against the list's spots of that mode on the band. Each radio's own
+    > DIG > All, the header's 'CW only - N/M' against the list's spots of that mode on the band. The remote sends the
+    newest 80 spots only while the app lists its whole store: the web filters narrowed to that band (and a max age)
+    first so the remote's list has every spot the app lists (_whole_list); cluster.conf put back. Each radio's own
     tune declared apart; both alike again after"""
     _net("the DX cluster's spots in the Cluster app")
     res = {}
     try:
-        with cfg_each(o, {"cluster_all_bands": 0, "cluster_order": 0}):
-            with o.step("the busiest HF band, two spots alone on their frequencies in both lists") as s:
+        with kept_each(o, CONF), cfg_each(o, {"cluster_all_bands": 0, "cluster_order": 0}):
+            with o.step("the busiest HF band alone (web filters), two spots alone on their frequencies in both "
+                        "lists") as s:
+                band = _busiest_band(spots(o.r[H.A]))
+                res["narrow"] = oa.each(o, lambda n, r: _whole_list(r, [band]), wait=120)
                 LA, LB = spots(o.r[H.A]), spots(o.r[H.B])
-                band = _busiest_band(LA)
                 cand = _common_spot(LA, LB, band)
+                age = max(v["max_age"] for v in res["narrow"].values())
+                if age:                     # none about to age out of the filter during the test
+                    cand = [x for x in cand if x["a"] <= age - 3] or cand
                 if len(cand) < 2:
                     raise Refused(f"fewer than two spots alone on their frequencies on {band}")
                 s1 = cand[len(cand) // 2]
                 s2 = next((x for x in cand if abs(x["f"] - s1["f"]) >= 5000), None) or cand[0]
                 res.update(band=band, s1=s1, s2=s2)
-                s.confirm(f"{band}: S1 {s1['c']} {s1['f']}, S2 {s2['c']} {s2['f']}")
+                s.confirm(f"{band}: {res['narrow']}; S1 {s1['c']} {s1['f']}, S2 {s2['c']} {s2['f']}")
             with o.step("the app open on both, the dial on S1: S1 beside the VFO row; Tune tunes S1") as s:
                 oa.open_both(o, 113, "Cluster", s1["f"], 2)
                 time.sleep(1.5)
@@ -690,24 +732,34 @@ def t_cluster_app(o):
                 s.confirm(str(res["s2_tune"]))
             with o.step("MFK +2 browses up the list (the VFO not followed), its press tunes that spot, the mode by "
                         "the rule") as s:
+                def second_up(L):
+                    """The spot two up from S2 in L's band sorted by frequency (the app's view), None when L is
+                    not whole (SPOT_MAX) or S2 is not in it"""
+                    view = sorted([y for y in L if band_of(y["f"]) == band], key=lambda y: y["f"])
+                    keys = [(y["c"], y["f"]) for y in view]
+                    if len(L) >= SPOT_MAX or (s2["c"], s2["f"]) not in keys:
+                        return None
+                    return view[min(keys.index((s2["c"], s2["f"])) + 2, len(view) - 1)]
+
                 def browse(n, r):
                     L = spots(r)
                     oa.turn(r, "mfk", 2, CL_NAMES, rest=0.8)
                     t0 = time.time()
                     oa.press(r, "MFK", CL_NAMES, rest=0.3)
-                    x = _check_tuned(r, L, t0, "MFK +2 and its press")
+                    x = _check_tuned(r, L, t0, "MFK +2 and its press", capped_ok=True)
                     if band_of(x["f"]) != band or x["f"] < s2["f"] or (x["f"] == s2["f"] and x["c"] == s2["c"]):
                         raise Refused(f"{n}: MFK +2 from {s2['c']} {s2['f']} tuned {x['c']} {x['f']}: not up the list")
-                    view = sorted([y for y in L if band_of(y["f"]) == band], key=lambda y: y["f"])
-                    keys = [(y["c"], y["f"]) for y in view]
-                    want = None
-                    if len(L) < 80 and (s2["c"], s2["f"]) in keys:     # the remote's list is the newest 80 only
-                        i = keys.index((s2["c"], s2["f"]))
-                        want = view[min(i + 2, len(view) - 1)]
-                        if (x["c"], x["f"]) != (want["c"], want["f"]):
+                    # by frequency: spots on one frequency sort either way in the app (qsort); a spot that came in
+                    # between the list and the press: the list asked again
+                    want = second_up(L)
+                    if want and x["f"] != want["f"]:
+                        want2 = second_up(spots(r))
+                        if not want2 or x["f"] != want2["f"]:
                             raise Refused(f"{n}: MFK +2 from {s2['c']} tuned {x['c']} {x['f']}, the list's second up "
                                           f"is {want['c']} {want['f']}")
-                    return {"tuned": f"{x['c']} {x['f']}", "mode": r.state.get("mode"), "comment": x["k"]}
+                    return {"tuned": f"{x['c']} {x['f']}", "mode": r.state.get("mode"),
+                            "comment": x["k"] if x["k"] is not None else "(older than the remote's 80: mode not judged)",
+                            "exact": bool(want)}
                 with _apart("inet-cluster-app: MFK +2 tunes the spot of each radio's own list"):
                     res["mfk"] = oa.each(o, browse, wait=40)
                     oa.align(o, s2["f"], 2)
@@ -757,21 +809,25 @@ def _xvtr_for(f):
 
 
 def t_cluster_vhf(o):
-    """A 4 m, 2 m or 70 cm spot listed (Band / All, Order / Freq, no band filter for the test) on each radio: the
-    Cluster app's MFK to the list's end and its press: 'No transverter: ...' (the X6200 'No transverter/WR12: ...'),
-    the dial left where it was; with a transverter set for its band (cfg, receive only, 0.1 W at most, put back): the
-    same press tunes the spot. Off the transverter's band on both before it goes"""
+    """A 4 m, 2 m or 70 cm spot listed (Band / All, Order / Freq, the web's band filter 4 m, 2 m and 70 cm alone for
+    the test: the remote sends its newest 80 spots only, the app lists its whole store, so with every band listed the
+    app's last row was a 70 cm spot the remote had not sent) on each radio: the Cluster app's MFK to the list's end and
+    its press: 'No transverter: ...' (the X6200 'No transverter/WR12: ...'), the dial left where it was; with a
+    transverter set for its band (cfg, receive only, 0.1 W at most, put back): the same press tunes the spot. Off the
+    transverter's band on both before it goes. cluster.conf put back"""
     _net("the DX cluster's VHF spots in the Cluster app")
     res = {}
     names = CL_NAMES
     try:
         with kept_each(o, CONF), cfg_each(o, {"cluster_all_bands": 1, "cluster_order": 0}):
-            with o.step("no band filter; a 4 m/2 m/70 cm spot in each list within 3 min") as s:
+            with o.step("the band filter 4 m/2 m/70 cm; a spot of them in each list within 3 min") as s:
                 def vhf(n, r):
-                    cl_filters(r)
+                    cl_filters(r, bands=[band_num(b) for b in VHF])
                     L = spots_until(r, lambda L: None if any(band_of(x["f"]) in VHF for x in L)
                                     else f"no 4 m/2 m/70 cm spot among {len(L)} (the cluster's traffic)", 180,
                                     "a VHF spot", every=15)
+                    if len(L) >= SPOT_MAX:
+                        o.st.ev(f"{n}: {len(L)} spots on 4 m/2 m/70 cm: the app may list one above the remote's", "bad")
                     return max((x for x in L if band_of(x["f"]) in VHF), key=lambda x: x["f"])
                 top = oa.each(o, vhf, wait=220)
                 res["spot"] = {n: f"{x['c']} {x['f']}" for n, x in top.items()}
@@ -783,7 +839,7 @@ def t_cluster_vhf(o):
 
                 def refuse(n, r):
                     f0 = int(r.state.get("freq", 0))
-                    above = sum(1 for x in spots(r) if x["f"] > top[n]["f"])     # 23 cm and up, listed after it
+                    above = sum(1 for x in spots(r) if x["f"] > top[n]["f"])     # a newer spot or an alert above it
                     oa.turn(r, "mfk", 300, names, rest=1.0)
                     if above:
                         oa.turn(r, "mfk", -above, names, rest=1.0)
@@ -1039,6 +1095,21 @@ def t_cluster_waterfall(o):
 # ---- inet-cluster-column: the column's box and title, its order and bands from the web, its MFK items ----
 
 COLUMN_BOX = (520, 60, 800, 430)            # cluster_column.c: COL_W 244 at the waterfall's right (landscape px)
+# OCR lookalikes made one for comparing (11-28: the column's 'Cluster 20m - Freq' read 'Cluster 26m - Freg', 14006 as
+# 14446; 'All' may come as 'A11')
+LOOSE = str.maketrans({"O": "0", "@": "0", "Q": "0", "D": "0", "6": "0", "8": "0", "I": "L", "1": "L", "|": "L",
+                       "!": "L", "S": "5", "$": "5"})
+
+
+def _loose(s):
+    return re.sub(r"[^A-Z0-9]", "", (s or "").upper().translate(LOOSE))
+
+
+def _col_title(txt):
+    """The column's title (cluster_column.c 'Cluster %s - %s') in OCR text, read loosely: (its band word as _loose
+    makes it, 'FREQ' or 'TIME', the words read), None when there is none"""
+    m = re.search(r"CLUSTER\s+(\S+)\s*[-~\u2010-\u2014]?\s*(FRE\S|T\S{2}E)", (txt or "").upper())
+    return (_loose(m.group(1)), "FREQ" if m.group(2).startswith("FRE") else "TIME", m.group(0)) if m else None
 
 
 def t_cluster_column(o):
@@ -1060,8 +1131,7 @@ def t_cluster_column(o):
 
     def title(n, r, label):
         txt = _text(o, r, label, box=COLUMN_BOX)[1]
-        m = re.search(r"CLUSTER\s+(\S+)\s*-\s*(FREQ|TIME)", txt.upper())
-        return m, txt
+        return _col_title(txt), txt
     try:
         with cfg_each(o, {"cluster_order": 0, "cluster_all_bands": 0}):
             with o.step("the column on (web): 'Cluster <band> - Freq' and the band's spots") as s:
@@ -1076,27 +1146,27 @@ def t_cluster_column(o):
                 disp("cluster_column", 1)
                 for n, r in o.r.items():
                     m, txt = title(n, r, "cluster column")
-                    if not m or m.group(1).replace("O", "0") != band.upper() or m.group(2) != "FREQ":
+                    if not m or m[0] != _loose(band) or m[1] != "FREQ":
                         raise Refused(f"{n}: the column's title is not 'Cluster {band} - Freq' "
                                       f"({' '.join(txt.split())[:120]!r})")
                     mine = [x for x in spots(r) if band_of(x["f"]) == band]
                     calls = [x["c"] for x in mine if oa.ocr_has(txt, x["c"])]
-                    khz = [x["f"] // 1000 for x in mine if str(x["f"] // 1000) in txt]
+                    khz = [x["f"] // 1000 for x in mine if _loose(str(x["f"] // 1000)) in _loose(txt)]
                     if not calls or not khz:
                         raise Refused(f"{n}: the column shows none of the band's calls/kHz ({' '.join(txt.split())[:120]!r})")
-                    res[n] = {"title": m.group(0), "calls": calls[:5]}
+                    res[n] = {"title": m[2], "calls": calls[:5]}
                 s.confirm(str(res))
             with o.step("Order / Time and All bands from the web: the title reads Time, then All") as s:
                 disp("cluster_order", 1)
                 for n, r in o.r.items():
                     m, txt = title(n, r, "cluster column time")
-                    if not m or m.group(2) != "TIME":
-                        raise Refused(f"{n}: Order Time: the title {m.group(0) if m else txt.split()[:8]}")
+                    if not m or m[1] != "TIME":
+                        raise Refused(f"{n}: Order Time: the title {m[2] if m else txt.split()[:8]}")
                 disp("cluster_all_bands", 1)
                 for n, r in o.r.items():
                     m, txt = title(n, r, "cluster column all")
-                    if not m or m.group(1) != "ALL":
-                        raise Refused(f"{n}: All bands: the title {m.group(0) if m else txt.split()[:8]}")
+                    if not m or m[0] != "ALL":
+                        raise Refused(f"{n}: All bands: the title {m[2] if m else txt.split()[:8]}")
                 disp("cluster_order", 0)
                 disp("cluster_all_bands", 0)
                 s.confirm("Time, then All")
@@ -1135,7 +1205,7 @@ def t_cluster_column(o):
                 for n, r in o.r.items():
                     m, txt = title(n, r, "cluster column off")
                     if m:
-                        raise Refused(f"{n}: the column still there with it off ({m.group(0)})")
+                        raise Refused(f"{n}: the column still there with it off ({m[2]})")
                 s.confirm("gone")
         return True, f"the cluster column: {res}", res
     except Refused as e:
@@ -1220,6 +1290,7 @@ def t_bands_activity(o):
 
 FLIGHTS_JSON = "/tmp/x6100-flights.json"
 FLIGHTS_CACHE = "/tmp/x6100-flights-cache.json"
+FLIGHTS_STATE = "/tmp/x6100-flights-state.json"     # when each service may be asked again (the helper's own rule)
 
 
 def _json(r, path):
@@ -1237,8 +1308,9 @@ def _ident(a):
 def t_flights_live(o):
     """Flights (203) on both: within 30 s /tmp/x6100-flights.json written with aircraft, the nearest ones' flight,
     registration or hex on the screen, the bottom line naming the source and the fetch time; MFK 1 changes the detail
-    lines; refreshed every 'next' seconds (20 airplanes.live, 60 adsb.lol) while open, Update at once, the web page's
-    ask within 10 s served from the same answer (its cache's time unchanged); the position sent rounded to 0.1 degree
+    lines; refreshed every 'next' seconds (20 airplanes.live, 60 adsb.lol) while open, the web page's ask within 10 s
+    of a poll served from the same answer (its cache's time unchanged); Update asks at once (the answer rewritten, or
+    the helper run and adsb.lol's 60 s between requests kept); the position sent rounded to 0.1 degree
     (the cache's 'at'), the program named without the callsign; closed: no refresh"""
     _net("the Flights services (airplanes.live, adsb.lol)")
     res = {}
@@ -1289,20 +1361,43 @@ def t_flights_live(o):
                 gaps = [b - a for a, b in zip(ts, ts[1:])]
                 if len(gaps) < 2 or any(abs(g - nxt) > 7 for g in gaps):
                     raise Refused(f"{n}: refreshed at {ts} (gaps {gaps}), not every {nxt} s")
-                t1 = time.time()
-                oa.press_label(r, r"^Update$", names)
-                end = time.time() + 8
-                while time.time() < end and (_json(r, FLIGHTS_JSON).get("t") or 0) < t1 - 1:
-                    time.sleep(1)
-                if (_json(r, FLIGHTS_JSON).get("t") or 0) < t1 - 1:
-                    raise Refused(f"{n}: Update did not refresh it within 8 s")
+                # the web page's ask right after one of the app's (within the helper's 10 s, CACHE_S): that answer
+                last = ts[-1] if ts else None
+                end = time.time() + nxt + 15
+                while time.time() < end and _json(r, FLIGHTS_JSON).get("t") == last:
+                    time.sleep(0.7)
+                if _json(r, FLIGHTS_JSON).get("t") == last:
+                    raise Refused(f"{n}: no poll within {nxt + 15} s of the last ({last})")
                 c0 = _json(r, FLIGHTS_CACHE).get("t")
                 _web(r, f"/api/flights?km={res['first'][n]['km']}", timeout=50)
                 c1 = _json(r, FLIGHTS_CACHE).get("t")
                 if c0 != c1:
                     raise Refused(f"{n}: the web page's ask fetched again ({c0} -> {c1}) within 10 s of the app's")
-                return {"gaps": gaps}
-            res["poll"] = oa.each(o, poll, wait=240)
+                # Update asks at once: the helper run on the press. It answers from the shared 10 s answer, or asks a
+                # service, or (adsb.lol: 60 s between its requests, the helper's STATE) refuses with 'next try in N s'
+                # on the app's status line, its state file rewritten but that service's time kept
+                s0, m0 = _json(r, FLIGHTS_STATE), _mtime(r, FLIGHTS_STATE)
+                t1 = time.time()
+                oa.press_label(r, r"^Update$", names)
+                end, how = time.time() + 25, None
+                while time.time() < end and not how:
+                    time.sleep(1)
+                    if (_json(r, FLIGHTS_JSON).get("t") or 0) >= int(t1):
+                        how = "refreshed"
+                    elif _mtime(r, FLIGHTS_STATE) >= max(int(t1), m0 + 1):
+                        time.sleep(2)               # the answer is written just after the state
+                        if (_json(r, FLIGHTS_JSON).get("t") or 0) >= int(t1):
+                            how = "refreshed"
+                            break
+                        s1, src = _json(r, FLIGHTS_STATE), res["first"][n]["src"]
+                        if s1.get(src) != s0.get(src) or (s1.get(src) or 0) - t1 <= 2:
+                            raise Refused(f"{n}: Update asked {src} (state {s0.get(src)} -> {s1.get(src)}), the "
+                                          f"answer not written")
+                        how = f"asked at once, {src} not before {s1[src] - t1:.0f} s (its gap kept)"
+                if not how:
+                    raise Refused(f"{n}: Update ran no helper within 25 s (no answer, {FLIGHTS_STATE} unchanged)")
+                return {"gaps": gaps, "update": how}
+            res["poll"] = oa.each(o, poll, wait=330)       # 2.6 polls, the next, the web, Update
             s.confirm(str(res["poll"]))
         with o.step("what leaves the radio: the position to 0.1 degree, the program without the callsign") as s:
             def privacy(n, r):
@@ -1344,8 +1439,19 @@ def _deg(c, units):
     return c * 9 / 5 + 32 if str(units) == "1" else c
 
 
+# the digits as tesseract reads the GUI's fonts (11-28 shots of Weather's 5 days: '9' read 'g', '10' read '1a', '18' or
+# '1B', '0' read '@'; the header's 20m as 28m)
+OCR_DIGITS = {"0": "0Oo@aQD86", "1": "1Il|i!", "2": "2Zz?", "5": "5Ss$", "6": "6Gb", "8": "8B&", "9": "9gq"}
+
+
 def _num_rx(v, dec):
-    return re.escape(f"{v:.{dec}f}").replace(r"\.", "[.,]")
+    """v to dec decimals as a regex for OCR text: each digit or its lookalikes, ',' for '.', any dash for '-'; not inside
+    a longer number or word (use with re.search)"""
+    out = []
+    for ch in f"{v:.{dec}f}":
+        out.append("[" + re.escape(OCR_DIGITS[ch]) + "]" if ch in OCR_DIGITS else "[.,]" if ch == "." else
+                   r"[-~\u2010-\u2014]\s?" if ch == "-" else re.escape(ch))
+    return r"(?<![\w@])" + "".join(out) + r"(?![\w@])"
 
 
 def _meteo_wait(r, since, secs=60):
@@ -1395,7 +1501,7 @@ def t_weather_live(o):
                 highs = [_deg(float(d["tmax"]), units[n]) for d in (j.get("days") or [])[:5] if d.get("tmax") is not None]
                 oa.press_label(r, r"^5 days$", W_NAMES)
                 txt = " ".join(_text(o, r, "weather 5 days", box=oa.WINDOW_BOX)[1].split())
-                got = [h for h in highs if re.search(rf"(?<!\d){_num_rx(h, 0)}(?!\d)", txt)]
+                got = [h for h in highs if re.search(_num_rx(h, 0), txt)]
                 if len(got) < 3:
                     raise Refused(f"{n}: 5 days shows {len(got)} of the highs {highs} ({txt[:160]!r})")
                 oa.press_label(r, r"^Warnings$", W_NAMES)
@@ -1415,7 +1521,7 @@ def t_weather_live(o):
                 oa.press_label(r, r"^Now$", W_NAMES)
                 oa.turn(r, "mfk", 1, W_NAMES, rest=1.0)
                 txt = " ".join(_text(o, r, "weather mfk from now", box=oa.WINDOW_BOX)[1].split())
-                if len([h for h in highs if re.search(rf"(?<!\d){_num_rx(h, 0)}(?!\d)", txt)]) < 3:
+                if len([h for h in highs if re.search(_num_rx(h, 0), txt)]) < 3:
                     raise Refused(f"{n}: MFK 1 in Now: not the 5 days view ({txt[:120]!r})")
                 return {"highs": got, "alerts": len(al)}
             res["views"] = oa.each(o, views, wait=120)
@@ -1569,15 +1675,18 @@ def _restart(o, n, why):
 
 
 def _mtime(r, path):
+    """path's modification time on r, 0 when it is not there. busybox's date -r: the radios have no stat (11-28: 'stat:
+    command not found', so every time read 0)"""
     try:
-        return int(oa.ssh(r, f"stat -c %Y {path} 2>/dev/null || echo 0").strip() or 0)
+        return int(oa.ssh(r, f"date -r {path} +%s 2>/dev/null || echo 0").strip() or 0)
     except (Refused, ValueError):
         return 0
 
 
 def t_weather_notices(o):
-    """Each radio in turn (its GUI restarted twice, planned): Weather > Notices on, the GUI restarted: within 2.8
-    minutes its background check writes /tmp/x6100-meteo-alerts.json (the services asked, never Nominatim); a warning
+    """Each radio in turn (its GUI restarted twice, planned): Weather > Notices on (saved: the settings' 3 s write
+    waited for), the GUI restarted: within 3.5 minutes its background check (2 minutes after the start) writes
+    /tmp/x6100-meteo-alerts.json (the services asked, never Nominatim); a warning
     in force for the place (service yellow and up, the forecast's orange and up) not seen before shows in the message
     box and goes into /mnt/meteo/seen; Notices off and the GUI restarted again: no check in 2.5 minutes. The setting
     and /mnt/meteo/seen put back"""
@@ -1586,11 +1695,16 @@ def t_weather_notices(o):
     try:
         for n, r in _both(o):
             with oa.file_kept(r, "/mnt/meteo/seen"), oa.cfg_kept(r, {"meteo_alerts": 1}):
-                with o.step(f"{n}: Notices on, the GUI restarted: the background check within 2.8 min") as s:
+                with o.step(f"{n}: Notices on, the GUI restarted: the background check within 3.5 min") as s:
                     seen0 = oa.ssh(r, "cat /mnt/meteo/seen 2>/dev/null; true")
+                    time.sleep(bench.DB_SETTLE_S)   # the GUI writes its settings every 3 s; a stop does not
                     t0 = time.time()
                     _restart(o, n, "Weather Notices: the check 2 minutes after the start")
-                    end = t0 + 170
+                    if str(oa.cfg(r, "meteo_alerts")) != "1":
+                        raise Refused(f"{n}: Notices read {oa.cfg(r, 'meteo_alerts')!r} after the restart, not 1")
+                    # meteo_alerts.c FIRST_S 120 s after the GUI's start (its timer each 5 s), then the helper asks the
+                    # warning service and Open-Meteo (up to ~20 s each) before it writes
+                    end = t0 + 210
                     while time.time() < end and _mtime(r, METEO_ALERTS) < t0:
                         time.sleep(5)
                     if _mtime(r, METEO_ALERTS) < t0:
@@ -1800,11 +1914,11 @@ def _cache_rows(r, key):
     """A list in the helper's cache (rootfs/usr/sbin/x6100-iradio listing: country-CC, top, search-TEXT, '-mp3' on an
     image without ffmpeg): (its file, its mtime, [(name, url, codec), ...] in the list's order)"""
     out = oa.ssh(r, f"cd {IR_CACHE} 2>/dev/null && f=$(ls -t {key}.tsv {key}-mp3.tsv 2>/dev/null | head -1) && "
-                    f"echo \"$f $(stat -c %Y $f)\" && head -n 150 $f; true")
+                    f"[ -n \"$f\" ] && echo \"$f $(date -r $f +%s)\" && head -n 150 $f; true")
     lines = out.splitlines()
-    if not lines:
+    head = lines[0].split() if lines else []
+    if not head:                    # no such list in the cache (a missing file once gave a line ' ')
         return None, 0, []
-    head = lines[0].split()
     rows = [x.split("\t") for x in lines[1:] if "\t" in x]
     return head[0], int(head[1]) if len(head) > 1 else 0, [(x[0], x[1], x[2] if len(x) > 2 else "") for x in rows]
 
@@ -1835,6 +1949,10 @@ def t_iradio_live(o):
                             raise Refused(f"{n}: no country chosen, not the countries ({' '.join(txt.split())[:120]!r})")
                         return {"cc": None}
                     f, mt, rows = _cache_rows(r, f"country-{cc}")
+                    if not f:
+                        df = " ".join(oa.ssh(r, "df -k /tmp | tail -1; ls /tmp/x6100-iradio 2>&1 | head -5; true").split())
+                        raise Refused(f"{n}: country {cc}: the window shows a list, {IR_CACHE} has no country-{cc}.tsv "
+                                      f"(/tmp full, or the image's x6100-iradio without the cache? {df[:160]})")
                     if len(rows) > 100 or not rows:
                         raise Refused(f"{n}: the cached list {f}: {len(rows)} stations")
                     seen = [nm for nm, _, _ in rows[:6] if oa.ocr_has(txt, nm[:10])]
@@ -1942,7 +2060,7 @@ def t_iradio_live(o):
                     time.sleep(1.0)
                     r.send("type jazz")
                     _wait_text(o, r, "iradio search again", lambda t: oa.ocr_has(t, "Search: jazz"), 20)
-                    mt = int(oa.ssh(r, f"stat -c %Y {IR_CACHE}/{got[n]['file']} 2>/dev/null || echo 0").strip() or 0)
+                    mt = _mtime(r, f"{IR_CACHE}/{got[n]['file']}")
                     if mt != got[n]["mtime"]:
                         raise Refused(f"{n}: the same search fetched again within the hour ({got[n]['mtime']} -> {mt})")
                     return "from the cache"
@@ -2911,7 +3029,7 @@ def tests(Test, A, B):
         Test("inet-cluster-heard-in", "both RX", "Heard in K: every spotter a US call, an alert from elsewhere passing, "
              "the list refetched (internet)", t_cluster_heard_in, 180),
         Test("inet-cluster-app", "both RX", "the Cluster app: the band round the VFO, Tune on the nearest spot, MFK "
-             "+2 and its press with the mode rule, the Mode view's counts (internet)", t_cluster_app, 200),
+             "+2 and its press with the mode rule, the Mode view's counts (internet)", t_cluster_app, 240),
         Test("inet-cluster-vhf", "both RX", "a 4 m/2 m/70 cm spot: 'No transverter' and the dial kept; through a test "
              "transverter (receive only) tuned (internet)", t_cluster_vhf, 300),
         Test("inet-cluster-alerts", "both RX", "an alert: its spots marked, the popup on a new one, MFK tunes it, the "
@@ -2923,7 +3041,7 @@ def tests(Test, A, B):
         Test("inet-bands-activity", "both RX", "Bands' rows: words and cluster/RBN counts, the MFK moves the filled "
              "row (internet)", t_bands_activity, 120),
         Test("inet-flights", "both RX", "Flights: the aircraft list and source line, the polling and Update, the "
-             "shared answer, the position to 0.1 degree, nothing closed (internet)", t_flights_live, 300),
+             "shared answer, the position to 0.1 degree, nothing closed (internet)", t_flights_live, 420),
         Test("inet-weather", "both RX", "Weather: Now, 5 days, Warnings, the MFK, the shared answer, Update, what "
              "is sent, Nominatim off, nothing closed (internet)", t_weather_live, 600),
         Test("inet-weather-services", "both RX", "the web Weather page's places in five countries: each one's warning "

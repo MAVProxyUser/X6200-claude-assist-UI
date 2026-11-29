@@ -1225,6 +1225,12 @@ static void construct_cb(lv_obj_t *parent) {
     load_favs();
     /* The favourites when there are any, else the country's, else the countries to choose one */
     show_list(favs_n ? L_FAV : L_COUNTRY);
+    /* filled here: show() waits for dialog.run, which app_window.c sets only after this returns (the window opened on
+     * its favourites with one blank row, 2026-11-28 iradio-offline) */
+    if (table) {
+        table_fill();
+        show_state();
+    }
     status_timer = lv_timer_create(status_timer_cb, 500, NULL);
 }
 

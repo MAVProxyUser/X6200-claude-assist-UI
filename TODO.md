@@ -163,6 +163,15 @@ go during the connect sent no Q: now sent again for up to 100 ms and the connect
 daemon (x6x00-df, its own repo) still runs on when no client ever came: its NO_CLIENT_S end needs had_client.
 The network module's fails were the tests' (OCR of slashed zeros, page I read whole, the Panel's row words, no RTC
 sysfs) or the owner's (Tailscale off, no KrakenSDR, no tailscale CLI here: NOT RUN now).
+The internet module's: the remote's spot list is the newest 80 of the app's 300 (cluster tests filter by band first),
+OCR lookalikes, Flights' 60 s source limit, the GUI's 3 s settings write before a restart, the radios have no `stat`
+(busybox `date -r`, `ls -ld`; network and cwtx fixed too). GUI bugs it found, FIXED: Internet radio opened on its
+favourites with one blank row (construct_cb's show() waited for dialog.run); Zello and SVXConnect hid why they could
+not start (no account, no certificate) behind 'Not connected' as the session ended with the error: kept on the top
+line till the next Connect; their link buttons read 'On' on 27.185 with no session: the band words now without one.
+Open: the X6200 showed the Afghanistan station list with no country-AF.tsv in /tmp/x6100-iradio (a full /tmp?).
+skirt-carrier x6200>x6100's skirt is the X6200's CW transmit: discrete sidebands at +-154.5 and +-237.5 Hz (-23..-30
+dBc) and the floor 25 dB up with the carrier, none without it, its SSB tone clean (-50): to find with the X6200 back.
 
 **2026-11-21 to 11-24: the owner's asks, audited 2026-11-24 07:45 UTC** (172 messages, direct and queued, since the
 11-21 audit, checked against git's 177 commits and the orchestrator's results; the older blocks below are kept as

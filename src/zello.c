@@ -135,7 +135,9 @@ void zello_status(zello_status_t *out) {
     memset(out, 0, sizeof(*out));
     vnet_status(&zello_app, &v);
     pthread_mutex_lock(&st_lock);
-    out->state   = v.on ? st.state : ZELLO_OFF;
+    /* an error kept after the helper gave up (no account, refused): said till the next Connect (z_reset), not
+     * hidden behind 'Not connected' as the session ends with it (2026-11-28 zello-noaccount) */
+    out->state   = v.on || st.state == ZELLO_ERROR ? st.state : ZELLO_OFF;
     out->users   = st.users;
     out->retry_s = st.retry_s;
     snprintf(out->reason, sizeof(out->reason), "%s", st.reason);

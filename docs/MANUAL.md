@@ -9081,8 +9081,8 @@ logo.
   channel and closes the connection, unless the Simplex repeater is on;
   nothing connects at power on. A connection lost (the network gone, Zello's
   server) is tried again by itself, at once and then after 1, 2, 4 ... up to
-  30 s; an account or key that Zello refuses is said once and not tried
-  again.
+  30 s; an account or key that Zello refuses (or no account at all) is said
+  on the top line, which keeps it till the next Connect, and not tried again.
 - A report for a problem: `/mnt/app_logs/zello.txt` (Files page), the
   connections, why they ended and the messages, never a password, key or
   token.
@@ -9164,7 +9164,8 @@ It keeps every TX rule of the radio:
   bands too, and a link left running there would put the internet's voices
   on CB or on an aeronautical frequency with nobody at the radio. Tuned
   outside them, the link does not key and says "Link: amateur bands only"
-  once; its button says No ham band and the main screen Z>RF(no ham band).
+  once; its button says No ham band (tuned outside them before you connect
+  too) and the main screen Z>RF(no ham band).
   Tuned out of a band while it transmits, it unkeys at once, and the rest of
   that message is not sent.
 - **RF>Zello** sends what the radio receives inside the amateur bands or a
@@ -9272,7 +9273,7 @@ SVXConnect):
   line says what happens: "Connecting to the reflector", the reflector, the
   talkgroup selected (and "locked") and how many nodes are on, or why it is
   not connected; a missing, expired or not yet valid certificate is said
-  there too. A connection lost is tried again by itself.
+  there too, and kept there after the try ends, till the next Connect. A connection lost is tried again by itself.
 - The table lists the talkgroups: > marks the selected one, + its priority,
   "listen" one that is monitored only, and on the right who talks on it and
   for how long. Turn the MFK to a switchable talkgroup and press it to select
