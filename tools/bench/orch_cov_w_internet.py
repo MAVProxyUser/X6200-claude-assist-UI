@@ -781,8 +781,13 @@ def t_cluster_app(o):
                             continue
                         L = spots(r)
                         n_list = sum(1 for x in L if band_of(x["f"]) == band and x["m"] == want)
-                        txt = _text(o, r, f"cluster mode {want}")[1]
-                        m = re.search(rf"{want}\s*only\s*-\s*(\d+)\s*/\s*(\d+)", txt, re.I)
+                        p, txt = _text(o, r, f"cluster mode {want}")
+                        head = oa.ocr(p, box=LIST_HEAD_BOX, psm=7)      # the header line alone, read first (the
+                        txt = head + "\n" + txt                         # whole screen's read 44/98 as 44/968)
+                        # the mode's letters as the font reads them (SSB read '5B6', 11-29)
+                        alike = {"S": "S5$8", "B": "B86", "I": "I1l|", "G": "G6", "D": "D0O", "C": "C", "W": "W"}
+                        word = "".join(f"[{re.escape(alike.get(ch, ch))}]" for ch in want.upper())
+                        m = re.search(rf"{word}\s*only\s*-\s*(\d+)\s*/\s*(\d+)", txt, re.I)
                         if not m:
                             raise Refused(f"{n}: no '{want} only - N/M' in the header ({' '.join(txt.split())[:160]!r})")
                         shown, scope = int(m.group(1)), int(m.group(2))
@@ -1101,6 +1106,7 @@ COLUMN_BOX = (520, 60, 800, 430)            # cluster_column.c: COL_W 244 at the
 # COLUMN_BOX they passed the kHz check whatever the column showed (2026-11-29)
 COLUMN_ROWS_BOX = (800 - 244, 172, 800, 430)
 LIST_ROWS_BOX = (14, 164, 786, 394)        # the Cluster app's list rows (dialog_cluster.c), under its header
+LIST_HEAD_BOX = (14, 126, 786, 158)        # its header: "CLUSTER node - call   band - VFO f   Mode only - N/M - time"
 # OCR lookalikes made one for comparing (11-28: the column's 'Cluster 20m - Freq' read 'Cluster 26m - Freg', 14006 as
 # 14446; 'All' may come as 'A11')
 LOOSE = str.maketrans({"O": "0", "@": "0", "Q": "0", "D": "0", "6": "0", "8": "0", "I": "L", "1": "L", "|": "L",
