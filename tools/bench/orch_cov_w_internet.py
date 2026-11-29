@@ -787,7 +787,10 @@ def t_cluster_app(o):
                         # the mode's letters as the font reads them (SSB read '5B6', 11-29)
                         alike = {"S": "S5$8", "B": "B86", "I": "I1l|", "G": "G6", "D": "D0O", "C": "C", "W": "W"}
                         word = "".join(f"[{re.escape(alike.get(ch, ch))}]" for ch in want.upper())
-                        m = re.search(rf"{word}\s*only\s*-\s*(\d+)\s*/\s*(\d+)", txt, re.I)
+                        # the mode word as the font reads it; else the header line's one "... only - N/M" (the F key
+                        # already said which mode: CW read '@W', 11-29)
+                        m = re.search(rf"{word}\s*only\s*-\s*(\d+)\s*/\s*(\d+)", txt, re.I) or \
+                            re.search(r"only\s*-\s*(\d+)\s*/\s*(\d+)", head, re.I)
                         if not m:
                             raise Refused(f"{n}: no '{want} only - N/M' in the header ({' '.join(txt.split())[:160]!r})")
                         shown, scope = int(m.group(1)), int(m.group(2))
