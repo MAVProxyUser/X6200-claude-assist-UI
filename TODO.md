@@ -175,6 +175,10 @@ exact words, Quick QSO's spot on a busy frequency, js8-wf-still judged the brows
 waterfall). sys-theme-font's walk lost and left the X6100 on Roboto (put back to DejaVu 21:10 by a stop-write-start);
 its put-back now does that when the walk fails. Unsettled: sys-update-ask-no's focus stayed on Broadcast list's
 Update through 5 MFK turns after Check, sys-pair-code read '?' on every row: their next fails keep the pictures.
+While the radios charged (11-28 eve): CI-V `11 20` (Icom's 20 dB) stored 32 as the attenuator: any byte but 00 is on
+now (civ-split-step-att); x6x00-df ends after 30 s when no client ever came (ffd9ae1, its repo); the remote's
+`focus?` (the MFK's focus: kind, edit, text) and cfg `font`/`theme_name` (set, applied live), `language`/`spmode`
+(read): orch remote-focus. Six writers on the 253 partly-tested features (orch_cov_p_*.py), to register and run.
 skirt-carrier x6200>x6100's skirt is the X6200's CW transmit: discrete sidebands at +-154.5 and +-237.5 Hz (-23..-30
 dBc) and the floor 25 dB up with the carrier, none without it, its SSB tone clean (-50): to find with the X6200 back.
 

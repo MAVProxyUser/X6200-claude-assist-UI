@@ -62,6 +62,7 @@
  *  S-METER's Measure as its button, "smc put PRE,ATT,RFG" sets its three figures, "smc?" answers "smc RUN PRE ATT RFG
  *  NOTE" (the bench's front-end check: it measures, checks and puts back what it found). "his?" answers what MSG > CW's
  *  {HIS} would send now: 'his {"call":..,"chars":..,"shown":..}' (the decoder panel's text length, the panel shown).
+ *  "focus?" answers what the MFK's focus is on: 'focus {"kind":..,"edit":0|1,"text":..}' (focus_follow).
  *  "fkeys?" answers what F1-F5 show now: 'fkeys {"hid":0,"t":[TEXT x5],"m":[N x5]}' (each as the code gives it,
  *  its line break a space, "" for none; m: 1 marked, 2 greyed; hid: the buttons hidden), so a test sees an
  *  app's page before it presses a key. "ghostnet?" answers the Sentry F's GHOSTNET page as drawn ('ghostnet {"open":1,
@@ -158,6 +159,7 @@
 #include "settings_window.h"
 #include "screen_light.h"
 #include "screen_main.h"
+#include "key_input.h"
 #include "app_sentry.h"      /* "open sentry L" */
 #include "bench_banner.h"    /* "banner TEXT" */
 #include "bench_player.h"    /* "play PATH", "play stop" */
@@ -1451,6 +1453,11 @@ static int utf8_seq(const unsigned char *s) {
 
 /* A JSON string, and valid UTF-8 whatever the source: a browser drops the WebSocket on a text frame
  * it can't decode. A byte outside a well-formed sequence becomes '?', a control character is left out */
+/* "focus?"'s snapshot (focus_follow, below) */
+static pthread_mutex_t focus_mux = PTHREAD_MUTEX_INITIALIZER;
+static char            focus_txt[320], focus_kind[12];
+static bool            focus_edit;
+
 static size_t json_str(char *out, size_t n, const char *s) {
     size_t k = 0;
     if (n < 3)
@@ -1743,6 +1750,15 @@ void remote_server_note(const char *text) {
  * The set through the setting's own validator on the LVGL thread, as the Settings pages set it; the bench reads it back
  * with "cfg? NAME" (answered "cfg NAME VALUE", or "err cfg: no NAME") and puts back what it changed. */
 typedef enum { LP_BOOL, LP_U8, LP_U16, LP_I32, LP_FLOAT, LP_STR } lp_kind_t;
+
+/* The font or the theme set: saved and the theme applied live, as Settings > Display and the web Display page do (a
+ * theme that has its own font keeps it: fonts_apply) */
+static void look_after(void) {
+    params_flush();
+    cfg_api_flush_all();
+    main_screen_set_theme(params.theme_name.x);
+}
+
 static const struct {
     void     *p;
     lp_kind_t kind;
@@ -1758,6 +1774,8 @@ static const struct {
     {&params.screen_saver_min, LP_U16, backlight_settings_changed},  {&params.cw_bcn_start, LP_I32},
     {&params.cw_bcn_until, LP_U8},       {&params.cw_bcn_sends, LP_U16},    {&params.cw_bcn_end, LP_I32},
     {&params.qth, LP_STR},               {&params.callsign, LP_STR},
+    /* the look (the bench's tests put back what a Settings walk could not, 2026-11-28) */
+    {&params.font, LP_U8, look_after},   {&params.theme_name, LP_STR, look_after},
 };
 
 static int cfg_legacy_find(const char *name) {
@@ -1781,6 +1799,14 @@ static bool cfg_value(const char *name, char *out, size_t n) {
     }
     if (!strcmp(name, "digi_dx")) {             /* read only: the keyboard modes' DX call (PSK's DX button; the bench) */
         snprintf(out, n, "%s", digi_qso_dx());
+        return true;
+    }
+    if (!strcmp(name, "language")) {            /* read only: the GUI's language ("" English), applied at a start */
+        snprintf(out, n, "%s", params.language.x);
+        return true;
+    }
+    if (!strcmp(name, "spmode")) {              /* read only: the spectrum's mode switch (Settings > Display) */
+        snprintf(out, n, "%d", params.spmode.x ? 1 : 0);
         return true;
     }
     if (!strcmp(name, "radio_caps")) {          /* read only: what the base can do (radio_types.h HW_CAP_*, a number) */
@@ -3108,6 +3134,18 @@ static void handle_text(client_t *c, char *text) {
         client_text(c, out);
         return;
     }
+    if (!strcmp(text, "focus?")) {          /* what the MFK's focus is on (the bench's): reading touches nothing */
+        char out[sizeof(focus_txt) * 6 + 64], tj[sizeof(focus_txt) * 6 + 8];
+
+        if (!allowed(c, ROLE_OPERATE, false))
+            return;
+        pthread_mutex_lock(&focus_mux);
+        json_str(tj, sizeof(tj), focus_txt);
+        snprintf(out, sizeof(out), "focus {\"kind\":\"%s\",\"edit\":%d,\"text\":%s}", focus_kind, focus_edit, tj);
+        pthread_mutex_unlock(&focus_mux);
+        client_text(c, out);
+        return;
+    }
     if (!strcmp(text, "his?")) {            /* what MSG > CW's {HIS} sends now, from the decoder's panel (the bench's) */
         char out[320], call[16], tail[PANEL_TAIL + 1], tj[PANEL_TAIL * 6 + 8];
         int  chars;
@@ -4006,11 +4044,71 @@ void remote_flush(const lv_area_t *area, const lv_color_t *color_p) {
 }
 
 /* LVGL thread, every FRAME_MS: the viewers' coming and going, the shadow into a frame */
+/* "focus?" (the bench's): what the MFK's focus is on, its text as shown: a label's, a dropdown's choice, a text
+ * field's, a table's selected cell, else its labels' (to three levels down) joined by " | ". Kept by the frame timer
+ * (the LVGL thread) while a client is there, read by the socket thread: the bench's Settings walks judged a picture of
+ * the focus box by OCR, whose pixel font read 'Pairing' as 'PAIRINE' (2026-11-28) */
+/* (the snapshot's own: focus_mux, focus_txt, focus_kind, focus_edit, above json_str) */
+
+static size_t obj_texts(lv_obj_t *o, char *out, size_t n, size_t k, int depth, const char **kind) {
+    const char *t = NULL;
+    char        sel[96];
+
+    if (!o || k + 4 >= n || depth > 3 || lv_obj_has_flag(o, LV_OBJ_FLAG_HIDDEN))
+        return k;
+    if (lv_obj_check_type(o, &lv_label_class)) {
+        t = lv_label_get_text(o);
+        if (!*kind) *kind = "label";
+    } else if (lv_obj_check_type(o, &lv_dropdown_class)) {
+        lv_dropdown_get_selected_str(o, sel, sizeof(sel));
+        t = sel;
+        if (!*kind) *kind = "dropdown";
+    } else if (lv_obj_check_type(o, &lv_textarea_class)) {
+        t = lv_textarea_get_text(o);
+        if (!*kind) *kind = "textarea";
+    } else if (lv_obj_check_type(o, &lv_table_class)) {
+        uint16_t r, c;
+
+        lv_table_get_selected_cell(o, &r, &c);
+        t = r != LV_TABLE_CELL_NONE ? lv_table_get_cell_value(o, r, c) : "";
+        if (!*kind) *kind = "table";
+    }
+    if (t) {
+        if (*t) {
+            int w = snprintf(out + k, n - k, "%s%s", k ? " | " : "", t);
+            k = w < 0 ? k : (size_t)w >= n - k ? n - 1 : k + (size_t)w;
+        }
+        return k;
+    }
+    if (!*kind) *kind = lv_obj_check_type(o, &lv_btn_class) ? "button" : "object";
+    for (uint32_t i = 0; i < lv_obj_get_child_cnt(o) && k + 4 < n; i++)
+        k = obj_texts(lv_obj_get_child(o, i), out, n, k, depth + 1, kind);
+    return k;
+}
+
+static void focus_follow(void) {
+    char        txt[sizeof(focus_txt)] = "";
+    const char *kind = NULL;
+    lv_obj_t   *f = keyboard_group ? lv_group_get_focused(keyboard_group) : NULL;
+    bool        edit = keyboard_group && lv_group_get_editing(keyboard_group);
+
+    if (f)
+        obj_texts(f, txt, sizeof(txt), 0, 0, &kind);
+    pthread_mutex_lock(&focus_mux);
+    snprintf(focus_txt, sizeof(focus_txt), "%s", txt);
+    snprintf(focus_kind, sizeof(focus_kind), "%s", f ? kind : "none");
+    focus_edit = edit;
+    pthread_mutex_unlock(&focus_mux);
+}
+
 static void tick_cb(lv_timer_t *t) {
     static bool had_viewers, had_screen;
     bool        any = atomic_load(&nclients) > 0;
     bool        pics = any && screen_wanted();
     (void)t;
+
+    if (any)
+        focus_follow();
 
     if (any != had_viewers) {
         had_viewers = any;

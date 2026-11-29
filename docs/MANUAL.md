@@ -11225,7 +11225,7 @@ TRIBAL KNOWLEDGE open, its `page` of `pages` and that page's `text` as WHAT IT D
 spaces (the bench's tools/bench/orch_ghostnet.py reads both). `his?` answers `his {...}`: `call`, what
 MSG > CW's `{HIS}` would send now ("" none), `chars` (the decoder panel's text), `shown` (the panel on the screen)
 and `tail`, the panel text's last 48 characters as Parse left them (the bench's cw-his reads it before the reply goes
-out, cw-parse for Parse's split). A few read-only values answer `cfg?` for the bench: `digi_dx` (the keyboard modes'
+out, cw-parse for Parse's split). `focus?` answers `focus {...}`: what the MFK's focus is on, its `kind` (`label`, `dropdown`, `textarea`, `table`, `button`, `object` or `none`), `edit` (1 while the knob edits it) and its `text` as shown (a dropdown's choice, a table's selected cell, else its labels joined by ` | `). `cfg font N` and `cfg theme_name NAME` set the font and the theme and apply them as Settings does; `language` and `spmode` answer `cfg?` too. A few read-only values answer `cfg?` for the bench: `digi_dx` (the keyboard modes'
 DX call), `radio_caps` (what the base can do, a number), `a_tx_rows` (the rows A's history has drawn on the air),
 `cwt_target` and `cwt_state` (the CW Trainer's group or call, and where its round is: `closed`, `due`, `ready`,
 `playing`, `listen`, `result`), `cwt_hint` and `cwt_heard` (its hint line as shown, and what it heard of the
@@ -13305,7 +13305,7 @@ of QSOs not on the page stay as they are.
 | `07` | - / `00` / `01` / `A0` / `B0` | VFO: read current, VFO A, VFO B, A=B, swap A/B; `07 00` / `07 01` also sent automatically when the VFO changes (transceive) | yes | yes |
 | `0F` | - | Split off/on | yes | yes |
 | `10` | - | Tuning step (`00` 10 Hz, `01` 100 Hz, `02` 500 Hz, `03` 1 kHz, `04` 5 kHz; the 10, 25 and 100 kHz steps are read as `04`) | yes | yes |
-| `11` | - | Attenuator | yes | yes |
+| `11` | - | Attenuator: read `00` off or `20` on; any byte but `00` sets it on | yes | yes |
 | `14` | `01` | AF volume (0-255) | yes | yes |
 | `14` | `02` | RF gain (0-255) | yes | yes |
 | `14` | `03` | Squelch (0-255) | yes | yes |

@@ -5461,6 +5461,73 @@ def t_orc_takes_back(o):
         f"the test again", res
 
 
+def focus(r, timeout=3.0):
+    """What the MFK's focus is on (the remote's "focus?"): {kind, edit, text}. Refused from a GUI without it"""
+    t0 = time.time()
+    r.send("focus?")
+    end = t0 + timeout
+    while time.time() < end:
+        with r.lock:
+            got = [x for at, x in list(r.lines) if at >= t0 - 0.05 and x.startswith("focus ")]
+        if got:
+            return json.loads(got[-1][6:])
+        time.sleep(0.05)
+    raise Refused(f"{r.name}: no answer to focus? (a GUI from before it)")
+
+
+def t_remote_focus(o):
+    """The remote's focus? and the look's cfg names (2026-11-28: the Settings walks judged the focus box by OCR). On
+    each radio, Settings open on Display: focus? names what the MFK is on (its kind and text), one MFK detent moves it
+    to another row's text, one back returns to the first; cfg? answers font, theme_name, language and spmode; cfg font
+    another value is stored and applied (read back) and put back. Settings closed, the font as found"""
+    import orch_cov_w_system as sy
+    res = {}
+    try:
+        for n in (H.A, H.B):
+            r, out = o.r[n], {}
+            res[n] = out
+            f0 = None
+            try:
+                with o.step(f"{n}: Settings > Display: focus? follows the MFK a detent down and back") as st:
+                    sy._settings(o, r, "Display")
+                    a = focus(r)
+                    turn(r, "mfk", 1, sy.SET, rest=0.8)
+                    b = focus(r)
+                    turn(r, "mfk", -1, sy.SET, rest=0.8)
+                    c = focus(r)
+                    out.update(first=a, next=b, back=c)
+                    if a.get("kind") in (None, "none") or not a.get("text"):
+                        raise Refused(f"{n}: focus? in Settings: {a}")
+                    if b.get("text") == a.get("text") or c.get("text") != a.get("text"):
+                        raise Refused(f"{n}: focus? {a.get('text')!r} -> {b.get('text')!r} -> {c.get('text')!r} (moved "
+                                      f"and back wanted)")
+                    st.confirm(f"{a['kind']} {a['text'][:40]!r} -> {b['text'][:40]!r} -> back")
+                with o.step(f"{n}: cfg? font, theme_name, language, spmode; cfg font set, applied, put back") as st:
+                    vals = {k: cfg(r, k) for k in ("font", "theme_name", "language", "spmode")}
+                    out["cfg"] = vals
+                    f0 = vals["font"]
+                    if not re.fullmatch(r"[0-2]", f0 or "") or not vals["theme_name"] or vals["spmode"] not in ("0", "1"):
+                        raise Refused(f"{n}: cfg? answered {vals}")
+                    other = "1" if f0 == "2" else "2"
+                    was, now = bench.cfg_set(r, "font", other)
+                    out["set"] = now
+                    if now != other:
+                        raise Refused(f"{n}: cfg font {other} read back {now!r}")
+                    st.confirm(f"{vals}; font {was} -> {now}")
+            finally:
+                if f0 is not None:
+                    try:
+                        bench.cfg_set(r, "font", f0)
+                    except Refused as e:
+                        o.st.ev(f"{n}: the font not put back to {f0}: {e}", "bad")
+                sy._close_settings(r)
+        return True, f"focus? and the look's cfg names on both: {res}", res
+    except Refused as e:
+        return False, str(e), res
+    finally:
+        home_both(o)
+
+
 def _listening(r, port):
     out = ssh(r, f"netstat -ltn 2>/dev/null | grep -c ':{port} '; true", 10).split()
     return bool(out) and out[-1] != "0"
@@ -5547,6 +5614,7 @@ COVERS = {
     "control-local-log": (["control-local-takes-back"], []),
     "orc-takes-back": ([], ["control-local-takes-back"]),
     "remote-conf-race": (["remote-server-switch"], ["tci-enable-port"]),
+    "remote-focus": ([], []),
     "sentry-title-tags": (["sentry-title-remote-tags"], ["sentry-title-battery", "temp-on-screen"]),
     "bands-app": (["bands-app-open", "bands-use-band"], []),
     "timesig-f2": (["timesig-f2-set-clock"], []),
@@ -5623,6 +5691,7 @@ ROWS = [
     ("orc-takes-back", t_orc_takes_back, 120, "a VOL detent at each radio (the operator's claim, not the test's own): "
      "the orc's guard takes control back within 8 s naming the VOL knob, and runs the test again (it finds itself run "
      "again for both claims)"),
+    ("remote-focus", t_remote_focus, 90, "focus? in Settings > Display follows the MFK a detent down and back; cfg? font, theme_name, language, spmode; cfg font set, applied and put back"),
     ("remote-conf-race", t_remote_conf_race, 120, "the browser remote and TCI off then on within one second (the web API) still listening; off alone closed; their files gone: on (the default); files put back"),
     ("timesig-f2", t_timesig, 40, "Time Signal's F2 Set clock: Auto, Off, Auto again, as the button reads"),
     ("channels-api", t_channels_web, 60, "the Memories API: a stale Delete refused, Delete and Undo at its place, a "

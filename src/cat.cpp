@@ -735,7 +735,9 @@ static Frame *process_req(const Frame *req) {
                 resp->set_payload_len(2);
                 resp->data[0] = cfg_sm.cp_cur_att.get() * 0x20;
             } else if (data_size == 1) {
-                cfg_sm.cp_cur_att.set(req->data[0]);
+                /* on or off, as the read above says it: Icom's 0x20 (20 dB, BCD) or any other step is on, 0x00 off.
+                 * The byte itself was stored: '11 20' made the setting 32, which no control reads as on (2026-11-28) */
+                cfg_sm.cp_cur_att.set(req->data[0] ? 1 : 0);
                 resp->set_code(CODE_OK);
             } else {
                 set_unsupported(req, resp);
