@@ -8202,8 +8202,9 @@ HIGH / GOOD / FAIR / POOR, the best band marked.
   it is the band's CW frequency, and the radio stays in CW or CW-R; in any
   other mode it is the band's phone frequency, in its sideband (LSB below
   10 MHz, USB above and on 60 m).
-- RBN is connected while the screen is open (the first minute fills the
-  counts); it needs WiFi and the callsign. Not with a CB callsign: the RBN
+- RBN is connected while Field Ops is open, this screen or not (the first
+  minute fills the counts; the skimmers that hear your CQ count from any
+  screen), and closed with it; it needs WiFi and the callsign. Not with a CB callsign: the RBN
   is an amateur network, and its state says "not with a CB call".
 - The skimmer data comes from the Reverse Beacon Network
   (reversebeacon.net), thanks to its skimmer operators.

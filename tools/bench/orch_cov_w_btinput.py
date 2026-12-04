@@ -1373,7 +1373,8 @@ def _band_column(p):
 
 def t_field_bands_rbn(o):
     """Field Ops' Bands tile on both, open 60 s: its rows read per band spot counts and an activity word (HIGH, GOOD,
-    FAIR, POOR); while it is open the radio holds a connection to the RBN's telnet (port 7000), none 10 s after Back"""
+    FAIR, POOR); while it is open the radio holds a connection to the RBN's telnet (port 7000), still with Back to Field
+    Ops' home (the RBN is Field Ops' own), none 10 s after Field Ops closes"""
     H.owner_gate("internet", "Field Ops' Bands tile: the DX cluster's and the RBN's spots (read only)")
     res = {}
 
@@ -1397,14 +1398,24 @@ def t_field_bands_rbn(o):
                         raise Refused(f"{n}: the Bands tile: activity {words}, bands {bands}, RBN connections {conn} "
                                       f"({' '.join(txt.split())[:140]!r})")
                 s.confirm(str(res))
-            with o.step("both: Back: the RBN connection closed") as s:
+            # The RBN is Field Ops' own, not the tile's: started as Field Ops opens, stopped as it closes
+            # (dialog_field.c construct/destruct_cb, field/rbn.c); Back from the tile stays in Field Ops
+            with o.step("both: Back to Field Ops' home: the RBN still held; Field Ops closed: closed in 10 s") as s:
                 oa.each(o, lambda n, r: oa._field_back(o, r))
+                time.sleep(3)
+                held = {n: rbn(r) for n, r in _both(o)}
+                for r in o.r.values():
+                    bench.close_apps(r)
                 time.sleep(10)
                 left = {n: rbn(r) for n, r in _both(o)}
+                res["rbn_after"] = {"back": held, "closed": left}
+                if any(v in ("", "0") for v in held.values()):
+                    raise Refused(f"the RBN gone with Back to Field Ops' home: {held}")
                 if any(v not in ("", "0") for v in left.values()):
-                    raise Refused(f"the RBN still connected after Back: {left}")
-                s.confirm(str(left))
-        return True, f"the Bands tile reads counts and activity on both, the RBN connected only while open: {res}", res
+                    raise Refused(f"the RBN still connected 10 s after Field Ops closed: {left}")
+                s.confirm(str(res["rbn_after"]))
+        return True, f"the Bands tile reads counts and activity on both, the RBN connected only while Field Ops is " \
+                     f"open: {res}", res
     except Refused as e:
         return False, str(e), res
 
@@ -2871,7 +2882,7 @@ ROWS = [
     ("field-qrz-upload", "both RX", t_field_qrz_upload, 150, "Upload QRZ of the owner's log (their word): 'QRZ: N "
      "sent, M already there'"),
     ("field-bands-rbn", "both RX", t_field_bands_rbn, 120, "Field Ops' Bands tile: counts and activity read, the RBN "
-     "connected only while it is open"),
+     "connected while Field Ops is open (Back to its home too), closed with it"),
     ("field-rec-cq", "both RX", t_field_rec_cq, 400, "Rec CQ with the owner's voice: saved, 60 s at most, listed in "
      "MSG > Voice"),
     ("ft8-auto-sync-air", "both RX", t_ft8_auto_sync_air, 360, "FT8's Auto Sync on an antenna: five stations or more, "
