@@ -1527,7 +1527,13 @@ def t_airspace_scope(o):
                     c = ws._until(lambda: (lambda c: c if c and c[0] > 0 else None)(
                         ws._airspace_counts(o, r, f"{n} airspace counts")), 150, 6.0)
                     if not c:
-                        raise Refused(f"{n}: AIRSPACE heard no aircraft in 150 s (its 1090 MHz antenna?)")
+                        # dump1090 itself asked: nothing there either is the antenna (the owner's: the X6200's stick
+                        # heard none in two runs on 12-04 while the X6100's listed aircraft), else the screen's fault
+                        sbs = _sbs_icaos(r, 15)
+                        if not sbs:
+                            raise Refused(f"needs the owner's word: a 1090 MHz antenna on {n}'s SDR stick (AIRSPACE "
+                                          f"and dump1090's SBS port heard no aircraft in 150 s)")
+                        raise Refused(f"{n}: AIRSPACE listed no aircraft in 150 s, dump1090 has {sorted(sbs)[:6]}")
                     p = oa.shot(o, r, f"{n} airspace list")
                     t = oa.ocr(p, AIR_LIST_BOX, psm=6, stretch=True) + "\n" + oa.ocr(p, AIR_LIST_BOX, psm=11)
                     seen = _air_icaos(t)
