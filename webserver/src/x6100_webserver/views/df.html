@@ -196,6 +196,7 @@ table.xy input{width:100%;min-width:60px;font:14px ui-monospace,monospace}
 <script>
 const $ = id => document.getElementById(id);
 let D = null, lists = null, lastSeq = -1, inFlight = false, editing = null, joined = false;
+let tgtAsked = null, tgtAskedMs = 0;    /* the target + or - asked for, till the radio shows it (step) */
 const wfRows = [], trail = [];
 const WF_N = 150, TRAIL_MS = 120000;
 
@@ -651,6 +652,7 @@ async function poll() {
     D = await r.json();
     if (!r.ok || !D.loaded) { $('state').textContent = r.ok ? 'READING PAGE I\'S SETTINGS…' : 'THE RADIO DID NOT ANSWER'; D = null; return; }
     lists = D.lists;
+    if (tgtAsked !== null && D.cfg && D.cfg.target === tgtAsked) tgtAsked = null;    /* the radio has it */
     if (D.do && D.do.seq !== lastSeq) {
       lastSeq = D.do.seq;
       wfRows.unshift({p: D.do.p, gate: D.do.gate}); if (wfRows.length > WF_N) wfRows.pop();
@@ -669,7 +671,14 @@ $('stop').onclick = () => { joined = true; run(0); };
 $('go').onclick = () => { const f = parseFloat($('freq').value); if (f >= 24 && f <= 1766) set('target', Math.round(f * 1e6)); else say('24 to 1766 MHz', true); editing = null; };
 $('freq').onfocus = () => editing = 'freq';
 $('freq').onkeydown = e => { if (e.key === 'Enter') $('go').click(); if (e.key === 'Escape') { editing = null; $('freq').blur(); } };
-function step(d) { const b = D.cfg.band >= 0 ? lists.bands[D.cfg.band][2] : lists.bws[D.cfg.bw]; set('target', D.cfg.target + d * b); }
+/* + and -: from the target last asked for while the radio has not shown it yet, not the last poll's: + then - before
+ * the next poll went a channel below where it started, and + + moved one channel (2026-12-04) */
+function step(d) {
+  const b = D.cfg.band >= 0 ? lists.bands[D.cfg.band][2] : lists.bws[D.cfg.bw];
+  const from = tgtAsked !== null && Date.now() - tgtAskedMs < 3000 ? tgtAsked : D.cfg.target;
+  tgtAsked = from + d * b; tgtAskedMs = Date.now();
+  set('target', tgtAsked);
+}
 $('dn').onclick = () => step(-1); $('up').onclick = () => step(1);
 $('band').onchange = e => { if (+e.target.value < lists.bands.length) set('band', +e.target.value); };
 for (const [id, key] of [['bw', 'bw'], ['method', 'method'], ['rate', 'rate'], ['gain', 'gain'], ['cal', 'cal'], ['kind', 'kind'], ['nsrc', 'nsrc'], ['fb', 'fb'], ['smooth', 'smooth'], ['log', 'log']])

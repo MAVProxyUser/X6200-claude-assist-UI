@@ -2193,7 +2193,9 @@ settings: a change on either shows on the other.
   heading is known (set by hand, or from gpsd).
 - **The bearing**: degrees with +- (REL from ANT 0, or N), the fit and method, the level and SNR, the heading's source.
 - **Tune**: a frequency typed (24 to 1766 MHz) with Tune and a channel down or up, the band presets, FOLLOW (Off, A,
-  B), the width, AUTO. A click on the band's spectrum tunes there.
+  B), the width, AUTO. A click on the band's spectrum tunes there. Quick presses of the channel buttons each count:
+  up to v0.3.12.49 a second press before the page showed the first went from the old channel (up then down ended a
+  channel below).
 - **Other targets**: targets 2-4 (as F1 TUNE's), each with its frequency (type one, or clear it), bearing, fit, level
   and how many blocks it kept up with; **Watch the target too** keeps the main target's frequency as the next free
   one, and a shift-click on the spectrum puts one there. Their needles are on the compass in their colours.

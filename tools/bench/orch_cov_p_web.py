@@ -2623,12 +2623,14 @@ def t_df_page(o):
                         state = _wait_page(page, "running", "(() => { const t = document.getElementById('state')"
                                            ".innerText; return t && !/NO KRAKEN|NOT RUNNING|READING|DID NOT|STARTING/"
                                            ".test(t) ? t : ''; })()", 25)
-                        _wait_page(page, "a bearing", "/\\d+(\\.\\d)?\\s*\\u00b0/.test(document.getElementById('brgkv')"
+                        # the bearing is drawn in #brg ('123.4°'); #brgkv has a degree only for other peaks or a
+                        # heading, so one source with no heading showed none there (12-04)
+                        _wait_page(page, "a bearing", "/\\d+(\\.\\d)?\\s*\\u00b0/.test(document.getElementById('brg')"
                                    ".innerText)", 20)
                         look = page.evaluate("(() => ({compass: !!document.getElementById('compass'), "
                                              "band: document.getElementById('band').options.length, "
                                              "chs: document.querySelectorAll('#chs tr, #chs li, #chs label').length, "
-                                             "brg: document.getElementById('brgkv').innerText.slice(0, 80), "
+                                             "brg: document.getElementById('brg').innerText.slice(0, 80), "
                                              "width: document.documentElement.scrollWidth}))()")
                         out["look"] = dict(look, state=state[:30])
                         if not look["compass"] or look["band"] < 2 or look["chs"] < 4 or look["width"] > 1300:
@@ -2827,8 +2829,8 @@ def t_df_kraken(o):
                     seq0 = (d.get("do") or {}).get("seq")
                     with _page(r, "/df") as (page, _):
                         _wait_page(page, "a bearing", "/\\d+(\\.\\d)?\\s*\\u00b0/.test(document.getElementById("
-                                   "'brgkv').innerText)", 30)
-                        brg = _text(page, "#brgkv")
+                                   "'brg').innerText)", 30)
+                        brg = _text(page, "#brg")
                     gates, seqs = 0, set()
                     for _ in range(20):
                         x = nw._dfj(r).get("do") or {}
