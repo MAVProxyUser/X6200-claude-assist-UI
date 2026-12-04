@@ -62,6 +62,9 @@ HEIGHT_SHARE = 0.8              # ... and this share of them within 2 px
 HEIGHT_MISREAD = 2              # ... but this many may be off whatever their number: a word read on both by its text
                                 # is now and then two different words (a decode, a grid, a signal's label: JTTY's 4
                                 # words with one 28 vs 14 px failed on a median of 0.0, 12-04)
+HEIGHT_OTHER = 1.5              # a pair this far apart (the taller over the shorter) is two words, or a word read
+                                # with the line under it, not one size against another: set aside, unless they are
+                                # most of the pairs (JS8's 'ISB' 30 vs 12.5, its grid 14 vs 28, 12-04)
 GRADIENT_WARM = 0.85            # the classic waterfall's coloured pixels in the warm gradient, this share at least
 
 # what each radio shows of its own on a screen (its networks, its devices, its versions, its receiver's aircraft):
@@ -82,6 +85,9 @@ OWN_CONTENT = {103: "its own GPS (the Bluetooth GPS serves one radio)", 105: "it
 # titles and keys are what is compared (all of it judged showed 14-17 % differing, every bit of it reception, 12-04)
 RX_OWN = ((8, 74, 792, 126), (8, 130, 792, 402), (0, 402, 800, 426), (480, 452, 632, 478))
 PAGE_OWN = {"page A": RX_OWN, "page B": RX_OWN}
+# the classic screen's own: its S-meter's needle and reading, its spectrum and waterfall (3D) with the knob lines over
+# them; the buttons put on GEN's VOL 1:2 on both first (each kept the page it was left on: MFK 1:4 against 2:4, 12-04)
+CLASSIC_OWN = ((365, 0, 628, 64), (0, 145, 800, 426))
 
 # files an app keeps its own place in, the X6100's made like the X6200's for the picture and put back after: Field
 # Ops opens on the tile and programme each radio last chose (XOTA and LOG: 72.8 % differing, 12-04)
@@ -280,12 +286,19 @@ def _heights_alike(pa, pb, box=TEXT_BOX):
             pairs.append((w, h, left[w].pop(0)))
     if len(pairs) < 3:
         return None, {"matched": len(pairs), "read": (len(wa), len(wb))}
+    other = [x for x in pairs if max(x[1], x[2]) >= HEIGHT_OTHER * max(min(x[1], x[2]), 1.0)]
+    if len(other) * 2 > len(pairs):
+        return False, {"matched": len(pairs), "far_apart": [(w, round(a, 1), round(b, 1)) for w, a, b in other[:4]]}
+    aside = [(w, round(a, 1), round(b, 1)) for w, a, b in other]
+    pairs = [x for x in pairs if x not in other]
     ds = sorted(abs(a - b) for _, a, b in pairs)
     med = ds[len(ds) // 2]
     far = sum(1 for d in ds if d > 2.0)
     near = 1.0 - far / float(len(ds))
     info = {"matched": len(pairs), "median_px": round(med, 2), "within_2px": round(near, 2),
             "worst": [(w, round(a, 1), round(b, 1)) for w, a, b in sorted(pairs, key=lambda x: -abs(x[1] - x[2]))[:3]]}
+    if aside:
+        info["set_aside"] = aside[:4]
     return med <= HEIGHT_PX and (near >= HEIGHT_SHARE or far <= HEIGHT_MISREAD), info
 
 
@@ -895,8 +908,10 @@ def t_every_screen(o):
             with o.step("the classic screen on both: the spectrum and the waterfall in the Sentry's warm gradient") \
                     as s:
                 _pl()._classic_both(o)
+                for r in o.r.values():
+                    _ws()._group_page(r, "GEN", "VOL 1:2")
                 time.sleep(2.0)
-                b, lk, info = _judge_pair(o, "classic screen", heights=False)
+                b, lk, info = _judge_pair(o, "classic screen", own=CLASSIC_OWN, heights=False)
                 look += lk
                 grad = {}
                 _banner_off(o)
