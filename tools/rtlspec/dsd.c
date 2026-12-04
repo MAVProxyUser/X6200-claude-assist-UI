@@ -450,6 +450,22 @@ static void ended(kid_t *k) {
     atomic_store(&k->sync2_ms, 0);
 }
 
+/* A dsd-fme told to go, waited for 2 s, then killed: waited for without end (and its input still open), one blocked
+ * reading it never saw SIGTERM (a restarted read) and held this thread, the three left running minutes after
+ * "ended" (orch sdr-dsdfme, 2026-12-04) */
+static void reap(pid_t pid) {
+    int s;
+
+    for (int i = 0; i < 40; i++) {
+        if (waitpid(pid, &s, WNOHANG) == pid)
+            return;
+        usleep(50000);
+    }
+    fprintf(stderr, "rtlspec: dsd-fme %d did not go in 2 s: killed\n", (int)pid);
+    kill(pid, SIGKILL);
+    waitpid(pid, &s, 0);
+}
+
 static void *run(void *arg) {
     (void)arg;
     for (int i = 0; i < KIDS; i++) {
@@ -478,8 +494,8 @@ static void *run(void *arg) {
             if (k->pid && f && t - f > 60000) {    /* a minute with no narrow FM to listen to: ended, memory back */
                 fprintf(stderr, "rtlspec: dsd-fme %s ended (no narrow FM for a minute)\n", k->mode);
                 kill(k->pid, SIGTERM);
-                waitpid(k->pid, &s, 0);
-                ended(k);
+                ended(k);           /* its input closed first: one waiting on a read sees the end and goes */
+                reap(k->pid);
                 k->pid    = 0;
                 k->gone_n = 0;
             }
