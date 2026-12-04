@@ -2996,6 +2996,8 @@ def t_country(o):
 
 ACTION_CHARGER = 31             # params.h: Settings > General > Charger On, or Off when it is On (#276)
 CHARGE_WAIT_S = 2400
+CHARGE_TOP = 90         # from here up the charge's % rise is not judged (the top phase), only the base charging
+CHARGE_FLAG_S = 300     # how long the charging flag is watched then
 
 
 def _charger_walk(o, r, want, cur):
@@ -3026,8 +3028,9 @@ def t_charger(o):
     params.db's charger follows each; Settings > Info's POWER box says 'charging' with On only (where the battery
     takes a charge); the top bar's supply symbol the bolt with On and the plug otherwise (its picture changing with
     it); the 'Charger on/off' key action (the USER page's F1 given it, cfg user_f1 31): from Off it turns On, from On
-    Off ('Charger On'/'Off' said, params.db following); then On for 40 minutes: battery_log.csv's % rises (not at
-    100 % already). The low-battery power-off's own 'On' is the owner's battery run's (sys-owner-low-battery). Charger
+    Off ('Charger On'/'Off' said, params.db following); then On: battery_log.csv's charging flag on (most minutes)
+    and, under 90 %, its % up in 40 minutes (from 90 % up the top phase moves it by about none: 5 minutes of the flag,
+    LOOK). The low-battery power-off's own 'On' is the owner's battery run's (sys-owner-low-battery). Charger
     and the key put back as found"""
     ws = _m("orch_cov_w_screens")
     res = {}
@@ -3082,19 +3085,30 @@ def t_charger(o):
         return out
 
     def charge(n, r):
+        """Charger On CHARGE_WAIT_S: the base charging all along (battery_log's charging column, a row a minute: 0.8
+        of the rows or more), and the battery's % up from under CHARGE_TOP. From CHARGE_TOP up a Li-ion's top phase
+        moves the base's % by about none in 40 min (12-04: the X6100 99 -> 99 %, the X6200 93 -> 92 % with the
+        flag on all along): the rise is not judged there, 'full' (LOOK)"""
         _charger_to(o, r, 1)
         first = _ssh(r, "tail -1 /mnt/battery_log.csv").strip().split(",")
         cap0, ext = _int(first[2] if len(first) > 2 else -1), float(first[3] if len(first) > 3 else 0)
         if ext < 3.0:
             raise Refused(f"{n}: not on a supply (battery_log's vext {ext})")
-        if cap0 >= 100:
-            return {"cap": cap0, "full": True}
-        time.sleep(CHARGE_WAIT_S)
-        last = _ssh(r, "tail -1 /mnt/battery_log.csv").strip().split(",")
-        cap1 = _int(last[2] if len(last) > 2 else -1)
+        t0 = time.time()
+        time.sleep(CHARGE_WAIT_S if cap0 < CHARGE_TOP else CHARGE_FLAG_S)
+        rows = [x.split(",") for x in _ssh(r, f"awk -F, 'NR>1 && $1>={int(t0) + 60}' /mnt/battery_log.csv").split()]
+        rows = [x for x in rows if len(x) > 4]
+        cap1 = _int(rows[-1][2] if rows else -1)
+        frac = round(sum(x[4] == "1" for x in rows) / max(len(rows), 1), 2)
+        got = {"cap": (cap0, cap1), "vbat": (first[1] if len(first) > 1 else None, rows[-1][1] if rows else None),
+               "charging": frac, "rows": len(rows)}
+        if len(rows) < 3 or frac < 0.8:
+            raise Refused(f"{n}: Charger On: the base charging in {frac:.0%} of the minutes logged ({got})")
+        if cap0 >= CHARGE_TOP:
+            return {**got, "full": True}
         if cap1 <= cap0:
-            raise Refused(f"{n}: Charger On {CHARGE_WAIT_S // 60} min: the battery {cap0} % -> {cap1} %")
-        return {"cap": (cap0, cap1)}
+            raise Refused(f"{n}: Charger On {CHARGE_WAIT_S // 60} min: the battery {cap0} % -> {cap1} % ({got})")
+        return got
 
     try:
         with o.step("both: Charger Off, On, Shadow: params, Info's 'charging', the supply symbol") as s:
@@ -3103,12 +3117,14 @@ def t_charger(o):
         with o.step("both: the 'Charger on/off' key (the USER page's F1): Off to On, On to Off") as s:
             res["key"] = H.in_parallel(o, key_action, wait=300)
             s.confirm(str(res["key"]))
-        with o.step(f"both: Charger On {CHARGE_WAIT_S // 60} minutes: the battery's % rises") as s:
+        with o.step(f"both: Charger On: the base charging, and under {CHARGE_TOP} % the battery's % up in "
+                    f"{CHARGE_WAIT_S // 60} minutes") as s:
             res["charge"] = H.in_parallel(o, charge, wait=CHARGE_WAIT_S + 300)
             s.confirm(str(res["charge"]))
         full = [n for n, v in res["charge"].items() if v.get("full")]
         if full:
-            return None, f"Charger whole; {full} full already, the rise not seen: {res}", res
+            return None, (f"Charger whole; {full} at {CHARGE_TOP} % or more, charging all along, the rise not "
+                          f"judged: {res}"), res
         return True, f"Charger Off, On, Shadow, its key and the charge on both: {res}", res
     except CATCH as e:
         return False, _err(e), res
