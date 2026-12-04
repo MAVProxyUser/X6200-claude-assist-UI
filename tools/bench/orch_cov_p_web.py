@@ -2866,6 +2866,18 @@ def _disp_set(r, name, val, theme=None):
     return _call(r, "/api/display", body, want=None)
 
 
+def _disp_read(r, name, want, secs=4.0):
+    """GET /api/display's name, waited for up to secs to read want: the GUI answers a set "ok" once it has it queued
+    (cfg_socket.cpp disp_set -> scheduler_put) and sets it on its own thread a moment later, so a GET at once can still
+    read the value before (web-display-wr12's x6200 read 0 after a set to 1 that params.db then had, 2026-12-04)"""
+    end = time.time() + secs
+    got = _get(r, "/api/display").get(name)
+    while got != want and time.time() < end:
+        time.sleep(0.25)
+        got = _get(r, "/api/display").get(name)
+    return got
+
+
 # (card, option, a value other than v, the screen's part it changes on the classic screen or None)
 DISPLAY_CARDS = [
     ("Theme", "theme", None, (0, 0, 800, 480)),
@@ -3002,7 +3014,8 @@ SPEC_BOX = (0, 118, 800, 400)     # its spectrum and waterfall: where the trace 
 
 
 def t_display_colours(o):
-    """On each radio's classic screen: the Display page's Waterfall colours (wf_palette) set to each of Theme,
+    """On each radio's classic screen (the 3D waterfall off for it, it draws in its own colours): the Display page's
+    Waterfall colours (wf_palette) set to each of Theme,
     Classic, Gauss, Grey, Fire, Ice and Rainbow (GET /api/display returns each), the waterfall's picture changing
     from one to the next more than it moves by itself; the Trace colour set to red and the Fill colour to green (the
     spectrum filled for it): the spectrum's picture gains that colour; GET returns them; all put back as found"""
@@ -3016,12 +3029,19 @@ def t_display_colours(o):
             time.sleep(1.5)
             d0 = _get(r, "/api/display")
             keep = {k: d0.get(k) for k in ("wf_palette", "spectrum_line_color", "spectrum_fill_color",
-                                           "spectrum_filled")}
+                                           "spectrum_filled", "wf_3d")}
             o.changing += 1
             try:
                 with o.step(f"{n}: each of the seven waterfall colours: read back, the waterfall's picture changes") \
                         as s:
                     pics, seen = [], {}
+                    if int(keep["wf_3d"] or 0):
+                        # The 3D waterfall (WF 3D on) draws in its own colours (wf_3d_colors Strength or Blue), not
+                        # the palette: the flat one for the palettes, put back after (the X6100 had it on, 12-04)
+                        _call(r, "/api/display", {"name": "wf_3d", "val": 0})
+                        if _disp_read(r, "wf_3d", 0) != 0:
+                            raise Refused(f"{n}: WF 3D did not go off for the palettes")
+                        time.sleep(2.0)
                     a1 = oa.shot(o, r, "waterfall as found a")
                     time.sleep(1.0)
                     a2 = oa.shot(o, r, "waterfall as found b")
@@ -3031,8 +3051,8 @@ def t_display_colours(o):
                         if i == int(keep["wf_palette"] or 0):
                             continue
                         _call(r, "/api/display", {"name": "wf_palette", "val": i})
+                        got = _disp_read(r, "wf_palette", i)
                         time.sleep(1.5)
-                        got = _get(r, "/api/display").get("wf_palette")
                         p = oa.shot(o, r, f"waterfall {nm}")
                         from PIL import Image
                         mean = Image.open(p).convert("RGB").crop(WF_BOX).resize((1, 1)).getpixel((0, 0))
@@ -3098,12 +3118,12 @@ def t_display_wr12(o):
                     p0 = _params(r)
                     try:
                         _call(r, "/api/display", {"name": "wr12", "val": 1 - v0})
-                        got = _get(r, "/api/display").get("wr12")
+                        got = _disp_read(r, "wr12", 1 - v0)
                         time.sleep(bench.DB_SETTLE_S + 0.5)
                         rows = _param_changed(p0, _params(r), 1 - v0)
                     finally:
                         _call(r, "/api/display", {"name": "wr12", "val": v0}, want=None)
-                    out.update(toggled=got, params_rows=rows[:3], back=_get(r, "/api/display").get("wr12"))
+                    out.update(toggled=got, params_rows=rows[:3], back=_disp_read(r, "wr12", v0))
                     if got != 1 - v0 or not rows or out["back"] != v0:
                         raise Refused(f"{n}: wr12 {v0} -> {got}, params {rows}, back {out['back']}")
                 else:
