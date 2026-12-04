@@ -1386,7 +1386,10 @@ def t_sdr_rtl(o):
                 if r.state.get("sdr") != 1:
                     raise Refused(f"{n}: no SDR on HOST (the state's sdr {r.state.get('sdr')})")
                 out["usb"] = _usb(r)
-                log = _sdr_log(r)
+                # the opening lines from the whole log: a daemon up for hours has them past any tail (the X6100's
+                # 489 lines after 4.5 h of Meteor and dsd-fme lines, 12-04)
+                log = oa.ssh(r, "grep -E 'the RTL open|RTL[0-9] of [0-9]' /tmp/rtlspec.log 2>/dev/null | tail -20; "
+                                "true", 20)
                 opened = re.findall(r"the RTL open, (R8\d\dD?T?\w*)", log)
                 place = re.findall(r"(RTL\d) of \d", log)
                 out.update(tuner=opened[-1] if opened else None, place=place[-1] if place else None)
@@ -1627,7 +1630,7 @@ def t_sdr_dmr_presets(o):
                     out[name] = _b_preset(o, n, r, name, hz)
                     if name == "DMR 70 CM":
                         p = oa.shot(o, r, "b dmr 70 cm")
-                        out["tuned_shown"] = "441.000" in oa.ocr(p, psm=11).replace(",", ".").replace(" ", "")
+                        out["tuned_shown"] = oa.b_tuned_shown(p, "441.000")
                         if not out["tuned_shown"]:
                             raise Refused(f"{n}: B on DMR 70 CM does not show 441.000")
             finally:

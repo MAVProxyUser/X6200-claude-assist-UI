@@ -2478,7 +2478,7 @@ def t_dmr_presets(o):
             out[name] = int(r.state.get("bhz") or 0)
             if name == "DMR 70 CM":
                 p = oa.shot(o, r, "b dmr 70 cm")
-                out["tuned_shown"] = "441.000" in oa.ocr(p, psm=11).replace(",", ".").replace(" ", "")
+                out["tuned_shown"] = oa.b_tuned_shown(p, "441.000")
                 if not out["tuned_shown"]:
                     raise Refused(f"{n}: B on DMR 70 CM does not show 441.000")
         return out

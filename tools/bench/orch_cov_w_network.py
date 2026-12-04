@@ -26,6 +26,7 @@ import math
 import os
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import ssl
@@ -704,6 +705,28 @@ def _wl_bench(o, r, mock, station):
             yield logs0
         finally:
             _qso_clean(r, logs0)
+
+
+def _wl_why(r, mock, t0):
+    """What the uploader did since t0, for a message that did not come: the stand-in's requests, the helper's last
+    result (wavelog.state), its queue, the conf's enabled and since (no key), the helpers running"""
+    with mock.lock:
+        hits = [(round(t - t0, 1), m, p.split("?")[0]) for t, m, p in mock.hits if t >= t0 - 30]
+    py = ("import json,os\n"
+          "def j(p):\n"
+          " try: return json.load(open(p))\n"
+          " except Exception as e: return repr(e)[:60]\n"
+          "st=j('/mnt/field/wavelog.state'); q=j('/mnt/field/wavelog.queue')\n"
+          "c=dict(l.strip().split('=',1) for l in open('/mnt/field/wavelog.conf') if '=' in l)\n"
+          "import time\n"
+          "print(json.dumps({'last': st.get('last') if isinstance(st, dict) else st, 'queue': len(q) if "
+          "isinstance(q, list) else q, 'enabled': c.get('enabled'), 'since_ago': int(time.time()) - "
+          "int(c.get('since') or 0), 'conf_keys': sorted(k for k in c if k != 'key')}))\n")
+    try:
+        state = oa.ssh(r, f"python3 -c {shlex.quote(py)} 2>&1 | tail -1; ps w | grep '[x]6100-wavelog' | wc -l")
+    except (Refused, OSError, subprocess.SubprocessError) as e:
+        state = repr(e)
+    return {"hits": hits[-8:], "radio": state.strip()[-400:]}
 
 
 def _wl_queue(r):
@@ -4086,7 +4109,10 @@ def t_wl_upload(o):
                 with _wl_bench(o, r, mock, "7"):
                     with o.step(f"{n}: Q9TST logged: uploaded within 15 s, its fields") as s:
                         t0 = _log_qso(r, "Q9TST|59|57|BENCH|")
-                        said = oa.wait_msg(r, t0, r"Wavelog: Q9TST uploaded", 20)
+                        try:
+                            said = oa.wait_msg(r, t0, r"Wavelog: Q9TST uploaded", 20)
+                        except Refused as e:
+                            raise Refused(f"{e}; the uploader: {_wl_why(r, mock, t0)}") from e
                         recs = [rec for _, sid, rec in mock.created if rec.get("CALL") == "Q9TST"]
                         out.update(said=said, sent=len(recs), fields=_rec_ok(recs[0], "Q9TST", own) if recs else None,
                                    mode=recs[0].get("MODE") if recs else None, profile=mock.created[0][1] if
@@ -4241,14 +4267,19 @@ def t_wl_owner(o):
     """With the owner's own Wavelog set up on the radio (read only: nothing logged, nothing sent): Test connection with
     the saved URL and key gives its version, Load station profiles lists at least one (neither said here)"""
     H.owner_gate("internet", "the owner's own Wavelog server, read only")
+    unset = []
+    for n, r in _both(o):
+        st, g = _web(r, "/api/wavelog")
+        if not isinstance(g, dict) or not g.get("url") or not g.get("key"):
+            unset.append(n)
+    if unset:   # the owner's server and key, which only the owner can enter
+        raise Refused(f"needs the owner's word: the owner's own Wavelog (URL and API key) saved on the radio's web "
+                      f"Wavelog page; none on {', '.join(unset)}")
     res = {}
     try:
         for n, r in _both(o):
             out = res[n] = {}
             with o.step(f"{n}: the saved Wavelog: its version and profiles") as s:
-                st, g = _web(r, "/api/wavelog")
-                if not isinstance(g, dict) or not g.get("url") or not g.get("key"):
-                    raise Refused(f"{n}: no Wavelog set up on the radio (its web Wavelog page)")
                 st1, v = _web(r, "/api/wavelog/test", "POST", {"url": "", "key": ""}, timeout=60)
                 st2, sl = _web(r, "/api/wavelog/stations", "POST", {"url": "", "key": ""}, timeout=60)
                 out.update(test=st1, version=bool(isinstance(v, dict) and v.get("version")),

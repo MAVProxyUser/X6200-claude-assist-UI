@@ -377,10 +377,22 @@ def ocr_has(text, *words):
 
 # What the screen's font is read as by OCR, wide (its slashed zero as 4, 6, 8 or @; 9 as S; 1 as I or 7), for words
 # whose place is fixed by their neighbours (2026-11-29: the cluster list's DP9A read DPSA, the column's 14006 kHz
-# 14446, the flights' 'updated 10:46:57' 16:46:57: three judges failed on working screens)
+# 14446, the flights' 'updated 10:46:57' 16:46:57: three judges failed on working screens; 12-04: Info's Baseband
+# 1.0.8 read 1.4.5)
 ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T", "2": "2Z", "3": "38", "4": "40A", "5": "5S6", "6": "6508G",
-              "7": "71T", "8": "8B036S", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
+              "7": "71T", "8": "8B0365S", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
               "G": "G6", "A": "A4"}         # A: the red status line's "not a stream" read "not 4 stream"
+
+
+B_TUNED_BOX = (208, 76, 396, 100)      # page B's TUNED box: '441.000 MHZ'
+
+
+def b_tuned_shown(path, mhz):
+    """Page B's picture shows mhz ('441.000'): on the whole screen as read, or in the TUNED box with the font's
+    look-alikes (the X6100's 441.000 read '441.444 MH2' there and '441.008.08' in the title, 12-04)"""
+    if mhz in ocr(path, psm=11).replace(",", ".").replace(" ", ""):
+        return True
+    return ocr_alike(ocr(path, box=B_TUNED_BOX, psm=7), f"{mhz} MHZ")
 
 
 def ocr_alike(text, word):

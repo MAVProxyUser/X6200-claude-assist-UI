@@ -1360,6 +1360,12 @@ def _qfreq_label(r):
     return oa.flat(oa.fkeys(r)[0][int(k[1]) - 1]) if k else ""
 
 
+def _qfreq_label_hz(lbl):
+    """The Hz of the Freq button's 'Freq 10.140050'"""
+    m = re.search(r"(\d+\.\d{6})", lbl or "")
+    return int(round(float(m.group(1)) * 1e6)) if m else None
+
+
 def t_qrss3_freq(o):
     """MSG > CW page 3's Freq on each radio in turn (30 m, 10.140 CW): pressed, 'knob mfk 2' moves 30 m's QRSS
     frequency 20 Hz (the button's MHz and the stored cw_qrss_30m_hz), 80 m's untouched; the GUI restarted (planned):
@@ -1386,6 +1392,8 @@ def t_qrss3_freq(o):
                 with o.step(f"{n}: Freq pressed, the MFK two clicks: 30 m's QRSS frequency +20 Hz") as st:
                     time.sleep(bench.DB_SETTLE_S)
                     hz1, hz80b = _qrss_hz(r), _qrss_hz(r, "80m")
+                    if hz0 is None:     # never changed: not stored, the button shows the default (10.140050)
+                        hz0 = _qfreq_label_hz(lbl0)
                     out.update(before=(hz0, lbl0), after=(hz1, lbl1), m80=(hz80, hz80b))
                     if hz0 is None or hz1 is None or hz1 - hz0 != 20:
                         raise Refused(f"{n}: cw_qrss_30m_hz {hz0} -> {hz1} after two MFK clicks (+20 wanted; the "
@@ -1715,7 +1723,9 @@ def t_tx_settings_base(o):
                     info = _settings_tab(o, r, "Info", "settings info", walks=2)
                     key = ver.split()[0] if ver else ""          # "V1.1.9", "1.0.8"
                     out["info"] = info[:160]
-                    if not ver or not oa.ocr_has(info, "Baseband") or not oa.ocr_has(info, key):
+                    # the font's look-alikes, anchored on the row's name: the X6200's 1.0.8 read '1.4.5' (12-04)
+                    if not ver or not oa.ocr_has(info, "Baseband") or not (
+                            oa.ocr_has(info, key) or oa.ocr_alike(info, f"Baseband {key.lstrip('Vv')}")):
                         raise Refused(f"{n}: Info reads no Baseband {key!r} ({info[:140]!r})")
                     st.confirm(key)
             finally:
