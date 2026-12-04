@@ -3041,7 +3041,7 @@ def t_charger(o):
                 _charger_walk(o, r, start, _int(_param(r, "charger") or "1", 1))
                 _classic(r)
                 with ws._no_icon_menus(r):
-                    ws._group_page(r, "APP", "APP 4:4")
+                    ws._group_page(r, "APP", "APP 4:")          # User keys' page (button_bar.cpp), of 6 now
                     ws._press_key_of(r, r"^User")
                     t0 = time.time()
                     ws._press_key_of(r, r"^Charger")
