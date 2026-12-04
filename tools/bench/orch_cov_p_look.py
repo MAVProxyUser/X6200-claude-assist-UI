@@ -954,10 +954,14 @@ def _convert_mp4(r, name):
         if not page.evaluate("h264()"):
             # the bench's Chromium has WebCodecs but no H.264 encoder (none other on this computer, 12-04): the page
             # must not offer what it cannot do. -1: offered nothing, said why
-            page.wait_for_timeout(1500)
-            card = page.evaluate("(n) => { const c = [...document.querySelectorAll('div.card')]"
-                                 ".find(e => e.innerText && e.innerText.includes(n));"
-                                 " return c ? c.innerText : ''; }", name)
+            # the card comes once the page has fetched its list; its button goes once h264() answers
+            js = ("(n) => { const c = [...document.querySelectorAll('div.card')].find(e => e.innerText && "
+                  "e.innerText.includes(n)); return c ? c.innerText : ''; }")
+            try:
+                page.wait_for_function(f"(n) => ({js})(n).includes('cannot encode H.264')", arg=name, timeout=20000)
+            except Exception:  # noqa: BLE001  (judged below on what the card reads)
+                pass
+            card = page.evaluate(js, name)
             if "Convert to MP4" in card or "cannot encode H.264" not in card:
                 raise Refused(f"{r.name}: no H.264 encoder in this browser, the Gallery's card reads {card[:160]!r}")
             return -1
