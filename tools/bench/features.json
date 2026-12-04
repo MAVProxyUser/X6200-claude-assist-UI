@@ -17099,15 +17099,15 @@
   "manual_ref": "#### The new font did not change anything"
  },
  {
-  "id": "gallery-convert-on-radio",
+  "id": "gallery-mp4-convert",
   "area": "web",
-  "feature": "Gallery MP4 conversion needs the HTTPS page, or 'Convert on radio'",
+  "feature": "Gallery MP4 conversion in the browser: on the HTTPS page, where the browser can encode H.264",
   "radios": [
    "x6100",
    "x6200"
   ],
   "needs": "none",
-  "how_to_confirm": "HTTPS Gallery page in a headless browser converts a recording; 'Convert on radio' produces an MP4 in screenrec/",
+  "how_to_confirm": "HTTPS Gallery page converts a recording where the browser encodes H.264, else shows no Convert and says why; the HTTP page links to HTTPS",
   "suite_has": null,
   "manual_ref": "#### The MP4 conversion does not work in the Gallery"
  },

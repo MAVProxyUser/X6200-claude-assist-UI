@@ -3675,9 +3675,10 @@ def _avi(path, frames=16, fps=8, w=320, h=240, rate=8000):
 
 def t_gallery(o):
     """On each radio's Gallery: a screen recording (one of its own, else a small one the test puts in /mnt/screenrec and
-    takes away) converted to MP4 in the browser on the https page (headless Chromium: the download an MP4, 'Converted
-    NAME'); on the http page the conversion offered only through the https link. 'Convert on radio' (an MP4 made on
-    the radio into screenrec/) is looked for on the page"""
+    takes away) converted to MP4 in the browser on the https page (the download an MP4, 'Converted NAME') where the
+    browser can encode H.264; where it cannot (the bench's headless Chromium, 12-04) the card offers no Convert and
+    says why. On the http page the conversion is offered only through the https link. The radio converts nothing
+    itself: its ffmpeg has no encoders (the manual's 'Convert on radio' never existed, corrected 12-04)"""
     import orch_cable as oc
     res = {}
     try:
@@ -3702,22 +3703,31 @@ def t_gallery(o):
                         _wait_page(page, "the recording's card", f"[...document.querySelectorAll('#items .card.item')]"
                                    f".some(c => c.innerText.includes({json.dumps(name)}))", 20)
                         btn = card.locator("button.primary", has_text="Convert to MP4")
-                        if not btn.count():
-                            raise Refused(f"{n}: no 'Convert to MP4' on the https Gallery's {name}")
-                        try:
-                            with page.expect_download(timeout=240000) as dl:
-                                btn.first.click()
-                            path = dl.value.path()
-                            head = open(path, "rb").read(12) if path else b""
-                        except Exception:  # noqa: BLE001  (no download: the page says why)
-                            head = b""
-                        said = _text(page, "#status_gallery")
-                        note = _text(page, "#items .card.item .note")
-                        radio_btn = page.locator("button", has_text="Convert on radio").count()
-                    out.update(mp4=head[4:8] == b"ftyp", said=said[:80], note=note[:120], convert_on_radio=radio_btn)
-                    if not out["mp4"]:
-                        raise Refused(f"{n}: no MP4 from the browser's conversion ({said!r} {note!r})")
-                    s.confirm(f"MP4; {said!r}")
+                        if page.evaluate("async () => typeof h264 === 'function' && !(await h264())"):
+                            # the page asks the browser once, then takes the button away: a moment to say so
+                            page.wait_for_timeout(1500)
+                            text = card.first.inner_text() if card.count() else ""
+                            out.update(mp4="no H.264 encoder in this browser", card=text[:160])
+                            if btn.count() or "cannot encode H.264" not in text:
+                                raise Refused(f"{n}: no H.264 encoder in this browser, yet the https Gallery's "
+                                              f"{name} reads {text[:160]!r}")
+                            s.confirm("this browser cannot encode H.264: no Convert, and the card says so")
+                        else:
+                            if not btn.count():
+                                raise Refused(f"{n}: no 'Convert to MP4' on the https Gallery's {name}")
+                            try:
+                                with page.expect_download(timeout=240000) as dl:
+                                    btn.first.click()
+                                path = dl.value.path()
+                                head = open(path, "rb").read(12) if path else b""
+                            except Exception:  # noqa: BLE001  (no download: the page says why)
+                                head = b""
+                            said = _text(page, "#status_gallery")
+                            note = _text(page, "#items .card.item .note")
+                            out.update(mp4=head[4:8] == b"ftyp", said=said[:80], note=note[:120])
+                            if not out["mp4"]:
+                                raise Refused(f"{n}: no MP4 from the browser's conversion ({said!r} {note!r})")
+                            s.confirm(f"MP4; {said!r}")
                 with o.step(f"{n}: the http Gallery offers the https page instead") as s:
                     with _page(r, "/gallery#screenrec", token=False, mic=False) as (page, ctx):
                         time.sleep(2.0)
@@ -3730,10 +3740,7 @@ def t_gallery(o):
             finally:
                 if made:
                     oa.ssh(r, f"rm -f /mnt/screenrec/{made}; true")
-        if not all(x.get("convert_on_radio") for x in res.values()):
-            return False, ("needs a GUI hook: the Gallery's 'Convert on radio' (an MP4 made on the radio into "
-                           f"screenrec/): not on the page; the browser's conversion works: {res}"), res
-        return True, f"the Gallery's MP4 conversion on both: {res}", res
+        return True, f"the Gallery's MP4 conversion on both, as far as this browser can: {res}", res
     except (Refused, subprocess.SubprocessError, OSError) as e:
         return False, str(e), res
     except Exception as e:  # noqa: BLE001
@@ -4298,7 +4305,7 @@ COVERS = {
     "web-ft8-order x6100>x6200": ([], ["ft8-list-order"]),
     "web-ft8-order x6200>x6100": ([], ["ft8-list-order"]),
     "web-screen-keys": (["screen-keyboard"], []),
-    "web-gallery-mp4": (["gallery-convert-on-radio"], []),
+    "web-gallery-mp4": (["gallery-mp4-convert"], []),
     "web-backup-wifi": (["web-backup-wifi-restore"], []),
     "web-smartcw": (["web-smartcw-link"], []),
     "web-ptt-mute x6100>x6200": (["ptt-option-headset-mute"], []),
@@ -4399,8 +4406,8 @@ def tests(Test, A, B):
                    "the listener's decodes of two CQs", t_web_ft8_order, 150),
         Test("web-screen-keys", "both RX (the keys' commands swallowed)", "the Screen page's keyboard: F keys, knobs, "
              "volume, MFK, PTT; none in the picture list or on a Tab-reached button", t_screen_keys, 60),
-        Test("web-gallery-mp4", "both RX", "the https Gallery converts a screen recording to MP4 in the browser; "
-             "'Convert on radio' looked for", t_gallery, 400),
+        Test("web-gallery-mp4", "both RX", "the https Gallery converts a screen recording to MP4 in a browser that "
+             "encodes H.264, offers no Convert (and says why) in one that cannot; http points to https", t_gallery, 400),
         Test("web-backup-wifi", "both RX (the owner there)", "each radio's own WiFi part restored: still reachable, "
              "one profile per SSID (owner)", t_backup_wifi, 120),
         Test("web-smartcw", "both RX (the owner plugs it)", "SmartCW in the web menu and on port 8073 while plugged "

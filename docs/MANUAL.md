@@ -10154,8 +10154,11 @@ made anew at the next start, and the browser asks once more. While the clock
 is not set (a date before 2026: no network or GPS yet, a clock chip that lost
 its time) the certificate is left as it is, and checked again once the clock
 is set. In-browser MP4 conversion in the
-Gallery only works on the HTTPS page (WebCodecs needs a secure context);
-"Convert on radio" works on both.
+Gallery only works on the HTTPS page (WebCodecs needs a secure context), in a
+browser that can encode H.264; where it cannot, the recording's card offers no
+Convert and says so. The radio does not convert recordings itself (its ffmpeg
+has no encoders); up to v0.3.12.49 this paragraph named a "Convert on radio"
+the Gallery never had.
 
 Server options: `--host`, `--port`, `--https-port` (0 = off), `--cert-dir`,
 `--db`, `--cluster-conf`, `--tci-conf`, `--channels-file`,
@@ -13145,7 +13148,10 @@ change again; a restart of the radio reads the file anew.
 #### The MP4 conversion does not work in the Gallery
 
 Open the web configurator on HTTPS (`https://<radio IP>/`) and accept the
-certificate once, or use "Convert on radio".
+certificate once. If the recording's card then says the browser cannot encode
+H.264 (some Chromium builds and Linux browsers ship without the encoder),
+download the AVI and convert it in another browser (Chrome, Edge or Safari) or
+on a computer, for example `ffmpeg -i screen.avi screen.mp4`.
 
 #### A Bluetooth headset gives no audio for the microphone
 

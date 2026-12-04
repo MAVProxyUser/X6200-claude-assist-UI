@@ -125,7 +125,7 @@ GUI hooks the writers asked for (none required): `focus?` (the MFK's focused row
 column), `rxwav PATH` (a WAV as an app's receiver audio: Time Signal, NAVTEX, DSC), `cfg? rade_state`, the iradio
 player's state, the main screen's CW line / MFK control, legacy params in `cfg` (font, theme, language, spmode...).
 Found while writing: CI-V `11` reads the attenuator as att x 0x20 but a write stores the raw byte (Icom's `11 20`
-sets 32: a bug, civ-split-step-att fails on it); the Gallery has no "Convert on radio"; the cluster alert's beep
+sets 32: a bug, civ-split-step-att fails on it); the Gallery has no "Convert on radio" (the manual's claim, corrected 12-04: the radio's ffmpeg has no encoders); the cluster alert's beep
 sounds nothing; JTTY/zello logs miss what the features say.
 The five fails of 11-28: cwtrainer-learn PASSES (judged by what the trainer heard: cfg? cwt_heard, cwt_hint, new
 in the GUI); cwtrainer-calls: the X6100's factory keying misheard 4 calls of 4 at 20 WPM (SV8NNV as SVZNNV), now
