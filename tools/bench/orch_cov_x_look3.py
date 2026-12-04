@@ -1453,11 +1453,21 @@ def _display_row(o, r, options, most=12):
     raise Refused(f"{r.name}: no dropdown of {options} met walking up Settings > Display (saw {seen})")
 
 
-def _dd_pick(r, now, want, settle=1.5):
-    """The focused dropdown (showing option now) opened by the MFK's press, turned to want, chosen by the press"""
+def _dd_pick(r, now, want, settle=1.5, options=None):
+    """The focused dropdown (showing option now) opened by the MFK's press, turned to want, chosen by the press. With
+    options: a detent at a time until focus? names the lit one (an open dropdown's lit option, from 11-29), then the
+    press: a turn of two in one went one on 12-04 (Sony Sketch wanted, Roboto chosen)"""
     ws = _ws()
     oa.press(r, "MFK", ws.SET, rest=0.8)
-    if want != now:
+    if want != now and options:
+        step = 1 if want > now else -1
+        for _ in range(2 * len(options)):
+            lit = str(oa.focus(r).get("text") or "").strip()
+            if lit == options[want]:
+                break
+            oa.turn(r, "mfk", step if lit not in options else (1 if options.index(lit) < want else -1), ws.SET,
+                    rest=0.5)
+    elif want != now:
         oa.turn(r, "mfk", want - now, ws.SET, rest=0.6)
     oa.press(r, "MFK", ws.SET, rest=settle)
 
@@ -1468,7 +1478,7 @@ def _font_by_settings(o, r, want):
     ws = _ws()
     now = _display_row(o, r, FONTS)
     t0 = time.time()
-    _dd_pick(r, now, want, settle=2.5)
+    _dd_pick(r, now, want, settle=2.5, options=FONTS)
     said = oa.msgs_since(r, t0)
     ws._settings_close(r)
     time.sleep(1.0)
