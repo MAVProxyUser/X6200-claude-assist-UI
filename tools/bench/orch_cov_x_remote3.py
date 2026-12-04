@@ -297,8 +297,23 @@ def _ntpd(r):
     return int(m.group(1)) if m else -1
 
 
-RTC_PY = ("import glob,time\nfor p in sorted(glob.glob('/sys/class/rtc/rtc*/since_epoch')):\n"
-          " print(p.split('/')[4], int(open(p).read()) - time.time())\n")
+# each clock chip read by its device's RTC_RD_TIME (UTC, whole seconds; an open while x6100-rtc has it gets EBUSY: tried
+# again): the radios' kernels have no sysfs since_epoch (only 'dev' under /sys/class/rtc/rtcN), read there it was {}
+# and 'the RTC not set with it' (12-04)
+RTC_PY = ("import glob,time,fcntl,struct,calendar,os\n"
+          "for p in sorted(glob.glob('/dev/rtc[0-9]*')):\n"
+          " for k in range(5):\n"
+          "  try:\n"
+          "   fd=os.open(p,os.O_RDONLY)\n"
+          "   try:\n"
+          "    b=fcntl.ioctl(fd,0x80247009,bytes(36))\n"
+          "   finally:\n"
+          "    os.close(fd)\n"
+          "   s,mi,h,d,mo,y=struct.unpack('9i',b)[:6]\n"
+          "   print(p.split('/')[-1], calendar.timegm((y+1900,mo+1,d,h,mi,s))-time.time())\n"
+          "   break\n"
+          "  except OSError:\n"
+          "   time.sleep(0.2)\n")
 
 
 def _rtc_off(r):
