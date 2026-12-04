@@ -119,9 +119,10 @@ def _wait(r, what, pred, secs):
     r.wait(what, lambda: pred(r.state), secs)
 
 
-def _st(c, secs=6.0):
-    """The next 'state {...}' line of the raw client c, parsed (Refused when none)"""
-    t = nw._until(c, lambda x: x.startswith("state {"), secs)
+def _st(c, secs=6.0, before=None):
+    """The next 'state {...}' line of the raw client c, parsed (Refused when none); before: a list given the lines
+    that came first"""
+    t = nw._until(c, lambda x: (before.append(x) if before is not None else None) or x.startswith("state {"), secs)
     if not t:
         raise Refused(f"no state line in {secs:.0f} s on a panel connection")
     return json.loads(t[6:])
@@ -130,12 +131,14 @@ def _st(c, secs=6.0):
 @contextlib.contextmanager
 def _panel(r, kind="rx", headers=None):
     """A new connection to r's remote with the bench's kind session's key, 'panel 1' sent: (it, its role, its first
-    state); closed after"""
+    state); closed after. c.pre: the lines before that state (the hello's 'bands [...]' can come first: the wait for
+    the state threw it away, 12-04)"""
     c = nw._raw(r.host, _tok(r, kind) if kind else None, headers=headers)
     try:
         role = nw._role(c) if kind else None
         c.send("panel 1")
-        st = _st(c)
+        c.pre = []
+        st = _st(c, before=c.pre)
         yield c, role, st
     finally:
         c.close()
@@ -437,7 +440,7 @@ ZOOMS = (1, 2, 4, 8)
 def _hello_lists(r):
     """'bands [...]' and 'modes N' as the panel hello gives them to a new client"""
     with _panel(r) as (c, _, _):
-        got = nw._texts(c, 2.5)
+        got = c.pre + nw._texts(c, 2.5)
     bands = next((json.loads(t[6:]) for t in got if t.startswith("bands [")), None)
     modes = next((int(t.split()[1]) for t in got if t.startswith("modes ")), None)
     if bands is None:
