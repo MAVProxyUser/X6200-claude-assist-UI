@@ -3165,8 +3165,16 @@ def t_cw_keyer(o):
                     st.confirm(str(out["tone"]))
                 with o.step(f"{n}: Volume on the MFK to its top ({KEY_VOL_MAX[n]})") as st:
                     _key_btn(r, "KEY 1:2", r"^Volume")
-                    _mfk(r, 80)
-                    top = int(oa.cfg(r, "key_vol"))
+                    # ten detents at a time until it stops: one turn of 80 lost detents on the way (60 of 63, 12-04;
+                    # a knob turned by hand sends them one by one)
+                    top, still = int(oa.cfg(r, "key_vol")), 0
+                    for _ in range(12):
+                        _mfk(r, 10)
+                        now = int(oa.cfg(r, "key_vol"))
+                        still = still + 1 if now == top else 0
+                        top = now
+                        if top >= KEY_VOL_MAX[n] or still >= 2:
+                            break
                     lbl = _label_of(_fk(r), r"^Volume")
                     out["volume"] = (top, lbl)
                     if top != KEY_VOL_MAX[n] or str(top) not in lbl:
