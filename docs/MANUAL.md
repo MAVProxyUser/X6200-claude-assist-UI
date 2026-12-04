@@ -2274,7 +2274,9 @@ The other digital voice modes are found the same way, in any narrow FM channel B
 (Yaesu System Fusion), X2-TDMA, and NXDN at both its rates (NXDN48, 6.25 kHz; NXDN96, 12.5 kHz). DMR stays the
 daemon's own. Three of dsd-fme run, each fed the same channel: one for the first five, one for each NXDN rate (no one
 mode of it hears them all). NXDN's sync is short and turns up in FM's noise, so an NXDN channel counts as digital only
-once a call is decoded (who to whom, through its codes).
+once a call is decoded (who to whom, through its codes) the same twice: dsd-fme says a call each second while it goes
+on, and noise gave a lone header now and then, so a call is marked about a second after it starts (up to v0.3.12.49
+one decoded header was enough, and FM noise was now and then marked NXDN).
 
 - **Who talks**: B's line says `P25 453.250` (or `D-STAR`, `YSF`...), then the call: `TG 1234 FROM 5678901 NAC 293
   TALKING`, `TO CQCQCQ FROM N0CALL /ID51 "HELLO FROM DUBLIN" TALKING` (D-STAR's text message in quotes, once it has

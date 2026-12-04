@@ -57,6 +57,8 @@ typedef struct {
     atomic_uint     sync_ms, sync2_ms, sync3_ms;    /* the last three syncs (or calls) it said */
     char            proto[16], call[2][160], text[2][48], seen[2][48], logged[2][64];
     uint32_t        call_ms[2];
+    char            heard[64];      /* calls_only: the who-to-whom of the call last decoded while not active, and when */
+    uint32_t        heard_ms;
 } kid_t;
 
 static kid_t kids[] = {
@@ -360,6 +362,24 @@ static void line(kid_t *k, char *l) {
         pretty(l + 5, c, sizeof(c));
         if (!strncmp(k->call[s], "TG ", 3) && !strncmp(c, "TO ", 3) && !strcmp(k->call[s] + 3, c + 3))
             memcpy(c, "TG", 2);         /* a group call said without its "Group" (some of its reports): still one */
+        if (k->calls_only && !kid_active(k)) {
+            /* NXDN: a call decoded once is not yet one. FM's noise gave a header now and then (2026-12-04, 146.520 on
+             * the X6200: "TG 777 FROM 777 RAN 7" once, and one with no one in it), never the same twice; dsd-fme says a
+             * call again each second while it goes on. So it starts when its who-to-whom comes again within 2.5 s */
+            size_t w = 0;
+
+            for (int j = 0; j < 4 && c[w]; j++) w += strcspn(c + w, " "), w += c[w] == ' ';
+            while (w && c[w - 1] == ' ') w--;
+            bool again = w >= 4 && k->heard_ms && t - k->heard_ms < 2500 && strlen(k->heard) == w &&
+                         !strncmp(k->heard, c, w);
+
+            snprintf(k->heard, sizeof(k->heard), "%.*s", (int)(w < sizeof(k->heard) ? w : sizeof(k->heard) - 1), c);
+            k->heard_ms = t;
+            if (!again) {
+                if (tracing()) fprintf(stderr, "dsdtrace %u %s call once: %s\n", t, k->mode, c);
+                return;
+            }
+        }
         k->call_ms[s] = t;
         synced(k, t, true);
         show_if_active(k);
@@ -448,6 +468,7 @@ static void ended(kid_t *k) {
     k->st = -1;
     atomic_store(&k->sync_ms, 0);
     atomic_store(&k->sync2_ms, 0);
+    k->heard_ms = 0;
 }
 
 /* A dsd-fme told to go, waited for 2 s, then killed: waited for without end (and its input still open), one blocked
