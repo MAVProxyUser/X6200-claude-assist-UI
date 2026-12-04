@@ -46,7 +46,9 @@ STATUS_BOX = (0, 0, 800, 38)        # the status row
 STRIP_BOX = (0, 150, 800, 175)      # the band plan strip under the dial
 WF_BOX = (0, 175, 800, 400)         # the waterfall
 SCALE_BOX = (0, 118, 800, 175)      # the frequency scale and the band plan strip: both follow the waterfall's span
-POWER_BOX = (540, 0, 800, 64)       # the clock and the power row at the top right
+# the power row under the clock at the top right ("98% 0h11 41C"): the clock's big digits in the box spoiled its read
+# (nothing read, 12-04)
+POWER_BOX = (630, 34, 798, 64)
 TIMESIG = 132                       # ACTION_APP_TIMESIG
 FIELD_ACTION = 118                  # ACTION_APP_FIELD
 BANDS_ACTION = 119                  # ACTION_APP_BANDS
