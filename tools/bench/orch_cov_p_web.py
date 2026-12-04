@@ -3381,14 +3381,20 @@ def t_flights_page(o):
                     page.reload(wait_until="domcontentloaded")
                     _until(f"{n}: the page's first ask", lambda: asks or None, 20)
                     first = len(asks)
+                    # its next time runs from the first ANSWER (adsb.lol 60 s, airplanes.live 20 s, an error 60 s), and
+                    # the answer can take up to 45 s: hidden till that time has passed, so seen again it is due
+                    _until(f"{n}: the page's first answer", lambda: page.evaluate("!fl.busy && fl.next > 0") or None, 60)
+                    due = page.evaluate("(fl.next - Date.now()) / 1000")
+                    if due > 120:
+                        raise Refused(f"{n}: the page's next ask {due:.0f} s away")
                     _hide(page, True)
                     t1 = time.time()
-                    time.sleep(75)
+                    time.sleep(max(due, 0) + 8)
                     hidden = len([t for t in asks if t > t1 + 1])
                     _hide(page, False)
                     t2 = time.time()
-                    _until(f"{n}: an ask when seen again", lambda: [t for t in asks if t >= t2] or None, 15)
-                out["asks"] = {"first": first, "while_hidden": hidden, "seen_again": True}
+                    _until(f"{n}: an ask when seen again", lambda: [t for t in asks if t >= t2] or None, 10)
+                out["asks"] = {"first": first, "hidden_s": round(t2 - t1), "while_hidden": hidden, "seen_again": True}
                 if hidden:
                     raise Refused(f"{n}: {hidden} asks while the page was hidden")
                 s.confirm(str(out["asks"]))
