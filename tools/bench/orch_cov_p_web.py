@@ -2603,9 +2603,10 @@ DF_METHODS = ("MUSIC", "BARTLETT", "CAPON", "MEM", "TNA", "ROOT-MUSIC")     # ap
 
 
 def _f3_method(r):
-    """Page I's F3 as the remote's fkeys? gives it ('METHOD\\nMUSIC'): the method's name"""
-    t = oa.fkeys(r)[0][2]
-    return t.split("\n", 1)[1].strip().upper() if "\n" in t else t.strip().upper()
+    """Page I's F3 as the remote's fkeys? gives it ('METHOD MUSIC' on one line, 'METHOD\\nMUSIC' before 12-04): the
+    method's name"""
+    t = " ".join(oa.fkeys(r)[0][2].split()).upper()
+    return t[len("METHOD "):] if t.startswith("METHOD ") else t
 
 
 def t_df_page(o):
@@ -2721,6 +2722,9 @@ def t_df_tune_ui(o):
                         page.click("#auto button[data-v='0']")
                         _until(f"{n}: AUTO off", lambda: nw._df_cfg(r).get("auto") == 0 or None, 6)
                         t1 = nw._df_cfg(r).get("target")
+                        # in view first: at 1280x900 the spectrum is drawn at y 1359, and a mouse click off the
+                        # window reaches nothing (12-04)
+                        page.locator("#spec").scroll_into_view_if_needed()
                         box = page.locator("#spec").bounding_box()
                         page.mouse.click(box["x"] + box["width"] * 0.3, box["y"] + box["height"] / 2)
                         clicked = _until(f"{n}: tuned by a click on the spectrum", lambda: (lambda t: t if t and t != t1
