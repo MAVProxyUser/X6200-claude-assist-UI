@@ -1888,12 +1888,21 @@ def _mfk_pick(o, r, word):
     import suite_cover_b as cb
     cb.ctap(r, "MFK", gap=0.6)
     try:
-        for k in range(12):
-            if oa.squash(word) in _knob_lines(o, r, f"mfk choosing {word} {k}"):
-                return k
+        seen = []
+        for k in range(24):
+            # the remote's cfg? mfk_ctrl ("Name: value (edit|choose)", from 11-29); the knob line's OCR on a GUI
+            # without it (the line is drawn dim over the scale: 'never named AGC' on both, 12-04)
+            try:
+                now = str(oa.cfg(r, "mfk_ctrl"))
+                seen.append(now.split(":")[0])
+                if now.split(":")[0].strip().lower() == word.lower():
+                    return k
+            except Refused:
+                if oa.squash(word) in _knob_lines(o, r, f"mfk choosing {word} {k}"):
+                    return k
             r.send("knob mfk 1")
             time.sleep(0.6)
-        raise Refused(f"{r.name}: the MFK's knob line never named {word}")
+        raise Refused(f"{r.name}: the MFK's controls never named {word} (saw {list(dict.fromkeys(seen))})")
     finally:
         cb.ctap(r, "MFK", gap=0.8)
 
