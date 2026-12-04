@@ -376,7 +376,7 @@ def ocr_has(text, *words):
 # whose place is fixed by their neighbours (2026-11-29: the cluster list's DP9A read DPSA, the column's 14006 kHz
 # 14446, the flights' 'updated 10:46:57' 16:46:57: three judges failed on working screens)
 ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T", "2": "2Z", "3": "38", "4": "40A", "5": "5S6", "6": "6508G",
-              "7": "71T", "8": "8B036", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
+              "7": "71T", "8": "8B036S", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
               "G": "G6", "A": "A4"}         # A: the red status line's "not a stream" read "not 4 stream"
 
 
