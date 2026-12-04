@@ -2734,14 +2734,26 @@ def t_status_dx(o):
             with oa.file_kept(r, "/mnt/cluster.conf"):
                 _classic(r)
                 with o.step(f"{n}: on the bench's cluster: the DX icon in colour, the spots") as s:
+                    # room for the bench's two: the list takes 16 (CLUSTER_MAX_SERVERS) and the defaults are 15 now;
+                    # the last ones not in use taken out (cluster.conf is put back after)
+                    st, conf = oa.http_json(r, "/api/cluster")
+                    srv = conf.get("servers", []) if isinstance(conf, dict) else []
+                    for i in range(len(srv) - 1, -1, -1):
+                        if len(srv) <= 14:
+                            break
+                        if (srv[i].get("host"), srv[i].get("port")) != (conf.get("host"), conf.get("port")):
+                            oa.http_json(r, f"/api/cluster/servers/{i}", "DELETE")
+                            del srv[i]
+                    added = []
                     for host, port in ((me, fake.port), (me, dead_port)):
-                        oa.http_json(r, "/api/cluster/servers", "POST", {"name": f"bench{port}", "host": host,
-                                                                         "port": port})
+                        added.append(oa.http_json(r, "/api/cluster/servers", "POST", {"name": f"bench{port}",
+                                                                                      "host": host, "port": port}))
                     st, conf = oa.http_json(r, "/api/cluster")
                     idx = {x.get("port"): i for i, x in enumerate(conf.get("servers", []) if isinstance(conf, dict)
                                                                     else [])}
                     if fake.port not in idx or dead_port not in idx:
-                        raise Refused(f"{n}: the bench's servers not added ({st})")
+                        raise Refused(f"{n}: the bench's servers not added ({[a[0] for a in added]}: "
+                                      f"{[str(a[1])[:80] for a in added]})")
                     oa.http_json(r, f"/api/cluster/use/{idx[fake.port]}", "POST", {})
                     oa.http_json(r, "/api/cluster/link", "POST", {"enabled": True, "login": ""})
                     t0 = time.time()
