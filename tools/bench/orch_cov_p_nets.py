@@ -637,12 +637,17 @@ def _call_like(word, call, least=0.75):
     return len(a) >= 3 and difflib.SequenceMatcher(None, a, b).ratio() >= least
 
 
-def _match_rows(rows, spots, least=0.75):
-    """[(row index, its spot)]: each OCR row matched to the spot whose call it reads like best (one row a spot)"""
+APP_CALL_X = 310         # the Cluster app's call column ends here (landscape px): the spotter's call is right of it
+
+
+def _match_rows(rows, spots, least=0.75, xmax=None):
+    """[(row index, its spot)]: each OCR row matched to the spot whose call it reads like best (one row a spot);
+    xmax: only the words starting left of it (the app's call column: 12-04, one row matched by its spotter's call,
+    the call of a spot of its own 55 kHz up, and the order read wrong)"""
     import difflib
     out, used = [], set()
     for i, x in enumerate(rows):
-        words = [_cfold(w.rstrip("*")) for w, _ in x["words"]]
+        words = [_cfold(w.rstrip("*")) for w, b in x["words"] if xmax is None or b[0] < xmax]
         best, score = None, 0.0
         for k, sp in enumerate(spots):
             c = _cfold(sp["c"])
@@ -728,7 +733,7 @@ def t_cl_band_list(o):
                 p = oa.shot(o, r, label)
                 rows, vfo = _list_view(p)
                 L = [x for x in wi.spots(r) if wi.band_of(x["f"]) == band]
-                matched = _match_rows(rows, L)                  # by the call (OCR's digits are no frequency to trust)
+                matched = _match_rows(rows, L, xmax=APP_CALL_X)     # by the call (OCR's digits: no frequency to trust)
                 hz = [(i, sp["f"]) for i, sp in matched]
                 if vfo is None or len(hz) < 3:
                     raise Refused(f"{n}: the list read: VFO row {vfo}, {len(hz)} rows matched to spots "
@@ -1841,7 +1846,7 @@ def t_settings_cluster_view(o):
                     p = oa.shot(o, r, "cluster newest first")
                     rows_, _ = _list_view(p)
                     L = sorted([x for x in wi.spots(r) if wi.band_of(x["f"]) == band], key=lambda x: x["a"])
-                    matched = _match_rows(rows_, L)
+                    matched = _match_rows(rows_, L, xmax=APP_CALL_X)
                     if not matched or matched[0][1]["a"] > L[0]["a"] + 1:
                         raise Refused(f"{n}: Newest first: the top rows {[(sp['c'], sp['a']) for _, sp in matched][:3]}, "
                                       f"the newest {[(x['c'], x['a']) for x in L[:3]]}")
