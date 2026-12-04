@@ -437,6 +437,20 @@ def _msg_any(r, t0, pattern):
     return next((m for m in oa.msgs_since(r, t0) if rx.search(m)), None)
 
 
+def _knob_said(r, t0, pattern):
+    """A knob's value as it is shown: on the knob line with Knob info on (cfg? mfk_ctrl, "Name: value (edit)"), on the
+    message line only with the knob lines hidden (mfk_control.cpp mfk_update): the knob line read first, then the
+    messages since t0. Asked for in the messages alone, 'ATU: On' with Knob info on was 'said None' (12-04)"""
+    rx = re.compile(pattern, re.I)
+    try:
+        line = str(oa.cfg(r, "mfk_ctrl"))
+        if rx.search(line):
+            return line
+    except Refused:
+        pass
+    return _msg_any(r, t0, pattern)
+
+
 def _msg_after(r, t0, pattern, secs):
     try:
         return oa.wait_msg(r, t0, pattern, secs)
@@ -1046,8 +1060,9 @@ def t_knob_atu_step(o):
     """On a knob: the third wave's whole of it. scr-knob-agc-step first (AGC on the MFK stopping at Auto and Off, PRE
     and ATT switching and back, DFL's Step stopping at Tuning steps' ends); then on each radio's classic screen at once,
     ATU and Step bound to the MFK themselves (encoder_bind, Knob info on): ATU a detent: the tuner switched (its word
-    'ATU: On/Off' said, nothing tuned, nothing keyed), a detent again: back; Step (CTRL_STEP) +12 stops at the top of
-    Tuning steps, -12 at the bottom, 'Freq step' said. The binds, the ATU, the step as found, the MFK on Spectrum Zoom"""
+    'ATU: On/Off' on the knob line, cfg? mfk_ctrl: with Knob info on the message line is not used; nothing tuned,
+    nothing keyed), a detent again: back; Step (CTRL_STEP) +12 stops at the top of Tuning steps, -12 at the bottom,
+    'Step: ...' on the knob line. The binds, the ATU, the step as found, the MFK on Spectrum Zoom"""
     ws = _ws()
     res = {}
     try:
@@ -1076,7 +1091,7 @@ def t_knob_atu_step(o):
                     r.send("knob mfk 1")
                     time.sleep(1.0)
                     a1 = _st(r, "atu")
-                    w1 = _msg_any(r, t0, r"ATU: (On|Off)")
+                    w1 = _knob_said(r, t0, r"ATU: (On|Off)")
                     r.send("knob mfk 1")
                     time.sleep(1.0)
                     a2 = _st(r, "atu")
@@ -1091,7 +1106,7 @@ def t_knob_atu_step(o):
                     r.send("knob mfk -12")
                     time.sleep(1.2)
                     s_bot = _st(r, "step")
-                    said = _msg_any(r, t1, r"Freq step")
+                    said = _knob_said(r, t1, r"(Freq step|Step): ")
                     out["step"] = (s_top, s_bot, STEPS[hi], STEPS[lo], said)
                     if s_top != STEPS[hi] or s_bot != STEPS[lo] or not said:
                         raise Refused(f"{n}: Step on the MFK stopped at {s_top} and {s_bot} ({STEPS[hi]} and "
