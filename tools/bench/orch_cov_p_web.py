@@ -2867,9 +2867,10 @@ def _disp_set(r, name, val, theme=None):
 
 
 def _disp_read(r, name, want, secs=4.0):
-    """GET /api/display's name, waited for up to secs to read want: the GUI answers a set "ok" once it has it queued
-    (cfg_socket.cpp disp_set -> scheduler_put) and sets it on its own thread a moment later, so a GET at once can still
-    read the value before (web-display-wr12's x6200 read 0 after a set to 1 that params.db then had, 2026-12-04)"""
+    """GET /api/display's name, waited for up to secs to read want. Up to 2026-12-04 the GUI answered a set "ok" once
+    queued (cfg_socket.cpp disp_set -> scheduler_put) and set it on its own thread a moment later, so a GET at once
+    could still read the value before (web-display-wr12's x6200 read 0 after a set to 1 that params.db then had). It
+    now answers once applied, but for the theme; the palettes keep the wait for a GUI before that"""
     end = time.time() + secs
     got = _get(r, "/api/display").get(name)
     while got != want and time.time() < end:
@@ -3097,7 +3098,8 @@ def t_display_colours(o):
 
 def t_display_wr12(o):
     """The Display page's Receiver card: on the X6200 GET /api/display has the WR12 switch, the page shows the
-    Receiver card, and a toggle through the page's API reads back and is written to params.db, then put back; on the
+    Receiver card, and a toggle through the page's API reads back at once (the radio answers once it has it) and is
+    written to params.db, then put back; on the
     X6100 GET has no wr12, a POST of it is refused ('Unknown option') and the page has no Receiver card"""
     res = {}
     try:
@@ -3118,12 +3120,12 @@ def t_display_wr12(o):
                     p0 = _params(r)
                     try:
                         _call(r, "/api/display", {"name": "wr12", "val": 1 - v0})
-                        got = _disp_read(r, "wr12", 1 - v0)
+                        got = _get(r, "/api/display").get("wr12")      # at once: answered once applied
                         time.sleep(bench.DB_SETTLE_S + 0.5)
                         rows = _param_changed(p0, _params(r), 1 - v0)
                     finally:
                         _call(r, "/api/display", {"name": "wr12", "val": v0}, want=None)
-                    out.update(toggled=got, params_rows=rows[:3], back=_disp_read(r, "wr12", v0))
+                    out.update(toggled=got, params_rows=rows[:3], back=_get(r, "/api/display").get("wr12"))
                     if got != 1 - v0 or not rows or out["back"] != v0:
                         raise Refused(f"{n}: wr12 {v0} -> {got}, params {rows}, back {out['back']}")
                 else:
@@ -3672,8 +3674,8 @@ def _hold_key(r, key):
 def t_keys_page(o):
     """On each radio's classic screen: System > Keys served; GET /api/keys gives the radio's lists (the front keys'
     actions, the hand mic's, the page keys, the USER page, the top and side keys with their press and hold, lock per
-    band); FST's hold set to Mute on the page (POST /api/keys): read back, and FST held on the radio mutes it, held
-    again unmutes; FST's hold put back as found and read back"""
+    band); FST's hold set to Mute on the page (POST /api/keys): read back at once (the radio answers once it has it),
+    and FST held on the radio mutes it, held again unmutes; FST's hold put back as found and read back at once"""
     import orch_cable as oc
     res = {}
     try:

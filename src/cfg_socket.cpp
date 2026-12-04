@@ -726,7 +726,11 @@ static int handle_line(const char *line, char *out, size_t size) {
         l = disp_get(out, size);
     } else if (!strcmp(name->valuestring, "disp_set")) {
         disp_set_t d;
-        if (!(err = disp_set(req, &d)) && !scheduler_put(disp_apply, &d, sizeof(d)))
+        /* Answered once applied, so "ok" is the page's "Applied on the radio" and a GET after it reads the new value
+         * (queued only, the X6200's wr12 read 0 just after a set to 1, 2026-12-04). The theme stays queued: its
+         * screen is built again, longer than the web server waits for the answer */
+        if (!(err = disp_set(req, &d)) &&
+            !(strcmp(d.name, "theme") ? scheduler_call(disp_apply, &d) : scheduler_put(disp_apply, &d, sizeof(d))))
             err = "Busy, try again";    /* not "ok" for a change that will not happen (audit A21) */
     } else if (!strcmp(name->valuestring, "eth_get")) {
         l = eth_get(out, size);
@@ -767,7 +771,8 @@ static int handle_line(const char *line, char *out, size_t size) {
         l = keys_get(out, size);
     } else if (!strcmp(name->valuestring, "keys_set")) {
         keys_set_t k;
-        if (!(err = keys_set(req, &k)) && !scheduler_put(keys_apply, &k, sizeof(k)))
+        /* Answered once applied, as disp_set: Keys' Reset reads the lists again at its "ok" */
+        if (!(err = keys_set(req, &k)) && !scheduler_call(keys_apply, &k))
             err = "Busy, try again";
     } else if (!strcmp(name->valuestring, "pos_get")) {
         err = pos_get(out, size, &l);
