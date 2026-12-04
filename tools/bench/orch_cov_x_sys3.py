@@ -972,7 +972,9 @@ def t_wifi_awake(o):
         out.update(power_save=ps_, bgscan=sup.get("bgscan"), enabled=sup.get("enabled"), said=said)
         if ps_ != "Power save: off":
             raise Refused(f"{n}: {ps_!r}")
-        if "'bgscan': <''>" not in str(sup.get("bgscan")) or "true" not in str(sup.get("enabled")):
+        # the supplicant gives a string back in its config's quotes: the empty bgscan set is <'""'> (NetworkManager's
+        # own would be <'"simple:30:-70:86400"'>)
+        if not re.search(r"'bgscan': <'(\"\")?'>", str(sup.get("bgscan"))) or "true" not in str(sup.get("enabled")):
             raise Refused(f"{n}: the supplicant's network: bgscan {sup.get('bgscan')!r}, enabled {sup.get('enabled')!r}")
         ip = oa._addr(r.host)
         g0 = _ssh(r, "wc -l < /tmp/btgps.log 2>/dev/null || echo 0").strip()
