@@ -218,6 +218,24 @@ def _row_bg(path, row, box=oa.WINDOW_BOX):
     return px[len(px) // 2]
 
 
+def _theme_rgb(r, role):
+    """TC_<role>'s colour in the radio's theme (params.db theme_name), from the GUI's own table (src/theme.c): for the
+    Sentry's amber theme, where no hue tells the roles apart, the colour itself is the judge; None for other themes"""
+    name = oa.ssh(r, "sqlite3 /mnt/params.db \"select val from params where name='theme_name'\" 2>/dev/null; "
+                     "true").strip()
+    if name != "Sentry":
+        return None
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "theme.c")).read()
+    table = re.search(r"sentry_colors\[\] = \{(.*?)\n\};", src, re.S)
+    m = table and re.search(rf"\{{TC_{role},\s*(\w+)\}}", table.group(1))
+    v = m and re.search(rf"#define\s+{m.group(1)}\s+0x([0-9a-fA-F]{{6}})", src)
+    return tuple(int(v.group(1)[i:i + 2], 16) for i in (0, 2, 4)) if v else None
+
+
+def _near_rgb(c, want, slack=30):
+    return want is not None and all(abs(a - b) <= slack for a, b in zip(c, want))
+
+
 def _magenta(c):
     return c[0] > c[1] + 40 and c[2] > c[1] + 25
 
@@ -374,8 +392,8 @@ def t_cl_alerts(o):
     mode plain again; the filters set to another mode and band, the alert's spot still listed with al (never filtered);
     the popup off: a new matching spot (/tmp/cluster_alerts_seen) shows no popup; popup and beep on (cluster.conf
     alert_popup=1, alert_beep=1, the web reads them back): the next one pops up 'CLUSTER ALERT' at once and MFK during
-    it tunes its frequency; the Cluster app (All bands) draws the alert rows with 'ALERT' in magenta (LOOK on a theme
-    without colours). cluster.conf put back"""
+    it tunes its frequency; the Cluster app (All bands) draws the alert rows with 'ALERT' in magenta (on the Sentry's
+    amber theme: the theme's own alert colour). cluster.conf put back"""
     _net("the DX cluster's spots, alerts set through the web page")
     _mods()
     res, look = {}, []
@@ -509,7 +527,13 @@ def t_cl_alerts(o):
                         c = _ink(p, _word_box(row, "ALERT") or row["box"])
                         rows[n] = {"row": row["text"][:60], "ink": c}
                         if not _coloured(p):
-                            look.append(f"{n}: a theme without colours, the ALERT's colour {c} by eye")
+                            # the Sentry's amber: 'ALERT' in the theme's own alert text colour (SY_SOFT, 12-04)
+                            want = _theme_rgb(r, "alert_text")
+                            rows[n]["theme"] = want
+                            if want is None:
+                                look.append(f"{n}: a theme without colours, the ALERT's colour {c} by eye")
+                            elif not _near_rgb(c, want):
+                                raise Refused(f"{n}: 'ALERT' drawn in {c}, not the theme's alert text {want}")
                         elif not _magenta(c):
                             raise Refused(f"{n}: 'ALERT' drawn in {c}, not magenta")
                 s.confirm(str(rows))
@@ -584,7 +608,7 @@ def t_cl_band_list(o):
     """The Cluster app (Band, Order Freq) on the busiest HF band, the web filters narrowed to it so the remote's 80
     spots are the app's: the dial on a spot S1 with a neighbour: the rows read top to bottom are in frequency order with
     the VFO row where the dial falls among them; the rows within 3 kHz of the dial on a ground of their own, the others
-    on the plain one; a spot under 2 minutes old carries a green '*' after its call (LOOK on a theme without colours);
+    on the plain one; a spot under 2 minutes old carries a green '*' after its call (the Sentry's: its own);
     Tune tunes the nearest spot (the selection follows the dial); the dial on a spot S2 far off: the VFO row and the
     near rows follow it. cluster.conf and the view put back"""
     _net("the DX cluster's spots in the Cluster app")
@@ -655,7 +679,11 @@ def t_cl_band_list(o):
                 if stars and _coloured(p) and not any(_green(c) for _, c in stars):
                     raise Refused(f"{n}: the '*' drawn in {stars[0][1]}, not green")
                 if stars and not _coloured(p):
-                    look.append(f"{n}: the '*' colour by eye (a theme without colours: {stars[0][1]})")
+                    want = _theme_rgb(r, "new")         # the Sentry's amber: the theme's own 'new' colour
+                    if want is None:
+                        look.append(f"{n}: the '*' colour by eye (a theme without colours: {stars[0][1]})")
+                    elif not any(_near_rgb(c, want, 40) for _, c in stars):
+                        raise Refused(f"{n}: the '*' drawn in {stars[0][1]}, not the theme's new-spot colour {want}")
                 return {"rows": len(hz), "vfo_row": vfo, "near": [f for f, _ in near_ok], "stars": stars[:3]}
 
             with o.step("the app open on both on S1: order, the VFO row, the near rows, the fresh '*'; Tune tunes "
@@ -721,7 +749,7 @@ def _mfk_items(o, r, names, turns=40):
 def t_cl_column(o):
     """The cluster column (classic screen, from the web Display page) on both: right of the waterfall its title
     'Cluster <band> - Freq' and rows of kHz, call, mode and age ('3m'), the VFO row among them; the calls coloured by
-    age (a spot under 2 minutes in another colour than one over 10: LOOK on a theme without colours); Order Time: the
+    age (a spot under 2 minutes in another colour than one over 10: the Sentry's own two); Order Time: the
     title reads Time and the top row is the band's newest spot; while it is shown the MFK's controls hold 'Cluster
     order' and 'Cluster bands', turning each changes cluster_order / cluster_all_bands; the column off: neither among
     them. Every setting put back"""
@@ -776,7 +804,13 @@ def t_cl_column(o):
                         co = _ink(p, _word_box(old[0][1], old[0][0]["c"]) or old[0][1]["box"])
                         colours = {"young": cy, "old": co}
                         if not _coloured(p):
-                            look.append(f"{n}: age colours by eye (a theme without colours)")
+                            # the Sentry's amber: under 2 min the theme's 'new', 10-30 min its 'age_old' (12-04)
+                            wy, wo = _theme_rgb(r, "new"), _theme_rgb(r, "age_old")
+                            if wy is None or wo is None:
+                                look.append(f"{n}: age colours by eye (a theme without colours)")
+                            elif not (_near_rgb(cy, wy, 40) and _near_rgb(co, wo, 40)):
+                                raise Refused(f"{n}: a spot under 2 min drawn {cy}, one over 10 min {co}: not the "
+                                              f"theme's {wy} and {wo}")
                         elif _close_to(cy, co, 20):
                             raise Refused(f"{n}: a spot under 2 min and one over 10 min both drawn {cy}")
                     else:
@@ -1392,7 +1426,7 @@ WF_TOP = (0, 120, 800, 340)                 # the waterfall's top strip (its two
 def t_cl_wf_colours(o):
     """Cluster spots on the waterfall (classic screen, the column off, from the web Display page): the calls of the
     spots within the span read at the top of the waterfall in two rows (their heights apart), drawn cyan with a line
-    down from each; an alert's call (an alert on one of them) drawn pink (LOOK on a theme without colours). Every
+    down from each; an alert's call (an alert on one of them) drawn pink (the Sentry's amber: its spot colour). Every
     setting and cluster.conf put back"""
     _net("the DX cluster's spots on the waterfall")
     _mods()
@@ -1440,7 +1474,12 @@ def t_cl_wf_colours(o):
                         if any(_close_to(px, ink, 60) and not _dark(px) for px in below):
                             lines += 1
                     if not _coloured(p):
-                        look.append(f"{n}: the calls' colour by eye (a theme without colours)")
+                        want = _theme_rgb(r, "spot")    # the Sentry's amber: the theme's spot colour (12-04)
+                        if want is None:
+                            look.append(f"{n}: the calls' colour by eye (a theme without colours)")
+                        elif not any(_near_rgb(ink, want, 40) for _, _, ink in found):
+                            raise Refused(f"{n}: the calls drawn {[ink for _, _, ink in found][:3]}, none the "
+                                          f"theme's spot colour {want}")
                     elif not any(_cyan(ink) for _, _, ink in found):
                         raise Refused(f"{n}: the calls drawn {[ink for _, _, ink in found][:3]}, none cyan")
                     if not lines:
