@@ -1375,6 +1375,10 @@ def _b_text(o, r, label):
     return p, oa.ocr(p, psm=11) + "\n" + oa.ocr(p, box=(400, 24, 744, 50), psm=7, scale=5)
 
 
+TUNER_BOX = (100, 76, 190, 100)     # page B's RECEIVER box: the tuner's word after 'RTL0 '
+TUNER_READS = ((2, False), (3, True), (2, True))
+
+
 def t_sdr_rtl(o):
     """Each radio's RTL-SDR on HOST (the state's sdr 1): lsusb names it (0bda:2838), the daemon's log has it open with
     its tuner (R820T/R828D) and its place (RTL0), page B's picture names the tuner and the title the RTL; the kernel
@@ -1396,9 +1400,13 @@ def t_sdr_rtl(o):
                 opened = re.findall(r"the RTL open, (R8\d\dD?T?\w*)", log)
                 place = re.findall(r"(RTL\d) of \d", log)
                 out.update(tuner=opened[-1] if opened else None, place=place[-1] if place else None)
-                _, txt = _b_text(o, r, "sdr rtl b")
+                pic, txt = _b_text(o, r, "sdr rtl b")
                 up = txt.upper()
-                out["b_names_tuner"] = bool(out["tuner"]) and oa.ocr_has(txt, out["tuner"])
+                # the tuner's word in the RECEIVER box ('RTL0 R820T') read alone too: the whole picture's read missed
+                # it on the X6100, the word alone read 'RB20T' (its slashed 0 and 8), 12-04
+                tuner_reads = [oa.ocr(pic, box=TUNER_BOX, psm=7, scale=sc, stretch=st) for sc, st in TUNER_READS]
+                out["b_names_tuner"] = bool(out["tuner"]) and (oa.ocr_has(txt, out["tuner"]) or any(
+                    oa.ocr_alike(t, out["tuner"]) for t in tuner_reads))
                 out["b_names_rtl"] = oa.ocr_has(txt, "RTL")
                 ks = oa.ssh(r, "grep '\\[musb_hdrc\\]' /proc/kallsyms 2>/dev/null; true", 20)
                 syms = sorted((int(a, 16), nm) for a, _, nm, _ in
@@ -1650,7 +1658,8 @@ def t_sdr_dmr_presets(o):
             time.sleep(1.0)
             p = oa.shot(o, r, "g dmr call")
             txt = (oa.ocr(p, upright=True) + oa.ocr(p)).upper()
-            out = {"gno": r.state.get("gno"), "call": "CALL" in txt and "441.000" in txt.replace(" ", "")}
+            # the slashed 0 reads 4, 8 or @ ('441 .404.48 FM', 12-04): the digits by their lookalikes
+            out = {"gno": r.state.get("gno"), "call": "CALL" in txt and oa.ocr_alike(txt, "441.000")}
             bench.tap(r, "AB")
             time.sleep(1.5)
             out["armed"] = (r.state.get("garm"), r.state.get("tx"), r.state.get("rxo"))
@@ -1691,7 +1700,8 @@ def _dsd_count(r):
 
 def t_sdr_dsdfme(o):
     """dsd-fme while B listens in NFM, on both (an RTL each): B on 146.520 (set bch): three dsd-fme processes within 15
-    s (pidof: the radios have no pgrep), the daemon's log naming -fa, -fi and -fn; B on 100.1 WFM: none a minute later
+    s (pidof: the radios have no pgrep), the daemon's log naming -fa, -fi and -fn for those pids (started now or by an
+    earlier narrow FM); B on 100.1 WFM: none a minute later
     ('ended (no narrow FM for a minute)'). B's channel put back"""
     res = {}
     bhz0 = {n: int(r.state.get("bhz") or 0) for n, r in o.r.items()}
@@ -1711,8 +1721,13 @@ def t_sdr_dsdfme(o):
                 if k >= 3:
                     break
                 time.sleep(1.0)
-            log = _log_since(r, n0)
-            kinds = sorted(set(re.findall(r"dsd-fme \d+ (-f[ain])", log)))
+            # the running three by their pids in the whole log: they may have started before the mark, on the
+            # narrow FM an earlier test left (sdr-dmr-presets' 441.000: 9503-9505 already up, the log since named
+            # none, 12-04)
+            pids = oa.ssh(r, "pidof dsd-fme; true").split()
+            log = oa.ssh(r, "grep -E 'dsd-fme [0-9]+ -f[ain] ' /tmp/rtlspec.log 2>/dev/null | tail -60; true", 20) + \
+                _log_since(r, n0)
+            kinds = sorted({m.group(2) for m in re.finditer(r"dsd-fme (\d+) (-f[ain])", log) if m.group(1) in pids})
             if k != 3 or kinds != ["-fa", "-fi", "-fn"]:
                 raise Refused(f"{n}: B in NFM: {k} dsd-fme processes, the log named {kinds}")
             return {"processes": k, "kinds": kinds, "mark": n0}
