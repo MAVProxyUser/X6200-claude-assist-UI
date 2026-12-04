@@ -1032,6 +1032,18 @@ def t_g_f5_modes(o):
         oa.home_both(o)
 
 
+VOICEPRINT_TAG_BOX = (355, 50, 395, 300)    # G's voiceprint caption, running down beside its panel (landscape px)
+
+
+def _voiceprint_read(p, t):
+    """VOICEPRINT in the portrait's text, else in its caption read alone: over a busy voiceprint (CB 19 heard, 12-04)
+    the whole screen's OCR lost it, and the caption alone reads its V as a Y"""
+    if oa.ocr_has(t, "VOICEPRINT"):
+        return True
+    cap = oa.squash(oa.ocr(p, box=VOICEPRINT_TAG_BOX, upright=True, psm=11)) if p else ""
+    return re.search(r"[VY]O[IL]CEPR[IL]NT", cap) is not None
+
+
 def t_g_portrait(o):
     """G on both, held up (portrait): the picture turned upright reads 'WALKIE TALKIE' (the L-shaped title bar), the
     channel's group and name, VOICEPRINT and the state lines; F4 'CH LIST' (CB has a list) and F5 the group and mode
@@ -1051,7 +1063,7 @@ def t_g_portrait(o):
                 land = oa.ocr(p, psm=11).upper() if p else ""
                 out = res[n] = {"title": "WALKIE TALKIE" in t or oa.ocr_has(t, "WALKIE", "TALKIE"),
                                 "ch list": oa.ocr_has(t, "CH LIST") or oa.ocr_has(t, "CHLIST"),
-                                "voiceprint": oa.ocr_has(t, "VOICEPRINT"), "cb": bool(re.search(r"\bCB\b", t)),
+                                "voiceprint": _voiceprint_read(p, t), "cb": bool(re.search(r"\bCB\b", t)),
                                 "fkeys": fk}
                 # said, not judged: F1/F2's words drawn as boxes, the landscape OCR reading the title
                 out["CH -/+ read"] = bool(re.search(r"CH\s*[-+]\s", t))
