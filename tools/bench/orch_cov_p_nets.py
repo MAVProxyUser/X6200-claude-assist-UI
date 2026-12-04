@@ -1541,7 +1541,7 @@ def t_cl_wf_colours(o):
 
             def calls_drawn(n, r, label):
                 """[(call, its box, its ink)] read over the waterfall: as is and line by line (a call on the
-                passband's shading read 'KN4766' and 'KD8JJF' as 'KOS IJJF', 12-04), a word and the next joined"""
+                passband's shading read one call as one word and a 6-letter call as two broken ones, 12-04), a word and the next joined"""
                 p = oa.shot(o, r, label)
                 near = {x["c"].upper(): x for x in wi.spots(r) if abs(x["f"] - int(r.state.get("freq", 0))) <= 25000}
                 found, seen = [], set()
