@@ -951,6 +951,16 @@ def _convert_mp4(r, name):
         ok = page.evaluate("typeof canConvert === 'function' && canConvert()")
         if not ok:
             raise Refused(f"{r.name}: the Gallery page says this browser cannot convert (canConvert false)")
+        if not page.evaluate("h264()"):
+            # the bench's Chromium has WebCodecs but no H.264 encoder (none other on this computer, 12-04): the page
+            # must not offer what it cannot do. -1: offered nothing, said why
+            page.wait_for_timeout(1500)
+            card = page.evaluate("(n) => { const c = [...document.querySelectorAll('div.card')]"
+                                 ".find(e => e.innerText && e.innerText.includes(n));"
+                                 " return c ? c.innerText : ''; }", name)
+            if "Convert to MP4" in card or "cannot encode H.264" not in card:
+                raise Refused(f"{r.name}: no H.264 encoder in this browser, the Gallery's card reads {card[:160]!r}")
+            return -1
         size = page.evaluate("async (n) => { const b = await convert({kind: 'screenrec', name: n}, () => {}, "
                              "() => {}); return b.size; }", name)
     return int(size or 0)
@@ -998,7 +1008,9 @@ def t_screen_rec(o):
             if not listed or ts != 200:
                 raise Refused(f"{n}: the Gallery: listed {listed}, thumb {ts}")
             out["mp4_bytes"] = _convert_mp4(r, name)
-            if out["mp4_bytes"] < 20000:
+            if out["mp4_bytes"] == -1:
+                out["mp4"] = "the bench's browser has no H.264 encoder: the Gallery offers no conversion, and says so"
+            elif out["mp4_bytes"] < 20000:
                 raise Refused(f"{n}: the Gallery's MP4 is {out['mp4_bytes']} bytes")
             return out
         finally:

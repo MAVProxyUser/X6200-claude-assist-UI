@@ -63,6 +63,22 @@ const canConvert = function() {
   return window.isSecureContext && typeof VideoEncoder !== "undefined" && typeof VideoFrame !== "undefined" && typeof createImageBitmap !== "undefined";
 }
 
+// And an H.264 encoder, which a browser with WebCodecs may still lack (Chromium built without the proprietary codecs:
+// its Convert could only fail, 2026-12-04): asked once, the button taken away when there is none
+let h264Asked = null;
+const h264 = function() {
+  if (!h264Asked) h264Asked = (async function() {
+    for (const codec of ["avc1.42001f", "avc1.4d001f"]) {
+      try {
+        const c = {codec, width: 800, height: 480, bitrate: 1500000, framerate: 8, avc: {format: "avc"}};
+        if ((await VideoEncoder.isConfigSupported(c)).supported) return true;
+      } catch (e) { /* the next profile */ }
+    }
+    return false;
+  })();
+  return h264Asked;
+}
+
 // AVI written by the radio: MJPEG video + PCM s16 audio. Returns frames (JPEG bytes) and PCM samples
 const parseAvi = function(buf) {
   const dv = new DataView(buf), u8 = new Uint8Array(buf);
@@ -228,6 +244,12 @@ const makeCard = function(x) {
         conv.prop("disabled", false);
       });
       actions.append(conv);
+      h264().then(function(ok) {
+        if (!ok) {
+          conv.remove();
+          note.text("This browser cannot encode H.264: download the AVI, or convert it in another browser.").prop("hidden", false);
+        }
+      });
     }
   }
 
