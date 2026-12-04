@@ -2043,6 +2043,8 @@ def _visits(r, t0, t1=None):
         f, m = int(st.get("freq", 0)), int(st.get("mode", -1))
         if not out or out[-1][1] != f:
             out.append((at, f, m))
+        elif out[-1][2] != m:           # the mode it settles in: a channel's frequency comes first, the band's mode
+            out[-1] = (out[-1][0], f, m)    # with it, the channel's a moment later (the X6100's Scanner, 12-04)
     return out
 
 
