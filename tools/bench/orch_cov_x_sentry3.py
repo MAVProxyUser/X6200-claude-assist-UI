@@ -1259,10 +1259,11 @@ def t_x6100_page_turn(o):
         oa.home_both(o)
 
 
-_N = r"[0-9OISBLG@A]"            # a digit as the pixel font's OCR gives it (its zero slashed: 8, 9, 4, @, G, A, O)
+_N = r"[0-9OISBLG@AÉ]"           # a digit as the pixel font's OCR gives it (its zero slashed: 8, 9, 4, @, G, A, O, É,
+                                # L: the X6100's v0.3 read 'VÉ.3' at scale 5 and 4, 'VL.3' at 6, 12-04)
 _VER_RE = re.compile(rf"V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,3}}[.,]{_N}{{1,3}})\s+([0-9A-F@OISBLG]{{6,9}})")
 _BASE_RE = re.compile(rf"BASE\s+V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,2}})")
-_LIKE = {"0": "0O@89A4G", "1": "1IL7", "5": "5S", "8": "8B0", "9": "9G0", "4": "40A", "7": "71", ".": ".,"}
+_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B0", "9": "9G0", "4": "40A", "7": "71", ".": ".,"}
 
 
 def _like(got, want):
