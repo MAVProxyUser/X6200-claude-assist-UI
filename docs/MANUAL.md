@@ -11096,7 +11096,10 @@ browser paired at home on any device.
   ZOOM, VFO A/B, LOCK; the knob buttons tune by the step. LOCK shows and sets
   the radio's [frequency lock](#buttons-and-knobs). While an app holds the
   frequency, the frequency is greyed and stays put, and LOCK stays as you set
-  it.
+  it. The frequency, the mode and the rest show as the radio has them between
+  its own changes. Up to v0.3.12.49 a change caught halfway could show for a
+  twentieth of a second: the Scanner going from a channel on 7.6452 to one on
+  10.100 showed CW (30 m's own mode) on 7.6452 before its channel's USB-D.
 - PRE, ATT, NB, NR, AGC, ATU on and off; VOL, SQL, RF GAIN and POWER with
   - and +, or a slider on a tap; ATU TUNE (a long press of the key); TUNE for an
   external tuner, a press to start and another to stop (see

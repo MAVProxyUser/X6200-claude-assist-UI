@@ -1424,6 +1424,41 @@ static void pstate_read(pstate_t *s) {
     snprintf(s->fp, sizeof(s->fp), "%s", radio_fingerprint());
 }
 
+/* The state as the GUI thread has it between its own changes: read there every PANEL_MS while a client is connected,
+ * and the panel thread sends that copy. Read on the panel thread, a tune caught halfway went out: the Scanner's next
+ * channel in a band (30 m) had loaded the band's mode (CW) while the dial still read the channel before (7.6452),
+ * 'state {"freq":7645200,"mode":4}' for 60 ms (the bench, 12-04) */
+static pthread_mutex_t pstate_mux = PTHREAD_MUTEX_INITIALIZER;
+static pstate_t        pstate_gui;
+static bool            pstate_have;
+
+static void pstate_tick_cb(lv_timer_t *t) {
+    pstate_t s;
+    (void)t;
+
+    if (atomic_load(&nclients) == 0) {
+        pthread_mutex_lock(&pstate_mux);
+        pstate_have = false;            /* nobody to send it to: none kept, so the next client gets a fresh one */
+        pthread_mutex_unlock(&pstate_mux);
+        return;
+    }
+    pstate_read(&s);
+    pthread_mutex_lock(&pstate_mux);
+    pstate_gui  = s;
+    pstate_have = true;
+    pthread_mutex_unlock(&pstate_mux);
+}
+
+/* The GUI thread's last state: false before it has read one */
+static bool pstate_get(pstate_t *s) {
+    pthread_mutex_lock(&pstate_mux);
+    bool have = pstate_have;
+    if (have)
+        *s = pstate_gui;
+    pthread_mutex_unlock(&pstate_mux);
+    return have;
+}
+
 static void pstate_line(char *buf, size_t n, const pstate_t *s) {
     snprintf(buf, n,
              "state {\"freq\":%d,\"mode\":%d,\"flo\":%d,\"fhi\":%d,\"kt\":%d,\"agc\":%d,\"pre\":%d,\"att\":%d,"
@@ -2628,10 +2663,9 @@ static void *panel_thread(void *arg) {
         }
 
         /* The state: what changed, to everyone; all of it to a new client */
-        if (now - state_ms >= PANEL_MS) {
+        pstate_t s;
+        if (now - state_ms >= PANEL_MS && pstate_get(&s)) {
             state_ms = now;
-            pstate_t s;
-            pstate_read(&s);
             bool changed = !have_last || memcmp(&s, &last, sizeof(s)) != 0;
             if (changed) {
                 pstate_line(line, sizeof(line), &s);
@@ -4470,6 +4504,7 @@ void remote_server_init(void) {
         return;
     }
     lv_timer_create(tick_cb, FRAME_MS, NULL);
+    lv_timer_create(pstate_tick_cb, PANEL_MS, NULL);
     pthread_create(&th, NULL, encoder_thread, NULL);
     pthread_detach(th);
     pthread_create(&th, NULL, panel_thread, NULL);
