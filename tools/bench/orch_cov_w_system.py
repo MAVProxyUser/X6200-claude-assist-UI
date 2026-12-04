@@ -1246,7 +1246,8 @@ def t_x6100_base_dry_run(o):
                 raise Refused(f"x6100: --check of an X6200 file passed: {res['check_x6200_file']['out']!r}")
             s.confirm(f"refused (exit {rc})")
         f0, m0 = int(r.state.get("freq") or 0), int(r.state.get("mode") or 0)
-        base0 = _ssh(r, "grep -h 'base: version' /mnt/app_logs/start_trace.txt | tail -1; true").strip()
+        # .1 too: the trace turns over past 64 KB at any GUI line, mid-start at times (the X6100's, 12-04)
+        base0 = _ssh(r, "cat /mnt/app_logs/start_trace.1.txt /mnt/app_logs/start_trace.txt 2>/dev/null | grep 'base: version' | tail -1; true").strip()
         with o.step("x6100: flash.sh --dry-run --file V1.1.9: into the bootloader and out, nothing written") as s, \
                 _planned(o, H.A, "flash.sh --dry-run: the GUI stopped meanwhile"):
             rc, out = _flash_sh([f"root@{r.host}", "--dry-run", "--yes", "--file", own], 1500)
@@ -1257,7 +1258,7 @@ def t_x6100_base_dry_run(o):
             _relink(o, H.A, "flash.sh --dry-run")
             s.confirm(f"exit 0: {out.strip().splitlines()[-1][:80]!r}")
         with o.step("x6100: after it: the GUI runs, the same frequency, the same base") as s:
-            base1 = _ssh(r, "grep -h 'base: version' /mnt/app_logs/start_trace.txt | tail -1; true").strip()
+            base1 = _ssh(r, "cat /mnt/app_logs/start_trace.1.txt /mnt/app_logs/start_trace.txt 2>/dev/null | grep 'base: version' | tail -1; true").strip()
             b0, b1 = base0.split("base: version")[-1].strip(), base1.split("base: version")[-1].strip()
             res["base"] = (b0, b1)
             if not _gui_pid(r.host):
@@ -1299,7 +1300,7 @@ def t_x6100_base_flash(o):
             _relink(o, H.A, "the base write")
             s.confirm(f"GUI back in the same boot; log ends {res['log_end'][-80:]!r}")
         with o.step("x6100: the base's version and Settings > Info's Baseband") as s:
-            base = _ssh(r, "grep -h 'base: version' /mnt/app_logs/start_trace.txt | tail -1; true").split(
+            base = _ssh(r, "cat /mnt/app_logs/start_trace.1.txt /mnt/app_logs/start_trace.txt 2>/dev/null | grep 'base: version' | tail -1; true").split(
                 "base: version")[-1].strip()
             _settings(o, r, "Info")
             p = oa.shot(o, r, "settings info baseband x6100")

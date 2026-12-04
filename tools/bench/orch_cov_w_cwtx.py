@@ -1662,8 +1662,11 @@ CAP = {"iq_off": 1 << 4, "band_gain": 1 << 5, "codec": 1 << 6, "cessb": 1 << 7, 
 
 
 def _base_ver(r):
-    """The base's version as the GUI read it at its last start (/mnt/app_logs/start_trace.txt 'base: version ...')"""
-    out = oa.ssh(r, "grep 'base: version' /mnt/app_logs/start_trace.txt 2>/dev/null | tail -1; true").strip()
+    """The base's version as the GUI read it at its last start (/mnt/app_logs/start_trace.txt 'base: version ...'):
+    .1 first, as the file turns over past 64 KB at any GUI line, a start's first lines in .1 then (the X6100's 08:47
+    start of 12-04 began its start_trace.txt at 'services: WiFi set up')"""
+    out = oa.ssh(r, "cat /mnt/app_logs/start_trace.1.txt /mnt/app_logs/start_trace.txt 2>/dev/null | "
+                    "grep 'base: version' | tail -1; true").strip()
     m = re.search(r"base: version (.*)$", out)
     return m.group(1).strip() if m else ""
 
