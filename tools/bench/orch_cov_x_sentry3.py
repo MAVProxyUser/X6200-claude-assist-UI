@@ -1038,6 +1038,17 @@ VOICEPRINT_TAG_BOX = (360, 140, 392, 270)   # G's voiceprint caption, running do
                                             # and read 'AEAE', 12-04)
 
 
+CH_LIST_BOX = (536, 436, 618, 480)     # G's CH LIST key held up: two short lines in its box at the foot (landscape px)
+
+
+def _ch_list_read(p, t):
+    """CH LIST in the portrait's text, else in its key's box read alone: the whole screen's OCR lost its two short
+    lines on the X6200 (12-04); alone it reads on every picture"""
+    if oa.ocr_has(t, "CH LIST") or oa.ocr_has(t, "CHLIST"):
+        return True
+    return bool(p) and "CHLIST" in oa.squash(oa.ocr(p, box=CH_LIST_BOX, upright=True, psm=6))
+
+
 def _voiceprint_read(p, t):
     """VOICEPRINT in the portrait's text, else in its caption read alone: over a busy voiceprint (CB 19 heard, 12-04)
     the whole screen's OCR lost it, and the caption alone reads its V as a Y"""
@@ -1068,7 +1079,7 @@ def t_g_portrait(o):
                 fk = ws._fk(r)
                 land = oa.ocr(p, psm=11).upper() if p else ""
                 out = res[n] = {"title": "WALKIE TALKIE" in t or oa.ocr_has(t, "WALKIE", "TALKIE"),
-                                "ch list": oa.ocr_has(t, "CH LIST") or oa.ocr_has(t, "CHLIST"),
+                                "ch list": _ch_list_read(p, t),
                                 "voiceprint": _voiceprint_read(p, t), "cb": bool(re.search(r"\bCB\b", t)),
                                 "fkeys": fk}
                 # said, not judged: F1/F2's words drawn as boxes, the landscape OCR reading the title
