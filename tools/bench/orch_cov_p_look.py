@@ -2027,9 +2027,15 @@ def t_wf_3d(o):
                         with o.step(f"{n}: {name} the other way: the 3D picture changes, and back") as s:
                             out[name] = ol._changes_3d(o, n, r, name, other, kind)
                             s.confirm(str(out[name]))
-                    with o.step(f"{n}: 3D peaks the other way: the traces change, and back") as s:
-                        out["wf_3d_peak"] = ol._changes(o, n, r, "wf_3d_peak", lambda v: 0 if str(v) == "1" else 1,
-                                                        ol.TRACE_BOX, "the 3D traces")
+                    with o.step(f"{n}: 3D peaks the other way (the floor cut 0): the traces change, and back") as s:
+                        # the peaks' line is drawn only where the front trace rises over the floor (waterfall_view.c
+                        # d3_peak): on the cabled bench's quiet band the floor cut hides all of it (12-04: 1.8 %
+                        # changed, 2.0 % by itself), so the noise is let over the floor for this step
+                        with oa.cfg_kept(r, {"wf_3d_floor": 0}):
+                            time.sleep(1.5)
+                            out["wf_3d_peak"] = ol._changes(o, n, r, "wf_3d_peak",
+                                                            lambda v: 0 if str(v) == "1" else 1, ol.TRACE_BOX,
+                                                            "the 3D traces")
                         s.confirm(str(out["wf_3d_peak"]))
                     with o.step(f"{n}: 3D glide 30/s against Off: the GUI's CPU lower with Off") as s:
                         g0 = str(oa.cfg(r, "wf_3d_glide"))
