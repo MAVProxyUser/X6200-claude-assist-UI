@@ -3312,6 +3312,20 @@ def _hide(page, on):
     page.evaluate(f"window.__hide = {'true' if on else 'false'}; document.dispatchEvent(new Event('visibilitychange'))")
 
 
+def _flights_get(r, path):
+    """GET /api/flights...: the helper keeps each service's own spacing (adsb.lol 60 s, airplanes.live 30 s) and
+    answers 502 'next try in N s' inside it: asked again once its sooner turn comes (web-flights-page's centre ask, 2 s
+    after the radio's own, got 'airplanes.live: next try in 26 s; adsb.lol: next try in 56 s', 2026-12-04)"""
+    st, d = _web(r, path, timeout=60)
+    waits = [int(w) for w in re.findall(r"next try in (\d+) s", _msg(d))] if st == 502 else []
+    if waits and min(waits) <= 70:
+        time.sleep(min(waits) + 2)
+        st, d = _web(r, path, timeout=60)
+    if st != 200:
+        raise Refused(f"{r.name}: GET {path}: {st} {_short(d, 140)}")
+    return d
+
+
 def t_flights_page(o):
     """On the owner's internet word, on each radio: Operating > Flights served with its Range and Centre box; GET
     /api/flights answers JSON aircraft round the radio's position; with a Centre locator /tmp/x6100-flights-web.json
@@ -3324,10 +3338,10 @@ def t_flights_page(o):
             out = res[n] = {}
             with o.step(f"{n}: the page; the radio's aircraft; a Centre locator's answer, its file written") as s:
                 st, html = _web(r, "/flights")
-                d = _get(r, "/api/flights?km=100", timeout=60)
+                d = _flights_get(r, "/api/flights?km=100")
                 t0 = int(oa.ssh(r, "date +%s").strip())
                 time.sleep(2)
-                dg = _get(r, f"/api/flights?km=100&grid={FAR_GRID}", timeout=60)
+                dg = _flights_get(r, f"/api/flights?km=100&grid={FAR_GRID}")
                 mt = _mtime(r, "/tmp/x6100-flights-web.json")
                 out.update(page=st, ac=len(d.get("ac") or []), where=d.get("where") != dg.get("where"),
                            grid_ac=len(dg.get("ac") or []), file_new=mt is not None and mt >= t0)
