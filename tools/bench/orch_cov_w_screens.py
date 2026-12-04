@@ -2151,10 +2151,14 @@ RMS_PY = ("import wave,array,math,sys\n"
           "print(math.sqrt(sum(x*x for x in a)/max(1,len(a))))\n")
 
 
+REC_LS = "ls /mnt/rec/*.mp3 /mnt/rec/*.wav 2>/dev/null; true"     # the Recorder's takes: REC_<date>_<time>.mp3
+
+
 def _recorder_take(o, r, secs=5.0):
-    """A Recorder (105) recording of secs of the receiver's audio: its RMS (16-bit), the file removed"""
+    """A Recorder (105) recording of secs of the receiver's audio: its RMS (16-bit; an MP3, as recorder.c makes them,
+    decoded by the radio's mpg123 first), the file removed"""
     names = ("Recorder",)
-    before = set(oa.ssh(r, "ls /mnt/rec/*.wav 2>/dev/null; true").split())
+    before = set(oa.ssh(r, REC_LS).split())
     r.send("open 105")
     r.wait("the Recorder window", lambda: oa.win(r).lower().startswith("recorder"), 8)
     try:
@@ -2162,11 +2166,13 @@ def _recorder_take(o, r, secs=5.0):
         oa.press_label(r, r"^Rec Stop", names, rest=1.5)
     finally:
         bench.close_apps(r)
-    new = sorted(set(oa.ssh(r, "ls /mnt/rec/*.wav 2>/dev/null; true").split()) - before)
+    new = sorted(set(oa.ssh(r, REC_LS).split()) - before)
     if not new:
         raise Refused(f"{r.name}: the Recorder made no file")
+    f, wav = shlex.quote(new[-1]), "/tmp/bench_rec_take.wav"
     try:
-        out = oa.ssh(r, f"python3 -c {shlex.quote(RMS_PY)} {shlex.quote(new[-1])}", 60).strip()
+        dec = f"mpg123 -q -w {wav} {f} && " if new[-1].endswith(".mp3") else f"cp {f} {wav} && "
+        out = oa.ssh(r, f"{dec}python3 -c {shlex.quote(RMS_PY)} {wav}; rm -f {wav}", 60).strip()
     finally:
         oa.ssh(r, "rm -f " + " ".join(shlex.quote(x) for x in new))
     try:
