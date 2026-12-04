@@ -592,7 +592,7 @@ static void wavelog_done_cb(void *arg) {
 }
 
 static void *wavelog_thread(void *arg) {
-    char  line[160];
+    char  line[160], sent[160] = "";
     FILE *p;
 
     do {    /* a QSO logged while the helper runs: once more, it reads the logs again */
@@ -603,8 +603,15 @@ static void *wavelog_thread(void *arg) {
                 snprintf(line, sizeof(line), "error Wavelog: no answer");
             pclose(p);
         }
+        line[strcspn(line, "\r\n")] = 0;
+        if (!strncmp(line, "ok ", 3))
+            snprintf(sent, sizeof(sent), "%s", line);
     } while (atomic_load(&wl_again));
-    line[strcspn(line, "\r\n")] = 0;
+    /* What a run sent, said even when the run after it found nothing new: a QSO logged during the start's run (a
+     * minute after the GUI starts) was uploaded by it and the second run's bare "ok" lost its "Wavelog: Q9TST
+     * uploaded" (orch wl-upload, 2026-12-04) */
+    if (!strcmp(line, "ok") && sent[0])
+        snprintf(line, sizeof(line), "%s", sent);
     atomic_store(&wl_busy, false);
     scheduler_put(wavelog_done_cb, line, sizeof(line));
     if (atomic_load(&wl_again))     /* asked for between the last run and now */
