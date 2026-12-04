@@ -1723,14 +1723,13 @@ def _button_heights(path):
     return out
 
 
-def _button_lines(path):
-    """How many text lines tesseract finds on each button"""
-    out = []
-    for i in range(5):
-        x0 = i * 160
-        ws_ = _word_boxes(path, (x0 + 2, BTN_BOX[1], x0 + 158, BTN_BOX[3]))
-        out.append(len({k for _, _, k in ws_}))
-    return out
+AMBER_BTN_TOP = 440     # Amber Trey's buttons have no top border and its status row sits right above, at 421-433
+
+
+def _button_lines(path, top=AMBER_BTN_TOP):
+    """How many text lines each button carries, by its rows of ink from top down (12-04: tesseract made 'MFK 2:4' and
+    'VOX Off' two lines, and BTN_TEXT's 421 took Amber Trey's status row for a first line)"""
+    return [len(_ink_lines(path, (i * 160 + 8, top, i * 160 + 152, BTN_TEXT[1]))) for i in range(5)]
 
 
 def t_theme_buttons(o):
