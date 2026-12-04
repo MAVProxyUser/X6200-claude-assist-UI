@@ -836,6 +836,7 @@ CH_DOC = {"version": 1, "channels": [
     {"name": "BENCHA", "frequency": 14210000, "mode": "USB", "agc": "AUTO", "pre": False, "att": False},
     {"name": "BENCHB", "frequency": 14230000, "mode": "LSB", "agc": "AUTO", "pre": False, "att": False}]}
 CH_AT = {14210000: ("BENCHA", 2), 14230000: ("BENCHB", 0)}
+CH_NAME_BOX = (10, 74, 200, 106)        # the classic screen's channel box, top left ('CH BENCHA')
 
 
 def _hkey(r, name, hold=False):
@@ -873,8 +874,11 @@ def t_handmic_remote(o):
                 r.wait(f"{k}: a channel's dial", lambda: oa._st(r, "freq") in CH_AT and oa._st(r, "freq") != f0, 4)
                 f = oa._st(r, "freq")
                 time.sleep(0.4)
-                txt = oa.ocr(oa.shot(o, r, f"handmic {k} {len(seen)}"), psm=11)
-                seen.append((k, f, r.state.get("mode"), oa.ocr_has(txt, CH_AT[f][0])))
+                p = oa.shot(o, r, f"handmic {k} {len(seen)}")
+                # the classic screen's 'CH BENCHA' box read alone: the whole screen's read lost it on both (12-04)
+                name = oa.ocr_has(oa.ocr(p, psm=11), CH_AT[f][0]) or oa.ocr_has(oa.ocr(p, box=CH_NAME_BOX, psm=7),
+                                                                                CH_AT[f][0])
+                seen.append((k, f, r.state.get("mode"), name))
                 if int(r.state.get("mode", -1)) != CH_AT[f][1]:
                     raise Refused(f"{n}: {k} recalled {f} in mode {r.state.get('mode')} ({CH_AT[f][1]} wanted)")
             out["recall"] = seen
