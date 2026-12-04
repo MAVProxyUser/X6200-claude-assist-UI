@@ -5237,11 +5237,17 @@ static void rtl_listen_turn(int32_t diff) {
     rtl_scan_set(false);                /* a channel chosen by hand: the scan stops there */
     int64_t c = rtl_hz, half = rtl_view_hz() / 2;
 
-    int64_t was = listen_hz;
+    int64_t was = listen_hz, st = rtl_step_of(was);
 
-    listen_hz = rtl_snap(was + diff * rtl_step_of(was));
-    /* at a grid's edge a step can snap back where it was (108.000's 25 kHz down into FM's 100 kHz channels): more */
-    for (int i = 2; listen_hz == was && i <= 8; i++) listen_hz = rtl_snap(was + diff * i * rtl_step_of(was));
+    if (diff && was > 0 && was % st) {  /* off B's raster (146.520 given as is): the first click to its next step that
+                                         * way, 146.525 up, 146.5125 down */
+        int64_t below = was / st * st;
+        listen_hz = diff > 0 ? below + diff * st : below + (diff + 1) * st;
+    } else {
+        listen_hz = rtl_snap(was + diff * st);
+        /* at a grid's edge a step can snap back where it was (108.000's 25 kHz down into FM's 100 kHz channels): more */
+        for (int i = 2; listen_hz == was && i <= 8; i++) listen_hz = rtl_snap(was + diff * i * st);
+    }
     if (listen_hz < rtl_spectrum_min_hz()) listen_hz = rtl_spectrum_min_hz();
     if (listen_hz > rtl_spectrum_max_hz()) listen_hz = rtl_spectrum_max_hz();
     if (llabs(listen_hz - c) > half * 85 / 100) rtl_tune(listen_hz);
@@ -11550,12 +11556,13 @@ void app_sentry_g_channel_load(void) {
 
 /* ---- B and G on the SDR for the remote (app_sentry.h): what the bench reads, and its two settings ---- */
 
-/* B's channel at hz, as by hand: its scan stopped, the narrowest preset it is in, the stick round it */
+/* B's channel at hz, as by hand: its scan stopped, the narrowest preset it is in, the stick round it. Kept as given,
+ * not put on B's step: 146.520 (the US 2 m calling frequency) is on neither the 12.5 nor the 25 kHz raster and went to
+ * 146.525 (2026-12-04); B's VFO steps put it back on the raster */
 static void b_goto(int64_t hz) {
     int best = -1;
 
     if (hz < rtl_spectrum_min_hz() || hz > rtl_spectrum_max_hz()) return;
-    hz = rtl_snap(hz);
     rtl_scan_set(false);                /* chosen by hand: B's scan stops there */
     for (int i = 0; i < (int)RTL_PRESETS; i++)  /* the narrowest preset it is in (GMRS's, not UHF LMR's) */
         if (hz >= rtl_presets[i].lo && hz <= rtl_presets[i].hi &&

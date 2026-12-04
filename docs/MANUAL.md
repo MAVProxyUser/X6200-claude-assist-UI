@@ -1118,7 +1118,9 @@ the time they show stays true (up to v0.3.12.39 they stopped while it sent).
 - **F5 SCAN CFG**: below.
 - **The MFK** pans the picture by STEP, its push going to the strongest signal (A locks on it, B's channel goes to
   it). **The VFO** tunes the screen's radio only: A's X6200 (MANUAL), B's channel a click at a time (100 kHz
-  in the FM band, 25 kHz on the airband, 12.5 kHz above), the stick following when the channel nears an edge. A tap
+  in the FM band, 25 kHz on the airband, 12.5 kHz above), the stick following when the channel nears an edge. A
+  channel set from the remote between those steps (146.520) is kept as given; the first click goes to the next
+  step that way (146.525 up, 146.5125 down). A tap
   on A's X6200 half locks on the signal tapped (or tunes there); on B's stick half it takes that channel.
 - **The VOL/SQL/RFG knob** on B: its squelch and RF gain are the stick's. The squelch is in dB over the noise of
   the stick's picture (OFF, 1 to 40): open at the level, shut half a second after falling 3 dB under it, eased in
@@ -11222,7 +11224,8 @@ only, the dial not tuned; 0 -1 for none, CB 19 then), `tpwr` (TUNE's own power f
 watt, the state's `tpwr`: 1 up to the radio's top, as Settings > TX Cal > EXTERNAL TUNER sets it), `kt` (CW's key
 tone in Hz, 400-1200 in 10 Hz steps, the state's `kt`, as KEY 1:2's Tone sets it), `bch HZ` (the Sentry B's
 channel, with the narrowest preset it is in, B's scan stopped: only while B shows, else `err bch: only while the
-Sentry shows B`), `gsdr HZ` (G's SDR channel, one of G's plan's: only while G shows with an SDR there and nothing
+Sentry shows B`; kept as given: up to v0.3.13 it went to B's nearest 12.5 or 25 kHz step, 146.520 to
+146.525), `gsdr HZ` (G's SDR channel, one of G's plan's: only while G shows with an SDR there and nothing
 armed; 0 puts G back on the radio at its own channel), `gmp 1|0` (F SYSTEM's GMRS chosen and its panel opened, or
 closed: only while F shows), `gnp 1|0` (F SYSTEM's GHOSTNET chosen and its page opened, or closed: only while F
 shows, else `err gnp: only while the Sentry shows F`). The state says B and G on the SDR: `bhz` (B's channel), `bpre`

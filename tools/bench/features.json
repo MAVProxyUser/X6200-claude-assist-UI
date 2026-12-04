@@ -1396,6 +1396,19 @@
   "manual_ref": "### A and B, the spectrum screens"
  },
  {
+  "id": "sentry-b-channel-exact",
+  "area": "sentry-B",
+  "feature": "B's channel set from the remote between B's steps is kept as given (146.520); the first VFO click goes to the next step that way (146.525 up, 146.5125 down)",
+  "radios": [
+   "x6100",
+   "x6200"
+  ],
+  "needs": "rtl",
+  "how_to_confirm": "set bch 146520000: bhz 146520000; knob main 1: 146525000; set bch 146520000 again, knob main -1: 146512500.",
+  "suite_has": null,
+  "manual_ref": "### A and B, the spectrum screens"
+ },
+ {
   "id": "sentry-b-squelch-gain",
   "area": "sentry-B",
   "feature": "B's squelch (OFF, 1-40 dB over noise; opens at level, shuts 0.5 s after 3 dB under, SQUELCHED shown) and RF gain (R820T steps; HackRF LNA/VGA; bladeRF range); gain applied from the stick's open",
