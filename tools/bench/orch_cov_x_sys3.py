@@ -399,7 +399,8 @@ def t_base_patch(o):
     naming it the result of gcfix5; a copy of Xiegu's file with 16 bytes zeroed: 'nothing written', no file. The
     X6200: the X6100 patch listed, its source not found, 'apply' refused, /mnt/base_update unchanged. Nothing flashed"""
     res = {}
-    dir_sum = "cd /mnt/base_update 2>/dev/null && { ls -la; md5sum *; } 2>/dev/null | md5sum | cut -c1-16"
+    # the files, their dates and contents: not '.', whose time moves when a file is taken out and put back (12-04)
+    dir_sum = "cd /mnt/base_update 2>/dev/null && { ls -l; md5sum *; } 2>/dev/null | md5sum | cut -c1-16"
     try:
         for n, r in _both(o):
             out = res[n] = {}
