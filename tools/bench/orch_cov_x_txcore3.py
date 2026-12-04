@@ -1242,6 +1242,9 @@ def _mic_f(o, n, r, out):
         _key_set(r, "mic_f2", act["nr"])
         _key_set(r, "mic_f2_long", act["nb"])
         oc.classic(r)
+        # the classic screen brings back its dial and mode a moment after, and with "Zoom and step per mode" that
+        # mode's step: set before that, the 1000 went back to 100 ('moved again after being set', 12-04)
+        bench.settled(r, still=0.8, timeout=4.0, keys=("freq", "mode", "step"))
         step0 = _st(r, "step")
         bench.ensure(r, {"step": 1000})
         try:
