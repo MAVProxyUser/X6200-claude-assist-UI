@@ -1388,8 +1388,11 @@ def t_titles_version(o):
                 finally:
                     r.send("close")
                 key = info[n]["base"].split()[0] if info[n]["base"] else ""
-                if not key or not oa.ocr_has(txt, "Baseband") or not oa.ocr_has(txt, key):
-                    raise Refused(f"{n}: Info's Baseband not {key!r} ({txt[:140]!r})")
+                # the font's slashed zero read 8, 4 or @ (12-04: 1.0.8 read 1.8.8): looked for as cwtx's Info test does
+                at = txt.find("Baseband")
+                if not key or not oa.ocr_has(txt, "Baseband") or not (
+                        oa.ocr_has(txt, key) or oa.ocr_alike(txt, f"Baseband {key.lstrip('Vv')}")):
+                    raise Refused(f"{n}: Info's Baseband not {key!r} ({txt[max(at, 0):max(at, 0) + 80]!r})")
             s.confirm("Baseband as the titles")
         return True, f"every title says the release, commit and base alike on both: {res}", res
     except Refused as e:
