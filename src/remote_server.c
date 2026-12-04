@@ -4206,10 +4206,17 @@ static void row_label(lv_obj_t *f, char *out, size_t n) {
     }
 }
 
-/* The selected cell of the first table at or under o (three levels down), "" when none or nothing selected */
+/* The selected cell of the first table at or under o (three levels down), "" when none or nothing selected; or the
+ * child chosen in a grid that is one focus, marked LV_STATE_USER_1 (APP's tiles: apps_menu.c), its labels */
 static void table_cell(lv_obj_t *o, char *out, size_t n, int depth) {
     if (!o || depth > 3 || out[0])
         return;
+    if (depth && lv_obj_has_state(o, LV_STATE_USER_1)) {
+        const char *kind = NULL;
+
+        obj_texts(o, out, n, 0, 0, &kind);
+        return;
+    }
     if (lv_obj_check_type(o, &lv_table_class)) {
         uint16_t r, c;
 

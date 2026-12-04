@@ -491,11 +491,15 @@ def t_sentry_pages(o):
 # =====================================================================================================================
 
 def _tile_to(o, r, word, steps=30):
-    """The icon grid open: the MFK walked tile by tile (focus? read) to the tile reading word, and pressed"""
+    """The icon grid open: the MFK walked tile by tile (focus? read: its cell, the tile chosen; the grid is one focus
+    and its text every tile's, so 'Sentry' was found on Modes, which opened, 12-04) to the tile reading word, and
+    pressed"""
     f = _focus(r)
     seen = []
+    if "cell" not in f:
+        raise Refused(f"{r.name}: focus? gives no cell (a GUI from before it): the tile chosen cannot be read")
     for _ in range(steps):
-        t = str(f.get("text") or "")
+        t = str(f.get("cell") or "")
         seen.append(t[:24])
         if re.search(rf"\b{word}\b", t, re.I):
             r.take_control()

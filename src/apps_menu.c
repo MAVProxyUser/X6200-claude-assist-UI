@@ -117,6 +117,10 @@ static void show_sel(void) {
         lv_obj_set_style_text_color(lv_obj_get_child(tiles[i], 1), on ? TC(sel_text) : TC(text), 0);
         lv_obj_set_style_text_color(lv_obj_get_child(tiles[i], 2), on ? TC(sel_text) : TC(text_dim), 0);
         lv_obj_set_style_img_recolor(lv_obj_get_child(tiles[i], 0), on ? TC(sel_text) : TC(accent), 0);
+        /* the remote's focus? names the tile chosen by this state (its "cell"): the grid is one focus, its text
+         * every tile's */
+        if (on) lv_obj_add_state(tiles[i], LV_STATE_USER_1);
+        else lv_obj_clear_state(tiles[i], LV_STATE_USER_1);
     }
     lv_obj_scroll_to_view(tiles[sel], LV_ANIM_OFF);
 }
