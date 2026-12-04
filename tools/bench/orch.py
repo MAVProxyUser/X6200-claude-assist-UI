@@ -7840,6 +7840,57 @@ SENDS_RE = re.compile(r"\bTX\b|both ways|keyed")
 AIR_WAYS = [tuple(x.split(">", 1)) for x in os.environ.get("AIR_B_WAYS", "").split(",") if ">" in x]
 
 
+# Tests that work an RTL-SDR stick: their code, or a helper's two calls down (interaction._funcs_of), names the stick,
+# its daemon or the SDR. With either radio's stick missing such a test is NOT RUN, never a fail (the owner, 2026-12-04:
+# "ensure the tests ... did not register failures before i got the stick plugged in": the X6200's HOST port had seen
+# no device since its boot)
+STICK_RX = re.compile(r"\bRTL\d?\b|RTL<n>|rtlspec|rtl_\w+|\bsticks?\b|kraken|\bSDR\b", re.I)
+STICK_IDS = ("0bda:2832", "0bda:2838")      # RTL2832U sticks (the KrakenSDR's five are too)
+_stick_need = {}
+_stick_seen = {}                            # radio: (when, sticks lsusb listed)
+
+
+def needs_stick(t):
+    if t.name not in _stick_need:
+        import inspect
+        import interaction as ia
+        srcs = []
+        for f in ia._funcs_of(t.fn, set(), 0):
+            # the orc's own machinery (run, the gates: their words name sticks) left out; a test written here counts
+            if getattr(f, "__module__", "") == __name__ and f is not t.fn:
+                continue
+            try:
+                srcs.append(inspect.getsource(f))
+            except (OSError, TypeError):
+                pass
+        _stick_need[t.name] = bool(STICK_RX.search("\n".join(srcs)))
+    return _stick_need[t.name]
+
+
+def sticks(o, n, max_age=60.0):
+    """How many RTL-SDR sticks lsusb lists on radio n (looked at once a minute at most); None when it cannot tell"""
+    at, k = _stick_seen.get(n, (0.0, None))
+    if time.time() - at > max_age:
+        try:
+            out = bench.ssh(o.r[n].host, "lsusb 2>/dev/null; true", timeout=15)
+            k = sum(out.count(i) for i in STICK_IDS)
+        except (Refused, OSError, Exception):
+            k = None
+        _stick_seen[n] = (time.time(), k)
+    return k
+
+
+def stick_gate(o, t):
+    """Why t may not run now: it works a stick and a radio lists none (lsusb). None: it may run"""
+    if not needs_stick(t):
+        return None
+    gone = [n for n in o.r if sticks(o, n) == 0]
+    if gone:
+        return (f"needs the owner's word: an RTL-SDR stick on {' and '.join(gone)} (its lsusb lists none: the HOST "
+                f"port has seen no device; replug it)")
+    return None
+
+
 def sends_gate(o, t):
     """Why t may not run now, when it transmits (its role says so: TX, both ways, keyed) and the owner's word on the
     radios cable has lapsed (bench.chain_gate's 12 h): such a test is NOT RUN, not failed (2026-11-26: power-steps'
@@ -7978,7 +8029,7 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
                     except OSError:             # its link gone: ready() above or the test says so
                         pass
                 t0 = time.time()
-                gate = sends_gate(o, t)
+                gate = sends_gate(o, t) or stick_gate(o, t)
                 first = None
                 reruns = []                     # the tries the operator's input touched, each said with the result
                 stall_retried = False
@@ -7986,7 +8037,7 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
                     o.stalls = []
                     o.operator = []
                     o.reruns = list(reruns)     # a test may read why it runs again (orc-takes-back)
-                    if gate:                    # the owner's word on the cable lapsed: not run, never a fail
+                    if gate:                    # the owner's word on the cable lapsed, a stick missing: not run
                         ok, says, data = None, f"not run: {gate}", {}
                         break
                     try:
