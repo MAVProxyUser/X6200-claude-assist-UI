@@ -1253,9 +1253,13 @@ def _uses_alone(o, n, r, hz, tci_port, kbd=None):
     holder = {}
 
     def tci():
+        # a new frequency each time, 100 Hz off then back: the radio's own frequency again is no change, so no use
+        # (tci_server.c answers it at once, the manual's "a new frequency from a TCI client"; 12-04 it was sent the
+        # dial it was on, and the rain came)
         if "c" not in holder:
             holder["c"] = _tci_client(r, tci_port)
-        holder["c"].send(f"vfo:0,0,{hz};")
+        holder["tci_k"] = holder.get("tci_k", 0) + 1
+        holder["c"].send(f"vfo:0,0,{hz + (100 if holder['tci_k'] % 2 else 0)};")
 
     def pat():
         said = oa.ssh(r, f"python3 -c {shlex.quote(PAT_PY)} {int(hz)}", 20).strip()
