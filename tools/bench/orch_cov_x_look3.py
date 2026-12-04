@@ -923,8 +923,14 @@ def t_settings_tabs(o):
     ws = _ws()
     res = {}
     bad, look = [], []
+    holder = {}
     o.changing += 1
     try:
+        # the X6100 made like the X6200 first (its own settings back after): the rows' values are each owner's own
+        # choices, and as found they made every tab 4-5 % apart (12-04, LOOK)
+        with o.step(f"{H.A} made like {H.B} for the comparison (its GUI restarted with the rows written)") as s:
+            keep = _pl()._photo_sync(o, H.B, H.A, holder)
+            s.confirm(f"{len(keep['rows'])} rows, the GUI state")
         for tab in TABS:
             if tab == "Wireless":
                 for n in o.r:
@@ -959,6 +965,13 @@ def t_settings_tabs(o):
             except CATCH:
                 pass
         o.changing -= 1
+        if holder.get("keep"):
+            try:
+                left = _pl()._photo_undo(o, H.A, holder["keep"])
+                if left:
+                    bad.append(f"{H.A}: rows not back after the comparison: {left[:12]}")
+            except CATCH as e:
+                bad.append(f"{H.A}: its own settings not put back: {e}")
         oa.home_both(o)
     if bad:
         return False, f"{len(bad)} faults over {len(res)} tabs: " + "; ".join(bad[:16]), res
