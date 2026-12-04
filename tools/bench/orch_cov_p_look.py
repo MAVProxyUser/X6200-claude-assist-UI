@@ -947,7 +947,8 @@ def _convert_mp4(r, name):
     """The web Gallery's own converter (WebCodecs and mp4-muxer in the page) run in headless Chromium over https:
     the MP4's size in bytes"""
     import orch_cov_w_network as nw
-    with nw._page(r, "/gallery", https=True, token=False, mic=False) as (page, _ctx):
+    # in the screen recordings' folder: /gallery alone opens on the folder list, no card on it
+    with nw._page(r, "/gallery#screenrec", https=True, token=False, mic=False) as (page, _ctx):
         ok = page.evaluate("typeof canConvert === 'function' && canConvert()")
         if not ok:
             raise Refused(f"{r.name}: the Gallery page says this browser cannot convert (canConvert false)")
