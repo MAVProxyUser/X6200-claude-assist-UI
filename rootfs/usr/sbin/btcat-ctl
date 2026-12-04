@@ -35,7 +35,8 @@ trust_paired() {
 		bluetoothctl info "$mac" 2>/dev/null | grep -q "Trusted: yes" && continue
 		bluetoothctl trust "$mac" >/dev/null 2>&1 && new=1
 	done
-	[ -n "$new" ] && /usr/sbin/btaudio-ctl save
+	# an if, not &&: nothing new to trust is no failure (btcat-ctl's own exit is close_window's, so it was 1)
+	if [ -n "$new" ]; then /usr/sbin/btaudio-ctl save; fi
 }
 
 close_window() {
