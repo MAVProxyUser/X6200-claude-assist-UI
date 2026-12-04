@@ -1298,6 +1298,14 @@ class Orch:
                     _sy._answer_no(self, r)
             except (Refused, OSError):
                 pass
+        on_b = [n for n, r in self.r.items() if r.state.get("vfo") not in (None, 0)]
+        if on_b and not any(r.tx for r in rs):   # every test takes VFO A: on B the band memory and a TX shift are B's
+            self.st.ev(f"{', '.join(on_b)} on VFO B: both on VFO A first (12-04: a test left both on B, and the TX "
+                       f"shift read reversed, CB C's saved mode A's)", "conf")
+            try:
+                self.both({"vfo": 0})
+            except (Refused, OSError) as e:
+                self.st.ev(f"VFO A not set: {e}", "bad")
         bad = []
         if any(r.tx for r in rs):
             bad.append("a radio on the air")
