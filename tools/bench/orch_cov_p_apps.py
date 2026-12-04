@@ -4416,9 +4416,15 @@ def t_b_iradio_network(o):
                     oa.press_label(r, r"^Play$", _B_IR, rest=1.0)
                     procs = wi._procs(r, r"[x]6100-iradio play")
                     _b_ir_stop(r)
-                    if not any(rows[i][5] in x for x in procs):
-                        raise Refused(f"{n}: the helper played without the station's uuid ({procs})")
-                    return rows[i][0]
+                    # the station played may be a neighbour of the row meant (the window's order is not the cache
+                    # file's line for line, 12-04): what counts is that the helper got the played station's own
+                    # uuid, the one the search lists beside its address
+                    by_url = {x[1]: x[5] for x in rows}
+                    m = next((re.search(r"play\s+(\S+)\s+([0-9a-f-]{36})\b", x) for x in procs
+                              if re.search(r"play\s+\S+\s+[0-9a-f-]{36}", x)), None)
+                    if not m or by_url.get(m.group(1)) != m.group(2):
+                        raise Refused(f"{n}: the helper played without the station's own uuid ({procs})")
+                    return next((x[0] for x in rows if x[1] == m.group(1)), m.group(1))
                 res["click"] = oa.each(o, click, wait=120)
                 s.confirm(str(res["click"]))
             with o.step("the helper with its network replaced: random servers, the click's request, three tries") as s:
