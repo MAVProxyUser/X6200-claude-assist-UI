@@ -1987,13 +1987,11 @@ def t_tx_net_links(o, s, l):
     try:
         with o.step("the link's host tests (tools/zello, tools/svx)") as st:
             for d in ("zello", "svx"):
-                p = subprocess.run(["make", "-s", "-C", os.path.join(HERE, "..", d), "test"], capture_output=True,
-                                   text=True, timeout=300)
-                res[f"host_{d}"] = p.returncode
-                subprocess.run(["make", "-s", "-C", os.path.join(HERE, "..", d), "clean"], capture_output=True,
-                               timeout=60)
-                if p.returncode:
-                    raise Refused(f"tools/{d}'s test failed: {(p.stdout + p.stderr)[-200:]!r}")
+                try:
+                    res[f"host_{d}"] = oa.host_test(d, timeout=300)[-120:]
+                finally:
+                    subprocess.run(["make", "-s", "-C", os.path.join(HERE, "..", d), "clean"], capture_output=True,
+                                   timeout=60)
             st.confirm("both passed")
         oc.ensure_alike(o, 27185000, USB, agc=2)
         _app_on(o, s, 202, "Zello", 27185000, USB)
@@ -2387,13 +2385,12 @@ def t_tx_no_base_data_midrun(o):
     res = {}
     try:
         with o.step("tools/base_guard's host test") as st:
-            d = os.path.join(HERE, "..", "base_guard")
-            p = subprocess.run(["make", "-s", "-C", d, "test"], capture_output=True, text=True, timeout=300)
-            subprocess.run(["make", "-s", "-C", d, "clean"], capture_output=True, timeout=60)
-            res["host"] = (p.returncode, (p.stdout + p.stderr)[-300:])
-            if p.returncode:
-                raise Refused(f"tools/base_guard's test failed: {res['host'][1]!r}")
-            st.confirm(res["host"][1][-80:])
+            try:
+                res["host"] = oa.host_test("base_guard", timeout=300)
+            finally:
+                subprocess.run(["make", "-s", "-C", os.path.join(HERE, "..", "base_guard"), "clean"],
+                               capture_output=True, timeout=60)
+            st.confirm(res["host"][-80:])
         with o.step("each radio's base log: its 'no data from the base' lines") as st:
             for n, r in _both(o):
                 out = oa.ssh(r, f"grep -h 'no data from the base' {BASE_LOG} {BASE_LOG}.1 2>/dev/null | tail -3; true")

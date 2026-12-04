@@ -138,27 +138,16 @@ def _until(cond, secs, every=0.2):
 
 
 def _host(d, target="test", timeout=600):
-    """The GUI's own host test in tools/d (make -s TARGET): its output's tail; Refused when it fails. Its build is
-    left where it is (the next run builds less)"""
-    p = subprocess.run(["make", "-s", "-C", os.path.join(TOOLS, d), target], capture_output=True, text=True,
-                       timeout=timeout)
-    tail = (p.stdout + p.stderr).strip()[-300:]
-    if p.returncode:
-        raise Refused(f"tools/{d}'s host test ({target}) failed: {tail[-220:]!r}")
-    return tail
+    """The GUI's own host test in tools/d (make -s TARGET): its output's tail; Refused when it fails. One that builds
+    only on Linux runs on the X6100 (radio_checks.sh) or is judged by CI's Host checks on its sources as now
+    (oa.host_test)"""
+    return oa.host_test(d, target, timeout=timeout)
 
 
 def _host_run(d, build, run, timeout=600):
-    """A host test built by make (target build) and run as given (a list, in tools/d): its output's tail"""
-    base = os.path.join(TOOLS, d)
-    p = subprocess.run(["make", "-s", "-C", base, build], capture_output=True, text=True, timeout=timeout)
-    if p.returncode:
-        raise Refused(f"tools/{d}: {build} not built: {(p.stdout + p.stderr)[-200:]!r}")
-    p = subprocess.run(run, cwd=base, capture_output=True, text=True, timeout=timeout)
-    tail = (p.stdout + p.stderr).strip()[-300:]
-    if p.returncode:
-        raise Refused(f"tools/{d}: {' '.join(run)} failed: {tail[-220:]!r}")
-    return tail
+    """A host test built by make (target build) and run as given (a list, in tools/d): its output's tail (one that
+    builds only on Linux: as oa.host_test judges it)"""
+    return oa.host_test(d, build, run=run, timeout=timeout)
 
 
 def _sql(r, q):

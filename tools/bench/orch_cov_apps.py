@@ -24,6 +24,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -382,6 +383,106 @@ def ocr_has(text, *words):
 ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T", "2": "2Z", "3": "38", "4": "40A", "5": "5S6", "6": "6508G",
               "7": "71T", "8": "8B0365S", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
               "G": "G6", "A": "A4"}         # A: the red status line's "not a stream" read "not 4 stream"
+
+
+# ---- The GUI's host tests (tools/*/), run from the bench on this computer ----
+
+GH_REPO = "MAVProxyUser/X6200-claude-assist-UI"
+RADIO_CHECKS = ("tune", "txlevel", "beacon", "tci")     # tools/radio_checks.sh cross-builds these and runs them
+# what does not build or run on macOS (and does on CI's Linux): no --wrap, no linux/*.h, no unshare, no AF_PACKET;
+# tools/svxconnect's native build of the pinned SVXConnect against Homebrew's OpenSSL 4 (svx's helper test)
+LINUX_ONLY_RE = re.compile(r"linux/[a-z_]+\.h' file not found|unknown options?: --wrap|SOCK_CLOEXEC|"
+                           r"pthread_condattr_setclock|unshare: |Protocol not supported|xkbcommon|"
+                           r"tools/svxconnect/build\.sh failed")
+_CI_HOST_LOGS = {}
+
+
+def _host_inputs(d):
+    """What tools/d's test is built from, as paths from the repository's top: its folder, the src/ files and the other
+    tools' files its Makefile names"""
+    top = os.path.abspath(os.path.join(HERE, "..", ".."))
+    paths = {f"tools/{d}/"}
+    try:
+        mk = open(os.path.join(top, "tools", d, "Makefile")).read()
+    except OSError:
+        return sorted(paths)
+    for m in re.finditer(r"\$\(SRC\)/([\w./-]+)", mk):
+        paths.add(f"src/{m.group(1)}")
+    for m in re.finditer(r"\.\./([a-z0-9_]+)/([\w./-]+)", mk):
+        if m.group(1) != "src":
+            paths.add(f"tools/{m.group(1)}/{m.group(2)}")
+    for py in sorted(os.listdir(os.path.join(top, "tools", d))):     # the tools its Python tests run (svxconnect)
+        if py.endswith(".py"):
+            try:
+                text = open(os.path.join(top, "tools", d, py)).read()
+            except OSError:
+                continue
+            for m in re.finditer(r'HERE, "\.\.", "([a-z0-9_]+)"', text):
+                if m.group(1) != "src":
+                    paths.add(f"tools/{m.group(1)}/")
+    return sorted(paths)
+
+
+def ci_host_pass(d, runs=15):
+    """CI's Host checks (Linux) passed tools/d on a commit whose inputs to it are as they are now: (sha, its line), or
+    None. The job's log is read for 'PASS   d', not only its conclusion (a SKIP passes the job too)"""
+    top = os.path.abspath(os.path.join(HERE, "..", ".."))
+    try:
+        out = subprocess.run(["gh", "-R", GH_REPO, "run", "list", "-L", str(runs * 2), "--json",
+                              "databaseId,name,headSha,conclusion"], capture_output=True, text=True, timeout=60).stdout
+        listed = [x for x in json.loads(out or "[]") if x.get("name") == "Host checks" and
+                  x.get("conclusion") == "success"][:runs]
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    inputs = _host_inputs(d)
+    for x in listed:
+        sha = x["headSha"]
+        same = subprocess.run(["git", "-C", top, "diff", "--quiet", sha, "--", *inputs], capture_output=True,
+                              timeout=60)
+        if same.returncode != 0:    # changed since (or the commit not here): not that run's
+            continue
+        rid = x["databaseId"]
+        if rid not in _CI_HOST_LOGS:
+            try:
+                _CI_HOST_LOGS[rid] = subprocess.run(["gh", "-R", GH_REPO, "run", "view", str(rid), "--log"],
+                                                    capture_output=True, text=True, timeout=180).stdout
+            except (OSError, subprocess.SubprocessError):
+                continue
+        m = re.search(rf"PASS +{re.escape(d)} +(.*)", _CI_HOST_LOGS[rid])
+        if m:
+            return sha, m.group(1).strip()
+    return None
+
+
+def host_test(d, target="test", run=None, timeout=600):
+    """tools/d's host test, wherever it can run: here (make TARGET, then run as a list in tools/d if given); on the
+    X6100 by tools/radio_checks.sh for the four it cross-builds; else, for one that builds only on Linux (macOS has
+    no --wrap, no linux/input.h, no unshare), CI's Host checks pass on a commit with its inputs as now. Its output's
+    tail, which says where; Refused when it fails, or when nothing here or in CI has run it on these sources"""
+    tools = os.path.abspath(os.path.join(HERE, ".."))
+    base = os.path.join(tools, d)
+    darwin = sys.platform == "darwin"
+    if darwin and d in RADIO_CHECKS and target == "test" and run is None:
+        p = subprocess.run([os.path.join(tools, "radio_checks.sh"), d], capture_output=True, text=True,
+                           timeout=timeout, env={**os.environ, "RADIO": "root@x6100.local"})
+        tail = (p.stdout + p.stderr).strip()[-300:]
+        if p.returncode:
+            raise Refused(f"tools/{d}'s host test on the X6100 (radio_checks.sh) failed: {tail[-220:]!r}")
+        return f"on the X6100 (radio_checks.sh): {tail}"
+    p = subprocess.run(["make", "-s", "-C", base, target], capture_output=True, text=True, timeout=timeout)
+    if p.returncode == 0 and run:
+        p = subprocess.run(run, cwd=base, capture_output=True, text=True, timeout=timeout)
+    tail = (p.stdout + p.stderr).strip()[-300:]
+    if p.returncode == 0:
+        return tail
+    if darwin and LINUX_ONLY_RE.search(p.stdout + p.stderr):
+        subprocess.run(["make", "-s", "-C", base, "clean"], capture_output=True, timeout=60)
+        ci = ci_host_pass(d)
+        if ci:
+            return f"Linux only: CI's Host checks passed it on {ci[0][:8]}, its sources as now: {ci[1]}"
+        raise Refused(f"tools/{d}'s host test builds only on Linux, and no CI Host checks run passed it with its "
+                      f"sources as now (push, then CI runs it): {tail[-160:]!r}")
+    raise Refused(f"tools/{d}'s host test ({target}) failed: {tail[-220:]!r}")
 
 
 B_TUNED_BOX = (208, 76, 396, 100)      # page B's TUNED box: '441.000 MHZ'

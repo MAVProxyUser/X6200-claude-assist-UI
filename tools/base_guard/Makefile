@@ -6,8 +6,16 @@ CFLAGS := -std=gnu11 -Wall -Wextra -O1 -g -I $(SRC) -DBASE_GUARD_LOG='"base_guar
 
 all: test
 
+# macOS's linker has no --wrap (the bench runs this test there, tx-no-base-data-midrun): base_guard.c's time() calls
+# renamed to the test's clock instead
+ifeq ($(shell uname -s),Darwin)
+WRAP := -Dtime=__wrap_time
+else
+WRAP := -Wl,--wrap=time
+endif
+
 base_guard_test: base_guard_test.c $(SRC)/base_guard.c $(SRC)/base_guard.h
-	$(CC) $(CFLAGS) -o $@ base_guard_test.c $(SRC)/base_guard.c -Wl,--wrap=time
+	$(CC) $(CFLAGS) -o $@ base_guard_test.c $(SRC)/base_guard.c $(WRAP)
 
 test: base_guard_test
 	./base_guard_test
