@@ -1306,6 +1306,8 @@ class Orch:
                 self.both({"vfo": 0})
             except (Refused, OSError) as e:
                 self.st.ev(f"VFO A not set: {e}", "bad")
+        if not any(r.tx or r.state.get("vfo") not in (None, 0) for r in rs):
+            self.bands_on_a()
         bad = []
         if any(r.tx for r in rs):
             bad.append("a radio on the air")
@@ -1343,6 +1345,25 @@ class Orch:
         with self.st.lock:
             self.st.sync.update(ok=True, since=time.time())
         self.st.ev("ready after putting right: both locked, alike", "ok")
+
+    def bands_on_a(self):
+        """Every band's own VFO memory (band_params 'vfo') on A: a band key opens a band on the VFO it was left on, and
+        tests walked bands while a test had left both radios on B (12-04: 160 m to 6 m but 15/12/60 m remembered B on
+        both, and 40 m SSB opened on B's 7.083 for txcore3-band-last-freq). Written behind the GUI, which reads a band's
+        row as it opens it; the band in use is on A already (ready())"""
+        q = "sqlite3 -readonly -cmd '.timeout 3000' /mnt/params.db \"select group_concat(bands_id) from band_params " \
+            "where name='vfo' and val=1\""
+        w = "sqlite3 -cmd '.timeout 3000' /mnt/params.db \"update band_params set val=0 where name='vfo' and val=1\""
+        for n, r in self.r.items():
+            if r.simulated:
+                continue
+            try:
+                ids = bench.ssh(r.host, f"b=$({q}); [ -n \"$b\" ] && {w}; echo \"$b\"", timeout=20).strip()
+            except (Refused, OSError, subprocess.SubprocessError) as e:
+                self.st.ev(f"{n}: the bands' VFO memory not read: {e}", "bad")
+                continue
+            if ids:
+                self.st.ev(f"{n}: bands {ids} remembered VFO B: put on A (every test opens a band on A)", "conf")
 
     PAIR = ("filter", "pre", "att", "agc", "rfg", "sql", "nb", "nr", "rit", "split", "zoom")
 
