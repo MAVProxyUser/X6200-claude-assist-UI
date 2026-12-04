@@ -5172,7 +5172,9 @@ repeater's input, or a QO-100 station whose receive and transmit converters
 put the satellite at two different frequencies. Where: Settings > General >
 CONTROLS > TX shift <band>, kHz (the band the radio is on; not shown on a band
 the radio cannot transmit on), or the web configurator's Bands page, TX shift
-column. 0 is off; up to 10 MHz up or down (9999 kHz in Settings).
+column. 0 is off; up to 10 MHz up or down (9999 kHz in Settings). A shift
+set on the web for the band the radio is on comes at once (up to
+v0.3.12.49 only once the radio had left the band and come back).
 
 - With a shift, split comes on and VFO B stays at VFO A + the shift, in A's
   mode: tune A anywhere (the knob, a memory, the band keys, CAT, TCI, the
@@ -7937,7 +7939,11 @@ Cluster app (APP > Cluster; pages `(CLUSTER 1:2)` and `(CLUSTER 2:2)`):
   it, Server again or ESC to close. The choice is saved in
   `/mnt/cluster.conf`. Order: by frequency around the VFO (`Freq`) or newest
   first (`Time`). Link: the cluster login on or off.
-- Order and band view are saved and shared with the cluster column.
+- Order and band view are saved and shared with the cluster column. Changed
+  elsewhere while the app is open (the web configurator's Display page,
+  Settings > Cluster, the MFK's Cluster items, the remote), the list is sorted
+  again within a moment (up to v0.3.12.49 it kept the old order until the next
+  spot came in).
 - The status line shows the WiFi and cluster state ("Set your callsign",
   "No network: WiFi or Ethernet", "Connecting...", "WiFi - logging in...",
   "Logged in as ON6URE-2", "Cluster link off", or the error and "retrying" or

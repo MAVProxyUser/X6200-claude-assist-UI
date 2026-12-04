@@ -149,6 +149,7 @@ static const cluster_filter_t *flt;
 static uint32_t filter_gen;
 static int32_t  last_vfo;
 static int      last_band = -2;
+static int32_t  last_order = -1, last_all = -1; /* Newest first and All bands as the list was last built */
 static uint16_t now_min;
 static char     server[128];
 static int      server_port;
@@ -588,6 +589,18 @@ static void timer_cb(lv_timer_t *t) {
         changed = true; /* "new" marks age */
     }
 
+    /* Newest first and All bands can be changed from the web, Settings > Cluster, the remote or the MFK's Cluster
+     * items too: the list built again at once (up to v0.3.12.49 it kept the old order till a spot came in, 12-04) */
+    int32_t order = param_i_get(cfg_cluster_order), all = param_i_get(cfg_cluster_all_bands);
+    if (order != last_order || all != last_all) {
+        last_order = order;
+        last_all   = all;
+        follow_vfo = true;
+        changed    = true;
+        if (buttons_get_cur_page() == &btn_page_1) buttons_refresh(&btn_band);
+        if (buttons_get_cur_page() == &btn_page_2) buttons_refresh(&btn_order);
+    }
+
     /* The server can be changed from the web configurator too, and the filters. */
     if (cluster_config_mtime() != conf_mtime) load_server();
     if (cluster_filter() != flt || cluster_filter()->gen != filter_gen) {
@@ -900,6 +913,8 @@ static void construct_cb(lv_obj_t *parent) {
     sel        = -1;
     last_vfo   = cparam_i_get(cfg_fg_freq);
     last_band  = vfo_band();
+    last_order = param_i_get(cfg_cluster_order);
+    last_all   = param_i_get(cfg_cluster_all_bands);
     spots_gen  = 0;
     all_count  = 0;
     view_mode  = 0;
@@ -989,6 +1004,7 @@ static void close_cb(button_data_t *data) {
 static void band_all_cb(button_data_t *data) {
     bool all = !param_i_get(cfg_cluster_all_bands);
     param_i_set(cfg_cluster_all_bands, all);
+    last_all = all;
     buttons_refresh(data);
     follow_vfo = true;
     rebuild();
@@ -1011,6 +1027,7 @@ static const char *order_label(void) {
 /* By frequency around the VFO <-> newest first */
 static void order_cb(button_data_t *data) {
     param_i_set(cfg_cluster_order, !by_time());
+    last_order = by_time();
     buttons_refresh(data);
     follow_vfo = true;
     rebuild();

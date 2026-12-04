@@ -11,6 +11,9 @@
  *    {"cmd":"wifi_nets"}                              -> {"t":"wifi_nets","nets":[{"uuid","name","active","dhcp","ip",..}]}
  *    {"cmd":"wifi_net_set","uuid":..,"dhcp":0|1,"ip":..,"mask":..,"gw":..,"dns":..}   a saved WiFi network's address
  *    {"cmd":"band_use","lo":hz,"hi":hz}               -> {"t":"band_use","use":0|1|2} (none, receive, transmit)
+ *    {"cmd":"band_shift","id":band,"hz":shift}        -> {"t":"ok"}: the web Bands page wrote a band's TX shift (and
+ *                                                        split) in the database: the band the radio is on takes it now
+ *                                                        (tx_shift_set), another at its next switch, as before
  *    {"cmd":"digi_lists"}                             -> {"t":"digi_lists","plan":p,"region":r,"lists":{"6":[[hz,own]...],..}}
  *    {"cmd":"tx_ranges_read"}                         -> {"t":"tx_ranges", "tx_own_count":n, ...} after the own TX list
  *                                                        is read again (the web server wrote its file)
@@ -457,6 +460,32 @@ static const char *band_use_get(cJSON *req, char *out, size_t size, int *l) {
     return NULL;
 }
 
+/* The web Bands page's TX shift for the band the radio is on: written in the database by the web server, which the
+ * GUI reads at a band switch only, so up to v0.3.12.49 the shift came only once the radio left the band and came back
+ * (found by the orc's txp-shift-setting, 12-04). Applied on the LVGL thread, where the band id is current */
+typedef struct {
+    int32_t id, hz;
+} band_shift_t;
+
+static void band_shift_apply(void *arg) {
+    const band_shift_t *b = (const band_shift_t *)arg;
+
+    if (cfg_sm.current_band_id() == b->id && cfg_sm.p_band_tx_shift.get() != b->hz)
+        cfg_sm.tx_shift_set(b->hz);
+}
+
+static const char *band_shift_set(cJSON *req, band_shift_t *b) {
+    cJSON *id = cJSON_GetObjectItemCaseSensitive(req, "id");
+    cJSON *hz = cJSON_GetObjectItemCaseSensitive(req, "hz");
+
+    if (!cJSON_IsNumber(id) || !cJSON_IsNumber(hz) || id->valuedouble < 0 || id->valuedouble > 1e6 ||
+        fabs(hz->valuedouble) > SettingsManager::TX_SHIFT_MAX)
+        return "Invalid shift";
+    b->id = (int32_t)id->valuedouble;
+    b->hz = (int32_t)hz->valuedouble;
+    return NULL;
+}
+
 /* The lists the band keys of PSK, Olivia and JTTY step through (digi_freqs.c): the band plan in use (bp_plan_t), its
  * region, and for each of the three types every dial frequency with 1 for the user's own. The web Digital modes page
  * shows them beside the user's rows, the region and the built-in lists being the GUI's alone. Answered from this
@@ -748,6 +777,10 @@ static int handle_line(const char *line, char *out, size_t size) {
             err = "Busy, try again";
     } else if (!strcmp(name->valuestring, "band_use")) {
         err = band_use_get(req, out, size, &l);
+    } else if (!strcmp(name->valuestring, "band_shift")) {
+        band_shift_t b;
+        if (!(err = band_shift_set(req, &b)) && !scheduler_call(band_shift_apply, &b))
+            err = "Busy, try again";
     } else if (!strcmp(name->valuestring, "digi_lists")) {
         l = digi_lists_get(out, size);
     } else if (!strcmp(name->valuestring, "radio_get")) {

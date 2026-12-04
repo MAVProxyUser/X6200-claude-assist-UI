@@ -68,7 +68,16 @@ def bands_add(dbcon):
 
 @app.post('/api/bands/<band_id:int>')
 def bands_set(band_id, dbcon):
-    return freq_list_change(functools.partial(freq_lists.update_band, band_tx=band_tx), dbcon, band_id)
+    old = next((b for b in freq_lists.bands(dbcon) if b["id"] == band_id), None)
+    reply = freq_list_change(functools.partial(freq_lists.update_band, band_tx=band_tx), dbcon, band_id)
+    new = next((b for b in freq_lists.bands(dbcon) if b["id"] == band_id), None)
+    shift = (new or {}).get("params", {}).get("tx_shift", 0)
+    if old and new and shift != old["params"].get("tx_shift", 0):
+        # the GUI reads a band's parameters at a band switch: the band it is on told (cfg_socket.cpp band_shift),
+        # this change committed first, the GUI writing the same two rows as it applies it
+        dbcon.commit()
+        display_call({"cmd": "band_shift", "id": band_id, "hz": shift})
+    return reply
 
 
 @app.delete('/api/bands/<band_id:int>')
