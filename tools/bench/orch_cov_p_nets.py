@@ -168,7 +168,7 @@ def _by_line(im, diff=15):
     return out
 
 
-def _tsv_rows(path, box=None, psm=6, scale=3, by_line=False, bright=0):
+def _tsv_rows(path, box=None, psm=6, scale=3, by_line=False, bright=0, raw=False):
     """The lines tesseract reads in path (or its box), each {y, text, words: [(word, (x0, y0, x1, y1))], box}, in the
     picture's own coordinates, top to bottom (the picture inverted: the GUI's light text on dark; by_line: each pixel
     line against its own ground, _by_line; bright: only the pixels lighter than it, as the column's text over the
@@ -184,6 +184,8 @@ def _tsv_rows(path, box=None, psm=6, scale=3, by_line=False, bright=0):
         big = im.point(lambda v: 0 if v > bright else 255).resize((im.width * scale, im.height * scale), Image.LANCZOS)
     elif by_line:
         big = _by_line(im).resize((im.width * scale, im.height * scale), Image.LANCZOS)
+    elif raw:
+        big = im.resize((im.width * scale, im.height * scale), Image.LANCZOS)
     else:
         big = ImageOps.invert(im.resize((im.width * scale, im.height * scale), Image.LANCZOS))
     tmp = f"{path}.tsv.png"
@@ -223,6 +225,19 @@ def _ink(path, box):
     px = sorted(im.getdata(), key=sum, reverse=True)
     top = px[:max(1, len(px) // 5)]
     return tuple(sum(c[i] for c in top) // len(top) for i in range(3))
+
+
+WF_CALLS_Y = 145         # the spots' calls over the waterfall start under the spot bar (152); the kHz scale is above
+
+
+def _glyph_ink(path, box):
+    """The colour a small glyph is filled with ('*' after a call): the commonest of the box's brightest twentieth of
+    pixels. _ink's brightest fifth of a 10 px box takes in the glyph's dim edges and the ground (12-04: the Sentry's
+    '*' read (160, 141, 83), drawn (242, 216, 134))"""
+    from PIL import Image
+    im = Image.open(path).convert("RGB").crop(tuple(int(v) for v in box))
+    px = sorted(im.getdata(), key=sum, reverse=True)
+    return collections.Counter(px[:max(1, len(px) // 20)]).most_common(1)[0][0]
 
 
 def _px(path, xy):
@@ -272,6 +287,41 @@ def _side_fill(path, box, want, slack=40):
         px = [im.getpixel((x, y)) for y in range(y0, y1) for x in xs if 0 <= x < im.width and 0 <= y < im.height]
         sides.append(sum(_near_rgb(c, want, slack) for c in px) / max(1, len(px)))
     return min(sides)
+
+
+def _filled_boxes(path, box, want, slack=40, min_w=24, max_w=300):
+    """The boxes of labels filled in want inside box (an inverted call: dark letters on the spots' colour), each its
+    letters' box (the fill's 2 px pad off): the fill's top and bottom pad rows are its long runs of want, joined when
+    they span the same x within 20 rows (the spot bar's full-width run and the spots' 4 px lines left out)"""
+    from PIL import Image
+    im = Image.open(path).convert("RGB").crop(box)
+    w, h = im.size
+    px = list(im.getdata())
+    runs = []
+    for y in range(h):
+        x = 0
+        while x < w:
+            if _near_rgb(px[y * w + x], want, slack):
+                x1 = x
+                while x1 + 1 < w and _near_rgb(px[y * w + x1 + 1], want, slack):
+                    x1 += 1
+                if min_w <= x1 - x + 1 <= max_w:
+                    runs.append((y, x, x1))
+                x = x1 + 1
+            else:
+                x += 1
+    out = []        # [first x, top, last x, bottom, the runs' latest start, earliest end]
+    for y, x0, x1 in runs:
+        for b in out:
+            if abs(b[0] - x0) <= 3 and abs(b[2] - x1) <= 3 and 0 <= y - b[3] <= 20:
+                b[3] = y
+                b[4], b[5] = max(b[4], x0), min(b[5], x1)
+                break
+        else:
+            out.append([x0, y, x1, y, x0, x1])
+    # its letters' box inside the fill's inner edges (the spot's line above it joins its top rows 2 px wider, 12-04)
+    return [(box[0] + b[4] + 2, box[1] + b[1] + 2, box[0] + b[5] - 2, box[1] + b[3] - 1)
+            for b in out if b[3] - b[1] >= 8]
 
 
 def _magenta(c):
@@ -611,6 +661,13 @@ def _close_digits(a, b):
     return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= 1
 
 
+def _khz_like(word, f):
+    """An OCR word holds f's kHz: its digits' last ones (a stray mark before them read '1' or a letter: '114842',
+    'K¥14874', 12-04) alike but for one look-alike"""
+    k, d = str(f // 1000), re.sub(r"[^0-9]", "", word.replace("@", "0"))
+    return len(d) >= len(k) and _close_digits(d[-len(k):], k)
+
+
 def _row_hz(text):
     """A list row's frequency from its first number ('14.074.0' or '144.300'), Hz, or None"""
     text = re.sub(r"[,.]+", ".", text.replace("O", "0").replace("o", "0").replace("@", "0"))
@@ -620,8 +677,9 @@ def _row_hz(text):
     return int(m.group(1)) * 1000000 + int(m.group(2)) * 1000 + int(m.group(3) or 0) * 100
 
 
-# The Sentry font's look-alikes in calls, made one on top of orch_cov_w_internet's LOOSE (12-04: the list's LZ7VCE read
-# 'L2?VCE', 2 of its 3 rows matched; the slashed 0 reads 4 or B, 9 reads S, 7 reads ?, % or T)
+# The Sentry font's look-alikes in calls, made one on top of orch_cov_w_internet's LOOSE (12-04: a 6-letter call in the
+# list read with its Z a 2 and its 7 a '?', 2 of its 3 rows matched; the slashed 0 reads 4 or B, 9 reads S, 7 reads ?,
+# % or T)
 CALL_FOLD = str.maketrans({"Z": "2", "?": "7", "%": "7", "T": "7", "4": "0", "B": "0", "9": "5", "G": "0"})
 
 
@@ -630,10 +688,15 @@ def _cfold(s):
     return wi._loose((s or "").upper().translate(CALL_FOLD))
 
 
+def _unstar(word):
+    """A call as read without the '*' after it (read '*x' too: 'ADYN*x', 12-04)"""
+    return re.sub(r"\*[xX+]?$", "", word)
+
+
 def _call_like(word, call, least=0.75):
     """An OCR word reads like call: compared with the lookalikes made one (_cfold)"""
     import difflib
-    a, b = _cfold(call), _cfold(word.rstrip("*"))
+    a, b = _cfold(call), _cfold(_unstar(word))
     return len(a) >= 3 and difflib.SequenceMatcher(None, a, b).ratio() >= least
 
 
@@ -647,7 +710,7 @@ def _match_rows(rows, spots, least=0.75, xmax=None):
     import difflib
     out, used = [], set()
     for i, x in enumerate(rows):
-        words = [_cfold(w.rstrip("*")) for w, b in x["words"] if xmax is None or b[0] < xmax]
+        words = [_cfold(_unstar(w)) for w, b in x["words"] if xmax is None or b[0] < xmax]
         best, score = None, 0.0
         for k, sp in enumerate(spots):
             c = _cfold(sp["c"])
@@ -681,13 +744,52 @@ def _col_title_read(p, band, order):
 def _col_lines(p, spots):
     """The cluster column's rows matched to spots, top down: as read (the dim old rows), then its bright pixels only
     for the spots not matched (the young rows over the waterfall seen through it): (lines, [(index, spot)])"""
-    lines = _tsv_rows(p, wi.COLUMN_BOX)
+    def below_title(rows):
+        # the box takes in the frequency scale over the waterfall (with the spectrum on, 12-04: '14.044 14.046 14.047'
+        # matched a spot's kHz and its last digits an age): only the rows under the column's title
+        top = next((x["y"] for x in rows if re.search(r"luster|LUSTER", x["text"])), None)
+        return rows if top is None else [x for x in rows if x["y"] > top + 4]
+
+    lines = below_title(_tsv_rows(p, wi.COLUMN_BOX))
     pairs = _match_rows(lines, spots)
     seen = {id(x) for _, x in pairs}
-    more = _tsv_rows(p, wi.COLUMN_BOX, bright=140)
+    more = below_title(_tsv_rows(p, wi.COLUMN_BOX, bright=140))
     pairs += [(i + len(lines), x) for i, x in _match_rows(more, spots) if id(x) not in seen]
     lines = lines + more
     return lines, sorted(pairs, key=lambda t: lines[t[0]]["y"])
+
+
+# the column's mode word, with the font's look-alikes for CW ('CH', 'Cl', 'Chl', 'CM', 'cu', 12-04)
+COL_MODE_RX = re.compile(r"(?<![A-Z0-9])(CW|SSB|USB|LSB|DIG|FT8|FT4|AM|FM|RTTY|D|C[WHLIMUV1|]{1,2}|TW)(?![A-Z0-9])")
+
+
+def _col_whole(row):
+    """A column row read whole by its own words: its kHz (5 digits, the slashed 0 read '@'), a call (3 or more, a
+    letter: its digits read as letters too, 'kISOEZ') and its age last ('13m'; 1m read 'im')"""
+    ws = [w for w, _ in row["words"]]
+    return len(ws) >= 3 and re.fullmatch(r"[0-9@]{5}", ws[0]) is not None and len(ws[1]) >= 3 and \
+        re.search(r"[A-Za-z]", ws[1]) is not None and re.fullmatch(r"(\d{1,2}|[iIl|])m", ws[-1]) is not None
+
+
+def _col_ages(lines):
+    """The column's rows by the age they show: ([call boxes under 2 min], [(call box, its role) 10 min or more]: 10-29
+    min the theme's age_old, 30 and over its text_mute, cluster_column.c age_color); a row its kHz (5 digits, the
+    slashed 0 read '@'), its call (the next word: 3 or more, a letter) and its age last ('13m'; 1m read 'im')"""
+    young, old = [], []
+    for row in lines:
+        ws = row["words"]
+        if len(ws) < 3 or not re.fullmatch(r"[0-9@]{5}", ws[0][0]) or len(ws[1][0]) < 3 or \
+                not re.search(r"[A-Za-z]", ws[1][0]):
+            continue
+        m = re.fullmatch(r"(\d{1,2}|[iIl|])m", ws[-1][0])       # a word of its own: '41m' read 'dim' was 1m
+        if not m:
+            continue
+        age = 1 if m.group(1) in "iIl|" else int(m.group(1))
+        if age < 2:
+            young.append(ws[1][1])
+        elif age >= 10:
+            old.append((ws[1][1], "age_old" if age < 30 else "text_mute"))
+    return young, sorted(old, key=lambda x: x[1] != "age_old")     # 10-29 min first
 
 
 def _list_view(p):
@@ -734,13 +836,40 @@ def t_cl_band_list(o):
                 rows, vfo = _list_view(p)
                 L = [x for x in wi.spots(r) if wi.band_of(x["f"]) == band]
                 matched = _match_rows(rows, L, xmax=APP_CALL_X)     # by the call (OCR's digits: no frequency to trust)
-                hz = [(i, sp["f"]) for i, sp in matched]
-                if vfo is None or len(hz) < 3:
-                    raise Refused(f"{n}: the list read: VFO row {vfo}, {len(hz)} rows matched to spots "
+                # each row's frequency: its spot's or the row's own as read, whichever keeps the order: the remote's
+                # 80 spots lack some of the app's (61 of 108), and the call matched another spot of the same call or a
+                # call alike (12-04: a row on 14.044.0 matched its call's spot on 14.048; a row on 14.047.0 matched a
+                # call alike on 14.265), while OCR misreads the row's digits too ('14,.8@43,9' for 14.043.9, 14.004.0
+                # for 14.044.0). The rows in the list's order with the VFO row's dial among them, each the least of
+                # its two that is not under the row before it: in order if each has one
+                if vfo is None or len(matched) < 3:
+                    raise Refused(f"{n}: the list read: VFO row {vfo}, {len(matched)} rows matched to spots "
                                   f"({[x['text'][:30] for x in rows][:6]})")
-                seq = [f for _, f in hz]
-                if seq != sorted(seq):
-                    raise Refused(f"{n}: the rows not in frequency order: {[(sp['c'], sp['f']) for _, sp in matched]}")
+
+                def cands(i, sp):
+                    h = rows[i].get("hz")
+                    if h is None:
+                        return [sp["f"]]
+                    if wi.band_of(h) == band:
+                        return sorted({sp["f"], h})
+                    # off the band: the slashed 0 read 4, 6 or 8 ('14,839.80' for a row's 14.039.0, whose call's
+                    # spot the remote had on 14.292 alone; '14,436.86' for 14.036.0, 12-04), each such digit of its
+                    # kHz a 0 in turn, where that lands on the band
+                    k = str(h // 1000)
+                    return sorted({sp["f"]} | {v for v in (int(k[:j] + "0" + k[j + 1:]) * 1000 + h % 1000
+                                                           for j in range(len(k)) if k[j] in "468")
+                                               if wi.band_of(v) == band})
+                seq_c = sorted([(i, cands(i, sp), sp["c"]) for i, sp in matched] + [(vfo, [dial], "VFO")],
+                               key=lambda x: x[0])
+                prev, hz = 0, []
+                for i, cs, c in seq_c:
+                    f = next((x for x in cs if x >= prev), None)
+                    if f is None:
+                        raise Refused(f"{n}: the rows not in frequency order: {c} ({cs}) under {prev} "
+                                      f"({[(c_, cs_) for _, cs_, c_ in seq_c]})")
+                    prev = f
+                    if i != vfo:
+                        hz.append((i, f))
                 above = [f for i, f in hz if i < vfo]
                 below = [f for i, f in hz if i > vfo]
                 if (above and max(above) > dial) or (below and min(below) < dial):
@@ -768,10 +897,11 @@ def t_cl_band_list(o):
                     words = rows[i]["words"]
                     k = next((j for j, (t, _) in enumerate(words) if _call_like(t, sp["c"])), None)
                     nxt = words[k + 1] if k is not None and k + 1 < len(words) else None
-                    star = words[k][1] if k is not None and words[k][0].endswith("*") else \
-                        nxt[1] if nxt and nxt[0] in ("*", "x", "X", "+") else None
+                    # the star glyph read '*x' at the call's end too ('ADYN*x', 12-04)
+                    star = words[k][1] if k is not None and re.search(r"\*[xX+]?$", words[k][0]) else \
+                        nxt[1] if nxt and nxt[0] in ("*", "x", "X", "+", "*x") else None
                     if star:
-                        stars.append((sp["c"], _ink(p, (star[2] - 10, star[1], star[2], star[3]))))
+                        stars.append((sp["c"], _glyph_ink(p, (star[2] - 10, star[1], star[2], star[3]))))
                 if fresh_rows and not stars:
                     look.append(f"{n}: {fresh_rows} rows of spots under 2 minutes, no '*' read by OCR after their calls")
                 if stars and _coloured(p) and not any(_green(c) for _, c in stars):
@@ -799,8 +929,12 @@ def t_cl_band_list(o):
                     out["tuned"] = x["c"]
                     return out
                 with wi._apart("nets-cluster-band-list: each radio tunes the spot its own list selects"):
-                    res["s1"] = oa.each(o, at_s1, wait=90)
-                    oa.align(o, s1["f"], USB)
+                    try:
+                        res["s1"] = oa.each(o, at_s1, wait=90)
+                    finally:
+                        # together again when one radio's judge failed too: the other went on to its Tune (12-04:
+                        # the X6200 in CW, the X6100 in USB, OUT OF SYNC over the real failure)
+                        oa.align(o, s1["f"], USB)
                 s.confirm(str(res["s1"]))
             with o.step("the dial on S2: the VFO row and the near rows follow") as s:
                 o.both({"freq": s2["f"], "mode": USB})
@@ -854,6 +988,25 @@ def _mfk_items(o, r, names, turns=40):
     return seen
 
 
+def _age_pair(LA, LB, near=3):
+    """(band, Hz between them) of a spot under 2 minutes and one of 10-30 minutes in both lists, at most near
+    rows apart by frequency on a band of 5 spots or more: with the VFO between them the column (by frequency, the VFO
+    row in the middle) shows both, to compare their colours. None if the lists have no such pair (only fresh
+    spots after a GUI restart: the cluster sends its last ones anew, 12-04)"""
+    kb = {(x["c"], x["f"]) for x in LB}
+    for band, _ in collections.Counter(wi.band_of(x["f"]) for x in LA if wi.band_of(x["f"]) in wi.HF).most_common():
+        L = sorted((x for x in LA if wi.band_of(x["f"]) == band), key=lambda x: x["f"])
+        if len(L) < 5:
+            break
+        for i, x in enumerate(L):
+            if x["a"] >= 2 or (x["c"], x["f"]) not in kb:
+                continue
+            for y in L[max(0, i - near):i + near + 1]:
+                if 10 <= y["a"] < 30 and (y["c"], y["f"]) in kb and y["f"] != x["f"]:
+                    return band, (x["f"] + y["f"]) // 2 // 100 * 100
+    return None
+
+
 def t_cl_column(o):
     """The cluster column (classic screen, from the web Display page) on both: right of the waterfall its title
     'Cluster <band> - Freq' and rows of kHz, call, mode and age ('3m'), the VFO row among them; the calls coloured by
@@ -872,16 +1025,40 @@ def t_cl_column(o):
             oa.wait_cfg(r, name, lambda v: str(v) == str(val), name)
         time.sleep(1.5)
     try:
-        with wi.cfg_each(o, {"cluster_order": 0, "cluster_all_bands": 0}):
+        with wi.kept_each(o, wi.CONF), wi.cfg_each(o, {"cluster_order": 0, "cluster_all_bands": 0}):
             with o.step("the column on: its title, rows of kHz, call, mode, age; colours by age") as s:
                 for r in o.r.values():
                     oc.classic(r)
-                band = wi._busiest_band(wi.spots(o.r[H.A]), least=5)
-                cand = wi._common_spot(wi.spots(o.r[H.A]), wi.spots(o.r[H.B]), band)
+                LA, LB = wi.spots(o.r[H.A]), wi.spots(o.r[H.B])
+                band = wi._busiest_band(LA, least=5)
+                # the web filters narrowed to the band: the remote's list is the newest 80 of every band, and the
+                # column's older rows were not in it (12-04: rows of 8m and 4m read whole, no spot to match them;
+                # the 10-30 min ones of an age pair never in both lists). The band alone, no max age as the band
+                # list's _whole_list sets (7 min on a busy 20m: no 10-30 min spot left to show)
+                res["narrow"] = oa.each(o, lambda n, r: (wi.cl_filters(r, bands=[wi.band_num(band)]),
+                                                         len(wi.spots(r)))[1], wait=60)
+                LA, LB = wi.spots(o.r[H.A]), wi.spots(o.r[H.B])
+                pair = _age_pair(LA, LB)
+                if pair:
+                    band = pair[0]
+                cand = wi._common_spot(LA, LB, band)
                 if not cand:
                     raise Refused(f"no spot alone on its frequency on {band}")
-                o.both({"freq": cand[0]["f"] + 200, "mode": USB_D})
+                o.both({"freq": pair[1] if pair else cand[0]["f"] + 200, "mode": USB_D})
                 disp("cluster_column", 1)
+                if not pair:
+                    # the remote's newest 80 of a busy band span some 10 minutes (12-04: 20m), so no 10-30 min spot
+                    # to place the dial by: the dial beside each fresh spot in turn (the column shows three rows
+                    # either side) till both columns show a pair by the ages their rows show
+                    fresh = sorted({x["f"] for x in LA if wi.band_of(x["f"]) == band and x["a"] < 2})
+                    for f in fresh[:8]:
+                        o.both({"freq": f + 200, "mode": USB_D})
+                        time.sleep(2.0)
+                        shown = oa.each(o, lambda n, r: all(_col_ages(_col_lines(oa.shot(o, r, "column pair?"),
+                                                                                   [])[0])), wait=30)     # both lists
+                        res.setdefault("tried", []).append((f + 200, shown))
+                        if all(shown.values()):
+                            break
 
                 def rows(n, r):
                     p = oa.shot(o, r, "cluster column rows")
@@ -895,24 +1072,39 @@ def t_cl_column(o):
                         row = lines[i]
                         toks = [wi._loose(t) for t, _ in row["words"]]
                         has_khz = any(_close_digits(t, str(x["f"] // 1000)) for t in toks)
-                        has_age = re.search(r"\d{1,3}\s*[mn]?\s*$", row["text"]) is not None
-                        has_mode = re.search(r"\b(CW|SSB|USB|LSB|DIG|FT8|FT4|AM|FM|RTTY|D|CH|TW)\b", row["text"].upper())
+                        # the font's look-alikes: '0m' read 'am', 'Bm', '&m' (CW's: COL_MODE_RX)
+                        has_age = re.search(r"(?:\d{1,3}\s*[mn]?|[0-9A-Za-z&@|]{1,2}\s*[mn])\s*$",
+                                            row["text"]) is not None     # '1m' read 'im', 'dm' too
+                        has_mode = COL_MODE_RX.search(row["text"].upper())
                         if has_khz and has_age:
                             full.append((x, row, bool(has_mode)))
+                    if not full:
+                        # rows whole by their own words where none is among the remote's spots: the older rows the
+                        # dial was put among for an age pair (12-04: '14435 KA?MDM CW 44m', no spot of it sent)
+                        full = [(None, row, bool(COL_MODE_RX.search(row["text"].upper())))
+                                for row in lines if _col_whole(row)]
                     if not full:
                         raise Refused(f"{n}: no row with a call, its kHz and its age ({[x['text'] for x in lines][:5]})")
                     if not any(m_ for _, _, m_ in full):
                         raise Refused(f"{n}: no row shows a mode ({[r_['text'] for _, r_, _ in full][:4]})")
-                    young = [(x, r_) for x, r_, _ in full if x["a"] < 2]
-                    old = [(x, r_) for x, r_, _ in full if 10 <= x["a"] < 30]
+                    # the ages the rows show first, each row's call the word after its kHz: the remote's 80 spots
+                    # are the newest, the old rows' often not among them (12-04: a 1m row beside two of 13m on the
+                    # screen, none of those two in its list), and a row matched to a spot by its call took a box of
+                    # the whole row (a blend of its words' colours, (139,125,81)); the matched spots' where the rows
+                    # show no pair
+                    young, old = _col_ages(lines)
+                    if not (young and old):
+                        young = young or [_word_box(r_, x["c"]) or r_["box"] for x, r_, _ in full if x and x["a"] < 2]
+                        old = old or [(_word_box(r_, x["c"]) or r_["box"], "age_old" if x["a"] < 30 else "text_mute")
+                                      for x, r_, _ in full if x and x["a"] >= 10]
                     colours = {}
                     if young and old:
-                        cy = _ink(p, _word_box(young[0][1], young[0][0]["c"]) or young[0][1]["box"])
-                        co = _ink(p, _word_box(old[0][1], old[0][0]["c"]) or old[0][1]["box"])
-                        colours = {"young": cy, "old": co}
+                        cy, co = _ink(p, young[0]), _ink(p, old[0][0])
+                        colours = {"young": cy, "old": co, "old_role": old[0][1]}
                         if not _coloured(p):
-                            # the Sentry's amber: under 2 min the theme's 'new', 10-30 min its 'age_old' (12-04)
-                            wy, wo = _theme_rgb(r, "new"), _theme_rgb(r, "age_old")
+                            # the Sentry's amber: under 2 min the theme's 'new', 10-30 min its 'age_old', older its
+                            # 'text_mute' (12-04)
+                            wy, wo = _theme_rgb(r, "new"), _theme_rgb(r, old[0][1])
                             if wy is None or wo is None:
                                 look.append(f"{n}: age colours by eye (a theme without colours)")
                             elif not (_near_rgb(cy, wy, 40) and _near_rgb(co, wo, 40)):
@@ -921,7 +1113,7 @@ def t_cl_column(o):
                         elif _close_to(cy, co, 20):
                             raise Refused(f"{n}: a spot under 2 min and one over 10 min both drawn {cy}")
                     else:
-                        look.append(f"{n}: no pair of a fresh and a 10-30 min spot shown to compare colours")
+                        look.append(f"{n}: no pair of a fresh and a 10 min or older spot shown to compare colours")
                     return {"title": m[2], "rows": len(full), "colours": colours}
                 res["rows"] = oa.each(o, rows, wait=90)
                 s.confirm(str(res["rows"]))
@@ -939,7 +1131,13 @@ def t_cl_column(o):
                         raise Refused(f"{n}: no rows read in Time order ({[x['text'][:30] for x in lines][:6]})")
                     top = matched[0][1]
                     youngest = L[0]["a"]
-                    ages = [sp["a"] for _, sp in matched]
+                    # a row its spot only where its kHz reads as the spot's too: a row's text takes in a call on the
+                    # waterfall seen through the column (12-04: the top row, 0m, matched a 14 min spot); the ages the
+                    # rows show read too loosely to judge ('0m' as 'am', 'Gm', '=m', '&m', '4m')
+                    kept = [(i, sp) for i, sp in matched if any(_khz_like(t, sp["f"]) for t, _ in lines[i]["words"])]
+                    if len(kept) >= 2:
+                        top = kept[0][1]
+                    ages = [sp["a"] for _, sp in (kept if len(kept) >= 2 else matched)]
                     if top["a"] > youngest + 1 or ages[:4] != sorted(ages[:4]):
                         raise Refused(f"{n}: Time order: the rows' ages top down {ages[:6]}, the newest spot is "
                                       f"{youngest} min old")
@@ -1551,7 +1749,7 @@ def t_cl_wf_colours(o):
     _mods()
     res, look = {}, []
     wf0 = {n: oa.cfg(r, "cluster_spots_wf") for n, r in o.r.items()}
-    diag = {}
+    diag, where = {}, {}
     try:
         with wi.kept_each(o, wi.CONF), wi.cfg_each(o, {"cluster_column": 0}):
             with o.step("the busiest band's middle spot; the spots on the waterfall on") as s:
@@ -1568,9 +1766,13 @@ def t_cl_wf_colours(o):
                 time.sleep(2.0)
                 s.confirm(f"{band} {fs[len(fs) // 2]}")
 
-            def calls_drawn(n, r, label):
+            def calls_drawn(n, r, label, again=()):
                 """[(call, its box, its ink)] read over the waterfall: as is and line by line (a call on the
-                passband's shading read one call as one word and a 6-letter call as two broken ones, 12-04), a word and the next joined"""
+                passband's shading read one call as one word and a 6-letter call as two broken ones, 12-04), a word
+                and the next joined; the calls in again not read so on the whole picture read once more on their
+                own, in each label filled with the theme's spot colour and at the place the last step read them (the
+                Sentry's inverted alert call, dark on amber against a line: tesseract passes it over in the whole
+                picture; a new spot can take its row and move it to the next, 12-04)"""
                 p = oa.shot(o, r, label)
                 near = {x["c"].upper(): x for x in wi.spots(r) if abs(x["f"] - int(r.state.get("freq", 0))) <= 25000}
                 found, seen = [], set()
@@ -1583,16 +1785,42 @@ def t_cl_wf_colours(o):
                                                                        ws[k + 1][1][2], max(ws[k][1][3], ws[k + 1][1][3])))
                                             for k in range(len(ws) - 1) if ws[k + 1][1][0] - ws[k][1][2] < 14]
                         for t, b in cands:
+                            # the frequency scale over the spots' bar is no call ('14.464' folded to a spot's
+                            # call, 12-04): a call has a letter, and sits under the bar
+                            if b[1] < WF_CALLS_Y or not any(ch.isalpha() for ch in t):
+                                continue
                             c = next((k for k in near if len(k) >= 4 and k not in seen and _call_like(t, k, 0.8)),
                                      None)
                             if c:
                                 seen.add(c)
                                 found.append((c, b, _ink(p, b)))
+                want = _theme_rgb(r, "spot") if [c for c in again if c not in seen] else None
+                fills = _filled_boxes(p, WF_TOP, want) if want else []
+                for c in again:
+                    boxes = [b for b in fills + [where.get(n, {}).get(c)] if b and b[1] >= WF_CALLS_Y]
+                    for b in boxes:
+                        if c in seen:
+                            break
+                        # tight: the spot's line 4 px to its left reads as a letter
+                        crops = [(max(0, int(b[0]) - 2), int(b[1]) - 6, int(b[2]) + dr, int(b[3]) + 6)
+                                 for dr in (8, 4)]
+                        for crop, kw in ((c_, k_) for c_ in crops for k_ in ({}, {"raw": True})):
+                            ws = [w for row in _tsv_rows(p, crop, psm=7, scale=4, **kw) for w in row["words"]]
+                            t = "".join(w for w, _ in ws)
+                            diag[n]["read"].append(t)
+                            if ws and _call_like(t, c, 0.8):
+                                # the label's box or the place the last step read it: tesseract's box in a crop can
+                                # be the whole crop (12-04: an alert call's sides then off its label, 0.00 for 1.00
+                                # at its place)
+                                seen.add(c)
+                                found.append((c, b, _ink(p, b)))
+                                break
                 return p, found
 
             with o.step("calls in rows, none running into another, cyan, a line under each") as s:
                 def two(n, r):
                     p, found = calls_drawn(n, r, "spots on the waterfall")
+                    where[n] = {c: b for c, b, _ in found}
                     if len(found) < 2:
                         raise Refused(f"{n}: {len(found)} calls read over the waterfall (the spots within 25 kHz "
                                       f"{diag[n]['near']}, the words read {diag[n]['read'][:12]})")
@@ -1630,11 +1858,12 @@ def t_cl_wf_colours(o):
                     call = res["rows"][n]["calls"][0]
                     _cl_alert(r, call)
                     time.sleep(2.0)
-                    p, found = calls_drawn(n, r, "alert pink on the waterfall")
+                    p, found = calls_drawn(n, r, "alert pink on the waterfall", again=(call,))
                     mine = [ink for c, _, ink in found if c == call]
                     others = [ink for c, _, ink in found if c != call]
                     if not mine:
-                        raise Refused(f"{n}: the alert's call {call} not read on the waterfall")
+                        raise Refused(f"{n}: the alert's call {call} not read on the waterfall (read "
+                                      f"{diag[n]['read'][-12:]}, last at {where.get(n, {}).get(call)})")
                     spot, alert = _theme_rgb(r, "spot"), _theme_rgb(r, "alert")
                     if not _coloured(p) and spot is not None and spot == alert:
                         # the Sentry's amber: no colour of its own, the alert's call inverted (on a ground of the
@@ -1877,13 +2106,17 @@ def t_settings_cluster_view(o):
                 for n, r in o.r.items():
                     wi._web(r, "/api/display", "POST", {"name": "cluster_spots_wf", "val": 1})
 
-                def walk(r, burst=1, n_turns=22):
+                def walk(r, burst=1, n_turns=22, gap=0):
+                    """the main knob turned n_turns times burst detents, 0.4 s apart, the detents of a burst gap ms
+                    apart (the remote's own pace from 12-04: sent back to back they came 1 ms apart, fast at any
+                    speed); the frequency after each. The spot is crossed by a burst's 2nd or 3rd detent, never
+                    its 1st (400 ms after the last: slow at any speed)"""
                     start = (sp["f"] - 1000) // 100 * 100
                     bench.ensure(r, {"freq": start, "mode": USB_D})
                     r.take_control()
                     seq = []
                     for _ in range(n_turns):
-                        r.send(f"knob main {burst}")
+                        r.send(f"knob main {burst} {gap}" if gap else f"knob main {burst}")
                         time.sleep(0.4)
                         seq.append(int(r.state.get("freq", 0)))
                     return seq
@@ -1902,16 +2135,16 @@ def t_settings_cluster_view(o):
                     bench.cfg_set(r, "spot_snap_hold", 3)
                     stops = {}
                     for speed in (5, 1):
+                        # 15 ms a detent: slow at 5 (15 x 5 >= 33, screen_main.c freq_shift), fast at 1
                         bench.cfg_set(r, "spot_snap_slow", speed)
-                        seq = walk(r, burst=4, n_turns=8)
+                        seq = walk(r, burst=4, n_turns=8, gap=15)
                         stops[speed] = sp["f"] in seq
                     out["speed"] = stops
                     if stops[5] and not stops[1]:
                         out["speed_rule"] = "slow 5 stops, 1 goes past"
-                    elif stops[1] and not stops[5]:
-                        raise Refused(f"{n}: snap speed backwards: {stops}")
                     else:
-                        look.append(f"{n}: snap speed 5 vs 1 not told apart by the remote's bursts {stops}")
+                        raise Refused(f"{n}: snap speed: turned 15 ms a detent, stopped on the spot {stops} "
+                                      f"(5 should stop, 1 go past)")
                     return out
                 with wi._apart("nets-settings-cluster-view: the knob turned on each radio, the snap measured",
                                keys=("freq",)):
