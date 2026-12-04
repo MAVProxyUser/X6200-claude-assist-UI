@@ -3733,7 +3733,9 @@ Records the screen and the audio to an AVI file (MJPEG video, 800x480,
 - Start and stop: APP 3:6 > Screen rec (the button reads Stop rec while
   recording), or a long-press action (screen rec on/off).
 - Files: `/mnt/screenrec/screen-YYYYMMDD-HHMMSS.avi`. The web configurator's
-  Gallery lists them and can convert them to MP4.
+  Gallery lists them and can convert them to MP4 in the browser, over HTTPS,
+  in a browser that can encode H.264 (where it cannot, the card says so and
+  offers the AVI to download instead).
 - While recording, the monitor level is raised (to at least 30) so your
   transmitted voice is recorded too. Your monitor setting comes back when the
   recording stops. Not on the X6200: there the recording takes your
