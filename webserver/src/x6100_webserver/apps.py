@@ -5511,10 +5511,11 @@ def meteo_get():
 
 # Zello routes: the Zello app (APP > Zello, src/dialog_zello.c) and its helper x6100-zello (rootfs/usr/sbin), the
 # only one that talks to zello.io, and only while the app is on a channel. In ZELLO_DIR: account.conf (user, password,
-# issuer: the Zello developer key's Issuer) and private_key.pem (its Private Key), the radio's own secrets, written
-# for root alone and never handed back (the page says Set or Not set, the user name as its first two characters), not
-# in a backup (backup_files) and not on the Files page (config_pages.secret_places); channels.txt, a channel a line,
-# which the app lists. The account goes to zello.io and nowhere else: the Test here runs the helper.
+# issuer: the Zello developer key's Issuer) and private_key.pem (its Private Key), the radio's own secrets, never
+# handed back (the page says Set or Not set, the user name as its first two characters), not in a backup
+# (backup_files) and not on the Files page (config_pages.secret_places). Asked for root alone (0600), but /mnt is
+# FAT (fmask 0022): every file 0755, readable by the radio's own daemons as any setting there. channels.txt, a channel
+# a line, which the app lists. The account goes to zello.io and nowhere else: the Test here runs the helper.
 
 ZELLO_ACCOUNT_KEYS = ("user", "password", "issuer")
 ZELLO_CHANNELS_MAX = 20

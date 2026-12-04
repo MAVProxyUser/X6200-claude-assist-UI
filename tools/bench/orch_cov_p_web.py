@@ -4146,7 +4146,8 @@ def t_zello_account(o):
     """On each radio (its Zello account, key and channels kept in /mnt/bench_backups, put back byte for byte after):
     a test account saved on the Zello page (POST /api/zello: user name, password, Issuer, Private Key, two channels):
     GET /api/zello and the page say Set for each and the user name as two characters, never the password, Issuer or
-    key; /mnt/zello's account.conf and private_key.pem are root's and readable by root only; none of them in the GUI's
+    key; /mnt/zello's account.conf and private_key.pem are root's (readable by root only where the filesystem keeps
+    modes; /mnt is FAT on both radios: the mount's mode, as every setting there); none of them in the GUI's
     log, the app logs or the system log; the Files page lists them unlinked and refuses them (403); the Backup carries
     only channels.txt of Zello; 21 channels refused, 20 taken; Clear account: the account and key gone, the
     channels kept"""
@@ -4168,6 +4169,10 @@ def t_zello_account(o):
                     ls = oa.ssh(r, "ls -ln /mnt/zello/account.conf /mnt/zello/private_key.pem 2>&1; true")
                     modes = [x.split()[0] for x in ls.splitlines() if x.startswith("-")]
                     owners = [x.split()[2] for x in ls.splitlines() if x.startswith("-")]
+                    # /mnt is FAT: no mode per file, every one the mount's (fmask 0022: -rwxr-xr-x); the server's 0600
+                    # holds only on a filesystem that keeps it (both radios' /mnt is vfat, 2026-12-04)
+                    fat = "vfat" in oa.ssh(r, "grep ' /mnt ' /proc/mounts; true")
+                    want_mode = "-rwxr-xr-x" if fat else "-rw-------"
                     logs = oa.ssh(r, f"grep -l -r -F -e '{pw}' -e '{iss}' /tmp/x6100_log.txt /mnt/app_logs "
                                      f"/var/log 2>/dev/null; true").split()
                     out.update(page=st, user=g.get("user"), set=[g.get(k) for k in ("user_set", "password_set",
@@ -4178,13 +4183,14 @@ def t_zello_account(o):
                         bad.append(f"Set {out['set']}, user {g.get('user')!r}")
                     if shown:
                         bad.append(f"shown: {shown}")
-                    if len(modes) != 2 or any(m[4:] != "------" for m in modes) or any(x != "0" for x in owners):
-                        bad.append(f"the files {modes} owned by {owners} (root's, -rw------- wanted)")
+                    if len(modes) != 2 or any(m != want_mode for m in modes) or any(x != "0" for x in owners):
+                        bad.append(f"the files {modes} owned by {owners} (root's, {want_mode} wanted)")
                     if logs:
                         bad.append(f"secrets in {logs}")
                     if bad:
                         raise Refused(f"{n}: {bad}")
-                    s.confirm(f"Set x4, user {g.get('user')!r}; {modes}; not in the logs")
+                    s.confirm(f"Set x4, user {g.get('user')!r}; {modes}{' (FAT: the mount mode)' if fat else ''}; "
+                              f"not in the logs")
                 with o.step(f"{n}: Files lists them unlinked, refuses them; the Backup carries channels.txt alone") as s:
                     fst, listing = _web(r, "/files/zello/")
                     got = {p: (p in str(listing), bool(re.search(rf'href="[^"]*{re.escape(p)}"', str(listing))),
@@ -4378,6 +4384,6 @@ def tests(Test, A, B):
              t_tailscale_page, 40),
         Test("web-time-page", "both RX (each clock set: owner)", "Time: the clock and zone, the zone set again, Sync "
              "from the browser, NTP (owner_ok_clock, internet)", t_time_page, 120),
-        Test("web-zello-account", "both RX", "Zello's account: Set only, root's files, not in the logs, Files or "
-             "Backup; 20 channels; Clear", t_zello_account, 90),
+        Test("web-zello-account", "both RX", "Zello's account: Set only, root's files (FAT: the mount's mode), not "
+             "in the logs, Files or Backup; 20 channels; Clear", t_zello_account, 90),
     ]

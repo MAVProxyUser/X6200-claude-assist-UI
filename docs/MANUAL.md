@@ -9043,11 +9043,14 @@ logo.
 - Save, then Test: the radio logs on with what is saved, on the first
   channel, and off again ("Logged on: Test channel, 3 online").
 - The password, the Issuer and the key are kept on the radio's DATA
-  partition (`/mnt/zello`), readable by root only, never shown again (the
+  partition (`/mnt/zello`), never shown again (the
   page says Set or Not set; the user name as its first two characters),
   never written to a log, not in a Backup and not on the Files page. They go
   to Zello's servers and nowhere else. Clear account takes them away; the
-  channels stay.
+  channels stay. The DATA partition is FAT, which keeps no owner or
+  permissions per file: like the radio's other settings there (Wi-Fi, the
+  Wavelog key), the radio's own system programs can read them; the network
+  cannot.
 
 **On the radio:**
 
@@ -10012,7 +10015,7 @@ The menu has General and six groups:
 | | Macros | the PSK31, Olivia and JTTY macros (add, edit, move up, delete) and the JS8 INFO and STATUS answers (see below) |
 | | Logs | every QSO on the radio, day by day: edit, delete, export as ADIF or CSV (a QSO deleted or edited here is so in the worked-before list of FT8, FT4 and JS8 and in `ft_log.adi` or `js8call_log.adi` too); Worked before: the QSOs that list has besides (imported, or deleted by v0.3.12 or older), counted and forgotten on request; the text of the keyboard modes, a file a day: read, download, delete (see [Text log of the keyboard modes](#text-log-of-the-keyboard-modes)) |
 | | Internet radio | the [Internet radio](#internet-radio)'s favourites: add a station by its name and stream address, edit, move up, delete; whether this card image plays more than MP3 (writes `/mnt/iradio/favorites.tsv`) |
-| | Zello | the [Zello](#zello) app's account (user name, password, the developer key's Issuer and Private Key: only Set or Not set shown again, the user name as its first two characters), Clear account, Test (logs on to zello.io and off again), and the channels, one a line (writes `/mnt/zello`, for root alone; the account not in a Backup and not on the Files page, the channels in the Backup's Apps' lists) |
+| | Zello | the [Zello](#zello) app's account (user name, password, the developer key's Issuer and Private Key: only Set or Not set shown again, the user name as its first two characters), Clear account, Test (logs on to zello.io and off again), and the channels, one a line (writes `/mnt/zello`; the account not in a Backup and not on the Files page, the channels in the Backup's Apps' lists) |
 | | DMR | the [DMR](#dmr-over-the-internet) app's network, server, DMR ID and hotspot digits, the hotspot password (only Set or Not set shown again), options and talkgroups, Test (logs in to the server and out again), and On the air (writes `/mnt/dmr`; the password for root alone, not in a Backup and not on the Files page, the settings in the Backup's Apps' lists) |
 | | Flights | the aircraft around the radio, as APP > Flights shows them: plot, list, range, a centre by locator (see [Flights](#flights)) |
 | | Weather | the weather where the radio is, as APP > Weather shows it: now, five days, the warnings, a place by its locator (see [Weather](#weather)) |
