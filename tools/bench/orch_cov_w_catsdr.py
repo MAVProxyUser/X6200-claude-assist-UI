@@ -1346,7 +1346,10 @@ USB_IDS = {"0bda:2838": "RTL-SDR", "0bda:2832": "RTL-SDR", "1d50:6089": "HackRF 
 
 
 def _sdr_log(r, lines=400):
-    return oa.ssh(r, f"tail -{lines} /tmp/rtlspec.log 2>/dev/null; true", 20)
+    """The SDR daemon's log: its opening lines ('RTL0 of 1', 'the RTL open, R820T': a daemon up for hours has them
+    past any tail, the X6100's 489 lines after 4.5 h, 12-04), then its last lines"""
+    return oa.ssh(r, "grep -E 'the RTL open|RTL[0-9] of [0-9]|Found .* tuner' /tmp/rtlspec.log 2>/dev/null | tail -20; "
+                     f"tail -{lines} /tmp/rtlspec.log 2>/dev/null; true", 20)
 
 
 def _log_mark(r):
