@@ -2036,16 +2036,19 @@ def t_update_same_latest(o):
 # ======== The clock chip kept with the processor's clock (rtc-drift-correction) ========
 
 def t_rtc_drift(o):
-    """On both: `x6100-rtc status`: a record with a learnt rate (ppm within 200, learnt n times, from a trusted save)
-    the same as /mnt/rtc-drift.json, the chip's second within 0.1 s of the system clock now (read on its turn) and
-    when it was written (its phase); hwclock -r of the chip against date within 1 s (whole seconds); `x6100-rtc load
-    --dry-run` (what the next start does): the clock would move under 0.2 s, its rate and hours taken out as it says;
-    this boot's 'Clock chip: the system clock moved ... its rate' line (S02rtc) in the system log or the start trace"""
+    """On both: `x6100-rtc status`: a record with a learnt rate (ppm within 200, learnt n times) the same as
+    /mnt/rtc-drift.json, written within the last 20 minutes (S02rtc's loop writes the chip again each 15: warm, it
+    runs some 50 ppm slow) and still the chip's (it ran under 0.1 s since); hwclock -r -u of the chip (read in UTC)
+    against date within a second once the record's phase is taken out (the chip's second falls anywhere in the
+    system's: the PCF8563 keeps its own count through a write); `x6100-rtc load --dry-run` (what the next start
+    does): the clock would move under 0.2 s; this boot's 'Clock chip: the system clock moved' line, kept in
+    /var/log/x6100-rtc.log (or in the system log or the start trace; a start before that file and a system log
+    turned over since: said, not judged)"""
     wsy = _m("orch_cov_w_system")
     res = {}
     try:
         for n, r in _both(o):
-            with o.step(f"{n}: the chip's record, its second now, hwclock, the next start's dry run, this boot's") as s:
+            with o.step(f"{n}: the chip's record and its age, hwclock, the next start's dry run, this boot's line") as s:
                 st = json.loads(_ssh(r, "x6100-rtc status 2>/dev/null | tail -1").strip() or "{}")
                 rec = st.get("record") or {}
                 filej = _ssh(r, "cat /mnt/rtc-drift.json 2>/dev/null; true").strip()
@@ -2053,13 +2056,14 @@ def t_rtc_drift(o):
                     fj = json.loads(filej or "{}")
                 except ValueError:
                     fj = {}
-                hw = _ssh(r, "d=$(date +%s); h=$(hwclock -r -u -f /dev/rtc1 2>/dev/null); echo \"d=$d\"; "
+                # hwclock prints the local time: TZ=UTC, as the record and date +%s are
+                hw = _ssh(r, "d=$(date +%s); h=$(TZ=UTC hwclock -r -u -f /dev/rtc1 2>/dev/null); echo \"d=$d\"; "
                              "echo \"h=$h\"; true")
                 hk = _kv(hw)
                 hws = None
                 try:
                     import datetime
-                    t = re.sub(r"\s+0\.\d+ seconds$", "", hk.get("h", "")).strip()
+                    t = re.sub(r"\s+-?0\.\d+ seconds$", "", hk.get("h", "")).strip()
                     for fmt in ("%a %b %d %H:%M:%S %Y", "%Y-%m-%d %H:%M:%S"):
                         try:
                             hws = datetime.datetime.strptime(t, fmt).replace(tzinfo=datetime.timezone.utc).timestamp()
@@ -2071,32 +2075,40 @@ def t_rtc_drift(o):
                 dry = _ssh(r, "x6100-rtc load --dry-run 2>&1 | tail -1").strip()
                 mv = re.search(r"would move ([+-][\d.]+) s \(the chip's second ([+-][\d.]+) s, its rate ([+-][\d.]+) "
                                r"ppm over ([\d.]+) h", dry)
-                boot_line = _ssh(r, "cat /var/log/messages.0 /var/log/messages 2>/dev/null | grep 'Clock chip: the "
-                                    "system clock moved' | tail -1; true").strip() or \
+                kept = _ssh(r, "cat /var/log/x6100-rtc.log 2>/dev/null; true").strip()
+                boot_line = kept or _ssh(r, "cat /var/log/messages.0 /var/log/messages 2>/dev/null | grep 'Clock chip: "
+                                            "the system clock moved' | tail -1; true").strip() or \
                     "\n".join(x for x in wsy._trace_text(r).splitlines() if "Clock chip" in x)[-200:]
-                res[n] = {"ppm": rec.get("ppm"), "n": rec.get("n"), "trusted": rec.get("trusted"),
-                          "phase": rec.get("phase"), "phase_now": st.get("phase_now"), "file_same": fj == rec,
-                          "hw_minus_date": (hws - _int(hk.get("d"), 0)) if hws else None,
-                          "dry_move": mv.group(1) if mv else None, "boot": boot_line[-140:]}
+                turned = _int(_ssh(r, "cat /var/log/messages.0 /var/log/messages 2>/dev/null | grep -c 'syslogd "
+                                      "started'; true").strip(), 0) == 0
+                phase = rec.get("phase")
+                hw_off = (hws - _int(hk.get("d"), 0) - float(phase or 0)) if hws else None
+                res[n] = {"ppm": rec.get("ppm"), "n": rec.get("n"), "trusted": rec.get("trusted"), "phase": phase,
+                          "ran": st.get("ran_since_saved"), "hours": st.get("hours_since_saved"),
+                          "file_same": fj == rec, "hw_off": None if hw_off is None else round(hw_off, 2),
+                          "dry_move": mv.group(1) if mv else None, "boot": boot_line[-140:] or
+                          ("the system log turned over since the start" if turned else "")}
                 bad = []
                 if not isinstance(rec.get("ppm"), (int, float)) or abs(rec["ppm"]) > 200 or _int(rec.get("n"), 0) < 1:
                     bad.append(f"no learnt rate ({rec.get('ppm')}, n {rec.get('n')})")
                 if fj != rec:
                     bad.append("/mnt/rtc-drift.json differs from the status's record")
-                if st.get("phase_now") is None or abs(float(st["phase_now"])) > 0.1:
-                    bad.append(f"the chip's second {st.get('phase_now')} s off the system clock")
-                if rec.get("phase") is None or abs(float(rec["phase"])) > 0.1:
-                    bad.append(f"its phase when written {rec.get('phase')} s")
-                if hws is None or abs(hws - _int(hk.get("d"), 0)) > 1.0:
-                    bad.append(f"hwclock -r {hk.get('h')!r} against date {hk.get('d')}")
+                hours = st.get("hours_since_saved")
+                if not isinstance(hours, (int, float)) or hours > 0.34:
+                    bad.append(f"the record written {hours} h ago (S02rtc's loop writes it each 15 min)")
+                if st.get("ran_since_saved") is None or abs(float(st["ran_since_saved"])) > 0.1:
+                    bad.append(f"the chip ran {st.get('ran_since_saved')} s since its record")
+                if hw_off is None or abs(hw_off) > 1.0:
+                    bad.append(f"hwclock -r {hk.get('h')!r} against date {hk.get('d')} (phase {phase})")
                 if not mv or abs(float(mv.group(1))) >= 0.2:
                     bad.append(f"the dry run: {dry[-160:]!r}")
-                if "Clock chip" not in boot_line:
+                if "Clock chip" not in boot_line and not turned:
                     bad.append("no 'Clock chip: the system clock moved' line of this boot")
                 if bad:
                     raise Refused(f"{n}: {bad}")
                 s.confirm(str(res[n]))
-        return True, f"the two clocks kept together, the chip's rate learnt and taken out on both: {res}", res
+        return True, f"the chip's record kept fresh, its phase and rate taken out, the next start's move small on " \
+                     f"both: {res}", res
     except CATCH as e:
         return False, _err(e), res
     finally:
@@ -3903,8 +3915,8 @@ ROWS = [
      "S95gui's stop alone; a frozen GUI restarts the radio (owner)"),
     ("sy3-update-same-latest", "both RX", t_update_same_latest, 200, "both updaters offered the same release, each its "
      "own model's bundle (internet)"),
-    ("sy3-rtc-drift", "both RX", t_rtc_drift, 90, "x6100-rtc: the learnt rate, the chip's second with the clock, the "
-     "next start's dry run, this boot's correction"),
+    ("sy3-rtc-drift", "both RX", t_rtc_drift, 90, "x6100-rtc: the learnt rate, the record written again each 15 min, "
+     "hwclock less the chip's phase, the next start's dry run, this boot's correction"),
     ("sy3-gpu-layer", "both, one at a time", t_gpu_layer, 400, "the GUI's layer by the GPU where udmabuf is, the "
      "processor's with /mnt/gpu_gui.off; put back"),
     ("sy3-sdr-devices", "both RX", t_sdr_devices, 2400, "the bench's HackRF, bladeRF, GNS 5890 and microADSB on the "

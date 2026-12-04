@@ -5805,6 +5805,12 @@ Buttons:
   `/mnt/rtc-drift.json`, is taken out at every start (`x6100-rtc status` over
   SSH shows it). A typical chip runs 1 to 2 s a day off; corrected, a few
   tenths of a second in a week. Time Sync and Settings' date set it too.
+  While the radio is on, the chip is written again from the processor's
+  clock every 15 minutes: warm inside the radio it runs some 50 ppm slow
+  (35 to 56 ppm measured), where the rate learnt is its rate while the radio
+  is off, so a start takes out only the time it was off (up to v0.3.12.49 the
+  hours it ran warm counted too: some 2 s at the start after ten hours on).
+  This start's correction is kept in `/var/log/x6100-rtc.log`.
 - Auto Sync, switched on the [GPS / Clock](#gps--clock) page: Time Sync by
   itself, from the decodes, for a radio with no WiFi or GPS. Off by
   default. In FT8 and

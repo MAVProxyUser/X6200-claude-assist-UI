@@ -14,7 +14,7 @@
 # Then the system clock from the chip as x6100-rtc keeps it (the X6200): read as its second turns, less where its
 # second falls and less what its rate (learnt at each network sync after a power-off) made of the time since it
 # was written; the kernel's own reading at boot was up to a second off before any of that. In the background: a
-# reading waits for the chip's next second.
+# reading waits for the chip's next second. Then, while the radio runs, the chip written again each 15 minutes.
 #
 
 SYS=${X6100_RTC_SYSFS:-/sys}
@@ -70,6 +70,10 @@ case "$1" in
         start
         if [ -x /usr/sbin/x6100-rtc ] && [ -e /dev/rtc1 ]; then
             /usr/sbin/x6100-rtc load > /dev/null 2>&1 &
+            # while the radio runs, the chip written from the system clock again each 15 minutes: warm inside the
+            # radio it runs some 50 ppm slow, and a start takes out the rate it has while off over the time since
+            # it was written (x6100-rtc's refresh; ten hours on were some 2 s at the next start)
+            (while sleep 900; do /usr/sbin/x6100-rtc refresh; done) < /dev/null > /dev/null 2>&1 &
         fi
         ;;
 esac

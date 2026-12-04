@@ -14,9 +14,17 @@ Each write after a trusted time (NTP: save --trusted) first measures how far the
 trusted one: its rate, in ppm, learnt (/mnt/rtc-drift.json). At boot (load) the time is the chip's, less its
 phase and less what its rate made of the time since it was written.
 
+While the radio runs the chip is warm and runs at another rate: some 50 ppm slow inside a radio at 45-60 C
+(2026-12-04: -35 ppm on the X6100 at 47 C, -56 on the X6200 at 58 C, against the NTP-kept clock), where the
+rate learnt is the chip's while the radio is off. So S02rtc's loop writes it again from the system clock each
+15 minutes (refresh): what a start takes out is then the time it was off, at the rate it has off, and not the
+hours it ran warm (ten hours on were some 2 s at the next start).
+
   x6100-rtc load [--dry-run]   boot (S02rtc): the system clock from the chip, its phase and rate taken out
   x6100-rtc save [--trusted]   the system clock into the chip (the NTP sync: --trusted, its rate measured
                                first; FT8's Time Sync: not trusted)
+  x6100-rtc refresh            the same while the radio runs (S02rtc's loop), no rate measured, trusted while
+                               the kernel's clock is kept by NTP; silent
   x6100-rtc mark               the chip was just written by someone else (Settings' date): its phase noted
   x6100-rtc status             the record and the chip against the system clock now
 """
@@ -35,14 +43,41 @@ RTC_RD_TIME = 0x80247009    # _IOR('p', 0x09, struct rtc_time): nine ints
 RTC_SET_TIME = 0x4024700A   # _IOW('p', 0x0a, struct rtc_time)
 MAX_PPM = 200.0             # a crystal further off than this is a bad measurement, not a rate
 MIN_LEARN_S = 3600          # a rate from less than an hour is mostly the readings' own few ms
+LOG = "/var/log/x6100-rtc.log"  # this start's load line, kept: the system log turns over within hours
+STA_UNSYNC = 0x0040
+TIME_ERROR = 5
 
 
-def say(msg):
+def say(msg, keep=False):
     print(msg)
     try:
         subprocess.run(["logger", "-t", "rtc", msg], check=False, timeout=5)
     except (OSError, subprocess.SubprocessError):
         pass
+    if keep:
+        try:
+            with open(LOG, "w") as f:
+                f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + msg + "\n")
+        except OSError:
+            pass
+
+
+def ntp_synced():
+    """The kernel's word: its clock kept by NTP now (adjtimex: STA_UNSYNC clear, not TIME_ERROR)"""
+    try:
+        import ctypes
+        import ctypes.util
+
+        class Timex(ctypes.Structure):      # struct timex's head; the rest room enough
+            _fields_ = [("modes", ctypes.c_uint), ("offset", ctypes.c_long), ("freq", ctypes.c_long),
+                        ("maxerror", ctypes.c_long), ("esterror", ctypes.c_long), ("status", ctypes.c_int),
+                        ("rest", ctypes.c_long * 64)]
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6")
+        t = Timex()
+        state = libc.adjtimex(ctypes.byref(t))
+        return 0 <= state != TIME_ERROR and not t.status & STA_UNSYNC
+    except (OSError, AttributeError):
+        return False
 
 
 def rtc_read(fd):
@@ -97,11 +132,11 @@ def phase_now(fd):
     return r - s, s
 
 
-def save(trusted):
+def save(trusted, learn=True, quiet=False):
     rec = rec_load()
     fd = os.open(DEV, os.O_RDWR)
     try:
-        if trusted and rec.get("trusted"):
+        if learn and trusted and rec.get("trusted"):
             ph, s = phase_now(fd)
             run = ph - rec.get("phase", 0.0)
             el = s - rec["saved"]
@@ -126,6 +161,8 @@ def save(trusted):
         ph, s = phase_now(fd)
         rec.update({"saved": s, "phase": ph, "trusted": bool(trusted)})
         rec_save(rec)
+        if quiet:
+            return
         say("Clock chip: set from the %s clock, its second %+.3f s off it%s"
             % ("network's" if trusted else "radio's", ph,
                "" if rec.get("ppm") is None else ", its rate %+.1f ppm" % rec["ppm"]))
@@ -159,14 +196,15 @@ def load(dry):
     true = r - ph - drift                   # the true time at the chip's turn
     step = true - s
     if abs(step) > 600:
-        say("Clock chip: %+.0f s from the system clock at boot: the record is not this chip's time, left" % step)
+        say("Clock chip: %+.0f s from the system clock at boot: the record is not this chip's time, left" % step,
+            keep=not dry)
         return
     detail = "the chip's second %+.3f s, its rate %+.1f ppm over %.1f h: %+.3f s" % (ph, ppm, el / 3600, -drift)
     if dry:
         say("Clock chip (dry run): the system clock would move %+.3f s (%s)" % (step, detail))
         return
     time.clock_settime(time.CLOCK_REALTIME, true + (time.monotonic() - m))
-    say("Clock chip: the system clock moved %+.3f s (%s)" % (step, detail))
+    say("Clock chip: the system clock moved %+.3f s (%s)" % (step, detail), keep=True)
 
 
 def status():
@@ -188,6 +226,8 @@ def main(argv):
             load("--dry-run" in argv)
         elif cmd == "save":
             save("--trusted" in argv)
+        elif cmd == "refresh":
+            save(ntp_synced(), learn=False, quiet=True)
         elif cmd == "mark":
             mark()
         elif cmd == "status":
@@ -196,7 +236,10 @@ def main(argv):
             print(__doc__)
             return 2
     except (OSError, RuntimeError) as e:
-        say("Clock chip: %s: %s" % (cmd, e))
+        if cmd == "refresh":                # each 15 min: not into the system log each time
+            print("Clock chip: refresh: %s" % e)
+        else:
+            say("Clock chip: %s: %s" % (cmd, e), keep=cmd == "load")
         return 1
     return 0
 
