@@ -245,11 +245,58 @@ CODE_READS = (((100, 265, 700, 350), 6, 2, False), ((180, 280, 620, 335), 7, 4, 
               ((360, 20, 440, 460), 7, 3, True))      # the last: drawn standing on page G
 
 
+# The pairing code's six digits as the GUI draws them on a landscape page: 16x24 px cells from (368, 296), lit over
+# 120 grey, row by row as 384 bits; the same pixels every time (40 pictures of 2026-11/12 gave exactly these ten).
+# Read so, the slashed 0 is never a 4: '012688' was read '412688' by every OCR read (remote-admin-first, 12-04)
+CODE_CELL_X0, CODE_CELL_Y0, CODE_CELL_W, CODE_CELL_H = 368, 296, 16, 24
+CODE_CELLS = {
+    "0": "000000000ff01ff8381c300c300c301c303c307c30ec31cc338c370c3e0c3c0c380c300c300c381c1ff80ff000000000",
+    "1": "000000000180038007800f800d8001800180018001800180018001800180018001800180018001800ff00ff000000000",
+    "2": "000000000ff01ff8381c300c300c300c300c000c001c0038007000e001c0038007000e001c0038003ffc3ffc00000000",
+    "3": "000000000ff01ff8381c300c300c000c000c000c001c07f807f8001c000c000c000c300c300c381c1ff80ff000000000",
+    "4": "00000000000c001c003c007c00ec01cc038c070c0e0c1c0c380c300c300c3ffc3ffc000c000c000c000c000c00000000",
+    "5": "000000003ffc3ffc3000300030003000300030003ff03ff8001c000c000c000c000c000c300c380c1ff80ff000000000",
+    "6": "000000000ff81ff83800300030003000300030003ff03ff8301c300c300c300c300c300c300c381c1ff80ff000000000",
+    "7": "000000003ffc3ffc300c300c300c30180018003000300060006000c000c0018001800180018001800180018000000000",
+    "8": "000000000ff01ff8381c300c300c300c300c300c381c1ff81ff8381c300c300c300c300c300c381c1ff80ff000000000",
+    "9": "000000000ff01ff8381c300c300c300c300c300c300c380c1ffc0ffc000c000c000c000c000c001c1ff81ff000000000",
+}
+CODE_CELL_SLACK = 12        # bits a cell may differ from its digit's and still be it (and half its next nearest's)
+
+
+def code_by_cells(p):
+    """The pairing code read off its six cells by the digits' own pixels (CODE_CELLS), or None when the box is not
+    there as on a landscape page (page G draws it standing: the OCR reads it)"""
+    from PIL import Image
+    try:
+        im = Image.open(p).convert("L")
+    except (OSError, ValueError):
+        return None
+    if im.size != (800, 480):
+        return None
+    refs = {d: int(h, 16) for d, h in CODE_CELLS.items()}
+    code = ""
+    for i in range(6):
+        x0 = CODE_CELL_X0 + CODE_CELL_W * i
+        bits = int("".join("1" if im.getpixel((x, y)) > 120 else "0" for y in range(CODE_CELL_Y0, CODE_CELL_Y0 +
+                                                                                   CODE_CELL_H)
+                           for x in range(x0, x0 + CODE_CELL_W)), 2)
+        dist = sorted((bin(bits ^ v).count("1"), d) for d, v in refs.items())
+        if dist[0][0] > CODE_CELL_SLACK or dist[1][0] < 2 * max(dist[0][0], 1) + CODE_CELL_SLACK:
+            return None
+        code += dist[0][1]
+    return code
+
+
 def code_in_picture(p):
-    """The six-digit pairing code in a picture ('Pair code: 061346 (2 min)' in its box over the middle), by a vote of
+    """The six-digit pairing code in a picture ('Pair code: 061346 (2 min)' in its box over the middle): by its cells'
+    pixels (code_by_cells) where it is drawn as on a landscape page, else by a vote of
     several reads, or None. The font's slashed 0 is read as 8, 4 or 6, or split in two ('326022' read '3268022' and
     '3264022', 12-04): a seven-digit read gives its 8/4/6 before a 0 folded into that 0, and the winner needs two
     votes and more than any other (one read 922628 as 222028 the same each time, 11-27)"""
+    by_cells = code_by_cells(p)
+    if by_cells:
+        return by_cells
     votes = collections.Counter()
     for box, psm, scale, up in CODE_READS:
         txt = oa.ocr(p, box=box, psm=psm, scale=scale, upright=up)
