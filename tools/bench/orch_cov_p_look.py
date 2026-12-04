@@ -48,7 +48,7 @@ WF_BOX = (0, 175, 800, 400)         # the waterfall
 SCALE_BOX = (0, 118, 800, 175)      # the frequency scale and the band plan strip: both follow the waterfall's span
 # the power row under the clock at the top right ("98% 0h11 41C"): the clock's big digits in the box spoiled its read
 # (nothing read, 12-04)
-POWER_BOX = (630, 34, 798, 64)
+POWER_BOX = (645, 34, 798, 62)          # the clock's power row, right of the battery icon (in the box it garbled the rest)
 TIMESIG = 132                       # ACTION_APP_TIMESIG
 FIELD_ACTION = 118                  # ACTION_APP_FIELD
 BANDS_ACTION = 119                  # ACTION_APP_BANDS
@@ -1488,7 +1488,7 @@ def t_walkie_mic(o):
 
 def _power_read(o, r, label):
     p = oa.shot(o, r, label)
-    t = " ".join(oa.ocr(p, box=POWER_BOX, psm=11, scale=3).split())
+    t = " ".join(oa.ocr(p, box=POWER_BOX, psm=6, scale=3).split())    # one line: 12-04 "8.3v 14.5v", "99% 47C"
     pct = bool(re.search(r"\d\s*%", t))
     volts = len(re.findall(r"\d[.,]\d\s*[vV]\b", t))
     return {"pct": pct, "volts": volts, "text": t[:60]}
@@ -1676,13 +1676,44 @@ def _word_boxes(path, box):
 _NO_DESCENDER = re.compile(r"^(?=.*[A-Z0-9])[^gjpqyQ,;()\[\]{}|]+$")
 
 
+BTN_TEXT = (421, 478)                  # the buttons' inside, top to bottom (BTN_BOX's 428 cut a two-line label's top)
+
+
+def _ink_lines(path, box):
+    """The text lines in box by their rows of ink (pixels 60 off the box's median grey): [(y0, y1)]"""
+    from PIL import Image
+    im = Image.open(path).convert("L").crop(box)
+    w, h = im.size
+    px = im.load()
+    vals = sorted(im.getdata())
+    med = vals[len(vals) // 2]
+    ink = [sum(1 for x in range(w) if abs(px[x, y] - med) > 60) > 1 for y in range(h)]
+    runs, start = [], None
+    for y, v in enumerate(ink + [False]):
+        if v and start is None:
+            start = y
+        elif not v and start is not None:
+            if y - start >= 6:
+                runs.append((box[1] + start, box[1] + y))
+            start = None
+    return runs
+
+
 def _button_heights(path):
-    """Each of the five buttons' tallest word without a descender (px), None where none was read"""
+    """Each of the five buttons' text height (px), None where no line could be measured: each line of ink on the
+    button, read by itself, measured by its rows of ink where every word read in it has a capital or a digit and
+    nothing hanging below the line (tesseract's own word boxes were off: Outdoor's two-line 'SWR / Scan' read as one
+    41 px 'Scan', RF.Guru's 'HF' 24 px beside its 16 px letters, 12-04)"""
     out = []
+    y0, y1 = BTN_TEXT
     for i in range(5):
         x0 = i * 160
-        ws_ = [w for w in _word_boxes(path, (x0 + 2, BTN_BOX[1], x0 + 158, BTN_BOX[3])) if _NO_DESCENDER.match(w[0])]
-        out.append(round(max(h for _, h, _ in ws_), 1) if ws_ else None)
+        best = None
+        for a, b in _ink_lines(path, (x0 + 12, y0, x0 + 148, y1)):
+            words = [w[0] for w in _word_boxes(path, (x0 + 2, max(a - 4, y0 - 3), x0 + 158, min(b + 4, 480)))]
+            if words and all(_NO_DESCENDER.match(w) for w in words):
+                best = max(best or 0, b - a)
+        out.append(best)
     return out
 
 
@@ -1821,15 +1852,20 @@ def t_theme_layouts(o):
                         caps, nl = _caps_share(btn)
                         value = bool(re.search(r"\b[A-Z]{2,}\s*[+-]?\d", btn))
                         pure = _share(p, (0, 0, 800, 428), lambda a, b, c: a + b + c <= 6)
+                        # the buttons' top line at 427 (one row: 0.99 lit on both, 12-04), their inside below it:
+                        # Black Metal's filled grey, Total Black's dark
                         line = max(_share(p, (0, y, 800, y + 1), lambda a, b, c: max(a, b, c) > 60)
-                                   for y in range(428, 440))
+                                   for y in range(422, 440))
+                        fill = sorted(_share(p, (0, y, 800, y + 1), lambda a, b, c: max(a, b, c) > 60)
+                                      for y in range(429, 439))[5]
                         black[th] = {"marks": marks, "caps": round(caps, 2), "letters": nl, "value": value,
-                                     "pure_black": round(pure, 2), "button_line": round(line, 2)}
+                                     "pure_black": round(pure, 2), "button_line": round(line, 2),
+                                     "button_fill": round(fill, 2)}
                         if not all(marks.values()) or caps < 0.9 or nl < 6 or not value:
                             raise Refused(f"{n}: {th}: {black[th]} (btn text {btn[:50]!r})")
                     out["black"] = black
                     if black["Total Black"]["pure_black"] <= black["Black Metal"]["pure_black"] or \
-                            black["Total Black"]["button_line"] < 0.3:
+                            black["Total Black"]["button_line"] < 0.9 or black["Total Black"]["button_fill"] > 0.3:
                         raise Refused(f"{n}: Total Black against Black Metal: {black}")
                     s.confirm(str(black))
                 with o.step(f"{n}: VISION: the meter row bars with Needle, its type bigger than the Sentry's") as s:
@@ -2012,6 +2048,21 @@ def t_theme_files(o):
 # (settings-display-waterfall-3d-params)
 # =====================================================================================================================
 
+PEAK_BAND = (120, 330, 800, 400)        # the 3D view's front rows, right of the Volume/Zoom lines
+PEAK_SKIP = (388, 442)                  # the VFO's line and its passband's shading
+
+
+def _peak_light(path):
+    """The 3D peaks' line, by the pixels lighter than 150 grey in PEAK_BAND (the VFO's line and passband left out)"""
+    from PIL import Image
+    if not path or not os.path.exists(path):
+        return 0
+    im = Image.open(path).convert("L").crop(PEAK_BAND)
+    px = im.load()
+    return sum(1 for y in range(im.height) for x in range(im.width)
+               if px[x, y] > 150 and not PEAK_SKIP[0] <= x + PEAK_BAND[0] < PEAK_SKIP[1])
+
+
 def t_wf_3d(o):
     """On each radio's classic screen with the 3D waterfall: depth, tilt, floor and range each change its picture and
     come back (orch_cov_look's judges); under RF.Guru (the Sentry keeps its amber) the three 3D colours each change the
@@ -2035,11 +2086,38 @@ def t_wf_3d(o):
                         # the peaks' line is drawn only where the front trace rises over the floor (waterfall_view.c
                         # d3_peak): on the cabled bench's quiet band the floor cut hides all of it (12-04: 1.8 %
                         # changed, 2.0 % by itself), so the noise is let over the floor for this step
+                        # The line is drawn over the newest trace alone: judged by the light pixels of the front
+                        # trace's rows (two pictures each way), not the whole 3D picture, whose traces all move by
+                        # themselves on a busy band (12-04: 8.4 % changed, 7.9 % by itself; the front rows' light
+                        # pixels 322-328 with the line, 251 without)
                         with oa.cfg_kept(r, {"wf_3d_floor": 0}):
                             time.sleep(1.5)
-                            out["wf_3d_peak"] = ol._changes(o, n, r, "wf_3d_peak",
-                                                            lambda v: 0 if str(v) == "1" else 1, ol.TRACE_BOX,
-                                                            "the 3D traces")
+                            v0 = str(oa.cfg(r, "wf_3d_peak"))
+                            v1 = "0" if v0 == "1" else "1"
+
+                            def two(v):
+                                got = []
+                                for k in range(2):
+                                    got.append(_peak_light(oa.shot(o, r, f"wf_3d_peak {v} {k}")))
+                                    time.sleep(0.6)
+                                return got
+                            a = two(v0)
+                            with oa.cfg_kept(r, {"wf_3d_peak": int(v1)}):
+                                time.sleep(1.5)
+                                b = two(v1)
+                            time.sleep(1.5)
+                            c = _peak_light(oa.shot(o, r, "wf_3d_peak back"))
+                        on, off = (a, b) if v0 == "1" else (b, a)
+                        alone = max(abs(x[0] - x[1]) / max(max(x), 1) for x in (a, b))
+                        gain = (min(on) - max(off)) / max(max(on), 1)
+                        back = abs(c - sum(a) / 2) / max(sum(a) / 2, 1)
+                        out["wf_3d_peak"] = {"on": on, "off": off, "back": c, "gain": round(gain, 3),
+                                             "alone": round(alone, 3)}
+                        if gain < max(0.08, 3 * alone):
+                            raise Refused(f"{n}: 3D peaks: the front rows' light pixels {on} with the line, {off} "
+                                          f"without (by itself {alone:.1%})")
+                        if back > max(0.5 * gain, 3 * alone + 0.02):
+                            raise Refused(f"{n}: 3D peaks back to {v0}: {c} light pixels, {a} at first")
                         s.confirm(str(out["wf_3d_peak"]))
                     with o.step(f"{n}: 3D glide 30/s against Off: the GUI's CPU lower with Off") as s:
                         g0 = str(oa.cfg(r, "wf_3d_glide"))
