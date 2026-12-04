@@ -2992,6 +2992,9 @@ def t_rade_reporter(o):
             if oa.ssh(r, "pidof btgps-bridge gpsd-bt 2>/dev/null; true").strip():
                 raise Refused(f"{n}: its Bluetooth GPS runs: the Reporter would publish its fix, not the test locator")
         tci = oa._tci_hold(o)
+        # both on RADE's 20 m channel first: RADE takes the radio it opens on there, and the other sat where the test
+        # before left it (OUT OF SYNC: the X6100 on 14.236 USB, the X6200 on 10.140 CW, 12-04)
+        bench.sync_pair([o.r[H.A], o.r[H.B]], {"freq": F_RADE, "mode": 2})
         for n, r in _both(o):
             out = res.setdefault(n, {})
             with oa.file_kept(r, "/mnt/freedv_reporter.txt"), oa.cfg_kept(r, {"qth": "GK00aa", "rade_report": 0}):
