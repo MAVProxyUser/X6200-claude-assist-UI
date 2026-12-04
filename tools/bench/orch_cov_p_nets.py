@@ -329,14 +329,25 @@ CARD_JS = """(sels) => { const out = {}; for (const s of sels) { const e = docum
                 shown: !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length)} : null; } return out; }"""
 
 
+_BR = threading.local()
+
+
 @contextlib.contextmanager
 def _browser():
+    """A headless Chromium; the one already open on this thread when there is one (a second sync_playwright there is
+    refused, 'Sync API inside the asyncio loop': winlink-connections read its card inside the open mailbox, 12-04)"""
+    cur = getattr(_BR, "br", None)
+    if cur is not None:
+        yield cur
+        return
     from playwright.sync_api import sync_playwright
     pw = sync_playwright().start()
     br = pw.chromium.launch(headless=True)
+    _BR.br = br
     try:
         yield br
     finally:
+        _BR.br = None
         br.close()
         pw.stop()
 
@@ -345,9 +356,12 @@ def _page_read(r, path, sels, wait=4.5):
     """The selectors' text, colour and whether shown, on r's page (by its own name, as a person opens it)"""
     with _browser() as br:
         page = br.new_page()
-        page.goto(f"http://{r.host}{path}", wait_until="domcontentloaded", timeout=30000)
-        time.sleep(wait)                    # the Winlink page renders every 2 s
-        return page.evaluate(CARD_JS, list(sels))
+        try:
+            page.goto(f"http://{r.host}{path}", wait_until="domcontentloaded", timeout=30000)
+            time.sleep(wait)                    # the Winlink page renders every 2 s
+            return page.evaluate(CARD_JS, list(sels))
+        finally:
+            page.close()                        # a browser shared with an open one (the mailbox's) keeps no pages
 
 
 def _red(css):
@@ -2097,12 +2111,21 @@ def t_wl_before(o):
                     kept = []
 
                     def shift_on():
-                        kept.append(oa.cfg_kept(r, {"tx_shift": 600}))
-                        kept[-1].__enter__()
+                        # as the web Bands page sets it (txp-shift-winlink's way): the remote's 'cfg tx_shift' set the
+                        # band's value alone and the TX frequency never followed, the card said 'Transmits on the same
+                        # frequency' (12-04)
+                        import orch_tx_rules as tr
+                        b = tr._band_at(r, WL_DIAL)
+                        if not b or int((b.get("params") or {}).get("tx_shift") or 0):
+                            raise Refused(f"{n}: the band at {WL_DIAL} {b and b.get('name')} missing or shifted as found")
+                        kept.append(b)
+                        tr._shift_post(r, b, 600)
+                        r.wait("split by the shift", lambda: r.state.get("split") == 1, 5)
 
                     def shift_off():
                         if kept:
-                            kept[-1].__exit__(None, None, None)
+                            import orch_tx_rules as tr
+                            tr._shift_post(r, kept[-1], 0)
                     out["shift"] = _no_tx_case(o, r, "TX shift", "a TX shift is set on this band", shift_on, shift_off)
                     out["oob"] = _no_tx_case(o, r, "outside the band", f"{mhz(F_OOB)} MHz: ",
                                              lambda: bench.ensure(r, {"freq": F_OOB}),
