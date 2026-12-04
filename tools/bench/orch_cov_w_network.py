@@ -702,9 +702,21 @@ def _wl_bench(o, r, mock, station):
         try:
             bench.close_apps(r)             # the remote's log takes the mode from the radio, no app's
             _wl_save(r, mock, station)
+            _wl_idle(r)
             yield logs0
         finally:
             _qso_clean(r, logs0)
+
+
+def _wl_idle(r, secs=20.0):
+    """Till no x6100-wavelog runs (twice running): the web server runs one as Upload is saved on ('what waits goes
+    now'), and a QSO logged while it runs is sent by it, the GUI's own run finding nothing to say (wl-upload: the
+    stand-in's /ping at -0.2 s, the QSO's POST at 1.2 s, the GUI's 'ok' with no message, 12-04)"""
+    end, idle = time.time() + secs, 0
+    while time.time() < end and idle < 2:
+        busy = oa.ssh(r, "ps w | grep -c '[x]6100-wavelog'; true").strip()
+        idle = idle + 1 if busy in ("", "0") else 0
+        time.sleep(0.5)
 
 
 def _wl_why(r, mock, t0):
