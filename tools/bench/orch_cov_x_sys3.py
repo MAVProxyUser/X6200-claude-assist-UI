@@ -488,7 +488,9 @@ while [ $k -lt 12 ]; do
 done
 cat /tmp/bench_settle.txt
 """
-POWER_TEXT = re.compile(r"\d{1,2}[.,]\d\s*V|\d{1,3}\s*%")
+# the voltage or % as a word of its own: the Sentry's title has the version's commit, whose "97dc2e7" OCR reads as
+# "9%dc2e7" (a % in a word is no power box)
+POWER_TEXT = re.compile(r"(?<![0-9A-Za-z])(?:\d{1,2}[.,]\d\s*V|\d{1,3}\s*%)(?![0-9A-Za-z])")
 
 
 def t_battery_settle(o):
