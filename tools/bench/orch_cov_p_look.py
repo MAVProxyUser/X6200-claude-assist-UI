@@ -1748,7 +1748,9 @@ def t_theme_buttons(o):
 # (theme-black-metal-layout, theme-vision-layout, theme-amber-trey)
 # =====================================================================================================================
 
-BLACK_MARKS = [((0, 0, 800, 55), r"STEP"), ((0, 60, 330, 155), r"SWR.*ALC|ALC"), ((640, 55, 800, 90), r"\bB\b")]
+# the other VFO's letter and frequency at the top right: A when the radio is on B (the X6100 was, 12-04: 'B' wanted
+# there failed on a right screen)
+BLACK_MARKS = [((0, 0, 800, 55), r"STEP"), ((0, 60, 330, 155), r"SWR.*ALC|ALC"), ((640, 55, 800, 90), r"\b[AB]\b")]
 AMBER_STRIP = (10, 294, 790, 404)       # lcd_panel.h LCD_PLUS_STRIP_Y 294, LCD_PLUS_STRIP_H 112
 AMBER_TIME_BOX = (0, 404, 800, 446)     # the bottom line under the strip: power, IF, the time, the voltage
 COLOURS_3D = ("Strength", "Waterfall", "Blue")          # 3D colours' choices (settings_window.cpp make_wf_3d)
