@@ -347,13 +347,16 @@ class Radio:
 
 # The keys "set" takes (src/remote_server.c panel_set), in the order they go: split and the VFO, then the dial and the
 # mode (a band change loads the band's ATT, PRE and AGC, so those after it), the receiver's, the rest; LISTEN last
-SET_ORDER = ("split", "vfo", "freq", "mode", "filter", "zoom", "att", "pre", "agc", "rfg", "sql", "nb", "nr", "rit",
-             "xit", "ifs", "comp",
+# "step" after "zoom": the mode's (Zoom and step per mode) and, with Step per zoom, the zoom's. Not in it till 12-04,
+# ensure({"step": ...}) sent nothing and said 'moved again after being set: step 10 (asked 1000)'
+SET_ORDER = ("split", "vfo", "freq", "mode", "filter", "zoom", "step", "att", "pre", "agc", "rfg", "sql", "nb", "nr",
+             "rit", "xit", "ifs", "comp",
              "atu", "pwr", "tpwr", "vol", "txio", "txqo", "txig", "txip", "wch", "heard", "kt")
 # Kept by the band (or the band's mode): put back only once the dial is on that band again
-BAND_KEYS = {"mode", "filter", "zoom", "att", "pre", "agc", "txio", "txqo", "txig", "txip", "ifs"}
-# What a test may change and finish() puts back ("heard" is not: the Sentry's page A puts its own LISTEN back)
-RESTORED = SET_ORDER[:-1]
+BAND_KEYS = {"mode", "filter", "zoom", "step", "att", "pre", "agc", "txio", "txqo", "txig", "txip", "ifs"}
+# What a test may change and finish() puts back ("heard" is not: the Sentry's page A puts its own LISTEN back). Named,
+# not SET_ORDER[:-1]: "kt" went on the end after it (11-25) and was never put back
+RESTORED = tuple(k for k in SET_ORDER if k != "heard")
 # The state the checks read (pstate_read): a GUI without these is older than them, and the harness will not guess
 STATE_NEEDS = ("txf", "split", "rit", "xit", "play", "heard", "spk", "moni", "muted", "tcim", "mic", "flo", "fhi",
                "vol")

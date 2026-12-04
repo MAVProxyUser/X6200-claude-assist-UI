@@ -7867,6 +7867,7 @@ def update_check_on(st, radios, made):
 
 
 SENDS_RE = re.compile(r"\bTX\b|both ways|keyed")
+CHAIN_LAPSED_RE = re.compile(r"the owner has not said the \S+ cable is in place[^:]*")    # bench.chain_gate
 # AIR_B_WAYS="x6100>x6200": the air groups run only those directions (suite_air_a/b/c). A group passed so is recorded
 # LOOK, never PASS (the other direction not run: the next run picks it again), its words saying which ran
 AIR_WAYS = [tuple(x.split(">", 1)) for x in os.environ.get("AIR_B_WAYS", "").split(",") if ">" in x]
@@ -8124,6 +8125,11 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
                 if not gate and ok is False and str(says).startswith("refused: needs the owner's word"):
                     gate = says[len("refused: "):]
                     says = f"not run: {gate}"
+                # and one that met the lapsed word on a cable itself (bench.chain_gate), its role not saying it sends:
+                # txcore3-cw-keyer's "both, one at a time (0.1 W)" counted it as a FAIL (12-04)
+                if not gate and ok is False and CHAIN_LAPSED_RE.search(str(says)):
+                    gate = CHAIN_LAPSED_RE.search(str(says)).group(0)
+                    says = f"not run: {says}"
                 res = "NOT RUN" if gate else "PASS" if ok is True else "LOOK" if ok is None else "FAIL"
                 if AIR_WAYS and t.name.startswith("air ") and not gate:
                     says = f"only {', '.join('>'.join(w) for w in AIR_WAYS)} ran (AIR_B_WAYS): {says}"

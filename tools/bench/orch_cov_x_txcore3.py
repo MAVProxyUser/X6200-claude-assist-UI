@@ -1242,8 +1242,9 @@ def _mic_f(o, n, r, out):
         _key_set(r, "mic_f2", act["nr"])
         _key_set(r, "mic_f2_long", act["nb"])
         oc.classic(r)
-        # the classic screen brings back its dial and mode a moment after, and with "Zoom and step per mode" that
-        # mode's step: set before that, the 1000 went back to 100 ('moved again after being set', 12-04)
+        # the classic screen brings back its dial and mode a moment after (and with "Zoom and step per mode" that
+        # mode's step): settled first. The 'moved again after being set: step 100 (asked 1000)' of 12-04 was the
+        # bench's: "step" was not in bench.SET_ORDER, so ensure() never sent it
         bench.settled(r, still=0.8, timeout=4.0, keys=("freq", "mode", "step"))
         step0 = _st(r, "step")
         bench.ensure(r, {"step": 1000})
@@ -4064,7 +4065,7 @@ SINGLES = [
      "table: G WALKIE (TX outside ham bands on, the own list), the daemon's five bands (needs a HackRF or bladeRF)"),
     ("txcore3-digi-level x6200", t_digi_level, 400, "X6200 TX 0.5 W (a 0.1 W path proof first), X6100 RX", "the X6200's "
      "FT8 level by the power over six CQs at 0.5 W, never creeping up; tools/txlevel"),
-    ("txcore3-cw-keyer", t_cw_keyer, 400, "both, one at a time (0.1 W)", "KEY 1:2 and 2:2 set and read back (TCI's "
+    ("txcore3-cw-keyer", t_cw_keyer, 400, "both TX, one at a time (0.1 W)", "KEY 1:2 and 2:2 set and read back (TCI's "
      "speed, kt, Volume's top), the keyer at 25 WPM decoded both ways"),
     ("txcore3-tinymidi", t_tinymidi, 1200, "each in turn keyed by the owner at 0 W (train) and 0.1 W, the other RX",
      "the TinyMIDI: paddle-tinymidi, every KEY mode, Train off and on (the owner's)"),

@@ -1534,7 +1534,9 @@ def _font_by_settings(o, r, want):
 
 def _buttons_shot(o, r, label):
     """The classic screen's picture (its buttons judged), Settings opened and closed before it as the font's choice
-    does: what Settings' closing does to the buttons is in both pictures compared"""
+    does: what Settings' closing does to the buttons is in both pictures compared. The buttons on GEN's VOL 1:2 page
+    for each picture: compared on MFK 3:4 and VOL 1:2, Classic's own font read as 'the buttons changed 14.7 %'
+    (12-04)"""
     ws = _ws()
     ws._classic(r)
     if not ws._in_settings(r):
@@ -1542,6 +1544,8 @@ def _buttons_shot(o, r, label):
     ws._settings_close(r)
     time.sleep(1.0)
     ws._classic(r)
+    ws._group_page(r, "GEN", "VOL 1:2")
+    time.sleep(0.6)
     return oa.shot(o, r, label)
 
 
