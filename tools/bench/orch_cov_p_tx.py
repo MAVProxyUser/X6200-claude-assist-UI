@@ -3482,8 +3482,8 @@ def t_shift_setting(o):
     """TX shift per band (the web Bands page, both radios, 10 m -100 kHz; put back to 0 after, out of the band first):
     on 29.620 NFM split comes on, VFO B 29.520 in A's mode (B's mode in the band's memory: FM; with A in USB, USB), the
     status bar's '-100k' (the classic screen, OCR); the shift owns VFO B: A tuned by the VFO knob (10 detents), by
-    rigctl's F, by TCI's vfo, by the band keys (up and back) moves B with it; a frequency written to B (rigctl V VFOB,
-    F 29.000) and A=B (AB held) go back to A + shift; split off pauses the shift (TX on the dial, the band's shift kept),
+    rigctl's F, by TCI's vfo, by the band keys (up and back) moves B with it; rigctl's V VFOB, F 29.000 (B the VFO in
+    use: REV) moves A with B, to 29.100; A=B (AB held) goes back to A + shift; split off pauses the shift (TX on the dial, the band's shift kept),
     on again brings it back; the shift 0 turns split off"""
     import orch_tx_rules as tr
     res = {}
@@ -3533,14 +3533,17 @@ def t_shift_setting(o):
                 res["knob"] = _txf_now(o, "the knob", want=lambda n, v: v[1] == v[0] + SHIFT_10M and v[0] != F_10M)
                 tr._both_on(o, F_10M, NFM)
                 st.confirm(str(res["knob"]))
-            with o.step("rigctl F 29.610 on A: B follows; rigctl V VFOB, F 29.000, V VFOA: B back to A + shift") as st:
+            with o.step("rigctl F 29.610 on A: B follows; rigctl V VFOB, F 29.000, V VFOA: A followed B (REV)") as st:
                 for r in o.r.values():
                     _rig(r, ["F 29610000"])
                 res["cat_a"] = _txf_now(o, "rigctl's F on A", want=lambda n, v: v == (29610000, 29510000, 1))
+                # rigctl reaches B only as the VFO in use (V VFOB: REV, rigctld.c), where A follows B (A = B - the
+                # shift), back on A the shift as before: 29.100 listening, 29.000 sending (12-04: the test wanted B put
+                # back to A + shift, the rule for a B written while A is in use, which this CAT cannot do)
                 for r in o.r.values():
                     _rig(r, ["V VFOB", "F 29000000", "V VFOA"])
                 time.sleep(1.0)
-                res["cat_b"] = _txf_now(o, "rigctl's F on B", want=lambda n, v: v == (29610000, 29510000, 1))
+                res["cat_b"] = _txf_now(o, "rigctl's F on B (REV)", want=lambda n, v: v == (29100000, 29000000, 1))
                 st.confirm(str(res["cat_b"]))
             with o.step("TCI's vfo:0,0 on A: B follows") as st:
                 for r in o.r.values():
@@ -4424,7 +4427,8 @@ SINGLES = [
     ("txp-refuse-rx-only", t_refuse_rx_only, 300, "both RX (every way refused, nothing keyed)", "the X6200 on 100 and "
      "118 MHz, in split with B there, the X6100 over 55 MHz: every way to the air refused as receive only"),
     ("txp-shift-setting", t_shift_setting, 240, "both RX", "10 m's -100 kHz shift from the web: split, B in A's mode, "
-     "'-100k'; B follows the knob, CAT, TCI, band keys; CAT on B and A=B go back; split off pauses; 0 ends it"),
+     "'-100k'; B follows the knob, CAT, TCI, band keys; CAT on B (REV) moves A; A=B goes back; split off pauses; 0 "
+     "ends it"),
     ("txp-split-ptt x6200", t_split_ptt, 150, "X6200 TX, X6100 RX", "the X6200's split TX on B in A's mode, the knob "
      "under it moving A, B moved under it moving the TX, back on A; nothing on A"),
     ("txp-split-cw x6200", lambda o: t_split_cw(o), 240, "X6200 TX, X6100 RX", "the X6200 in split: TCI CW, cwsend, "

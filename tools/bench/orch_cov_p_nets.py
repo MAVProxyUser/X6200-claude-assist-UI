@@ -620,10 +620,20 @@ def _row_hz(text):
     return int(m.group(1)) * 1000000 + int(m.group(2)) * 1000 + int(m.group(3) or 0) * 100
 
 
+# The Sentry font's look-alikes in calls, made one on top of orch_cov_w_internet's LOOSE (12-04: the list's LZ7VCE read
+# 'L2?VCE', 2 of its 3 rows matched; the slashed 0 reads 4 or B, 9 reads S, 7 reads ?, % or T)
+CALL_FOLD = str.maketrans({"Z": "2", "?": "7", "%": "7", "T": "7", "4": "0", "B": "0", "9": "5", "G": "0"})
+
+
+def _cfold(s):
+    """A call (or an OCR word) with its look-alikes made one, letters and digits only"""
+    return wi._loose((s or "").upper().translate(CALL_FOLD))
+
+
 def _call_like(word, call, least=0.75):
-    """An OCR word reads like call: compared with the lookalikes made one (orch_cov_w_internet._loose)"""
+    """An OCR word reads like call: compared with the lookalikes made one (_cfold)"""
     import difflib
-    a, b = wi._loose(call), wi._loose(word.rstrip("*"))
+    a, b = _cfold(call), _cfold(word.rstrip("*"))
     return len(a) >= 3 and difflib.SequenceMatcher(None, a, b).ratio() >= least
 
 
@@ -632,10 +642,10 @@ def _match_rows(rows, spots, least=0.75):
     import difflib
     out, used = [], set()
     for i, x in enumerate(rows):
-        words = [wi._loose(w.rstrip("*")) for w, _ in x["words"]]
+        words = [_cfold(w.rstrip("*")) for w, _ in x["words"]]
         best, score = None, 0.0
         for k, sp in enumerate(spots):
-            c = wi._loose(sp["c"])
+            c = _cfold(sp["c"])
             if len(c) < 3 or k in used:
                 continue
             sc = max((difflib.SequenceMatcher(None, c, w).ratio() for w in words), default=0.0)
@@ -702,7 +712,10 @@ def t_cl_band_list(o):
                 LA, LB = wi.spots(o.r[H.A]), wi.spots(o.r[H.B])
                 cand = wi._common_spot(LA, LB, band)
                 fs = sorted(x["f"] for x in LA if wi.band_of(x["f"]) == band)
-                s1 = next((x for x in cand if any(0 < abs(f - x["f"]) <= 2500 for f in fs)), None)
+                # the one with the most spots on its thinner side: the list shows rows both sides of the VFO row (12-04:
+                # S1 the band's lowest spot left 3 rows under the VFO row, nothing over it)
+                s1 = max((x for x in cand if any(0 < abs(f - x["f"]) <= 2500 for f in fs)), default=None,
+                         key=lambda x: min(sum(f < x["f"] for f in fs), sum(f > x["f"] for f in fs), 3))
                 if not s1:
                     raise Refused(f"no spot on {band} with a neighbour within 2.5 kHz in both lists")
                 s2 = next((x for x in cand if abs(x["f"] - s1["f"]) >= 10000), None)
@@ -801,9 +814,19 @@ def t_cl_band_list(o):
 
 # ---- nets-cluster-column ----
 
+def _mfk_now(r):
+    """The MFK's control's name off the remote's cfg? mfk_ctrl ("Name: value (edit|choose)"), or '' on a GUI without
+    it"""
+    try:
+        return str(oa.cfg(r, "mfk_ctrl")).split(":")[0].strip()
+    except Refused:
+        return ""
+
+
 def _mfk_items(o, r, names, turns=40):
-    """The MFK's controls met turning it through them (their names in the message box, as the knob says them): the
-    names among names seen, in turns at most"""
+    """The MFK's controls met turning it through them (cfg? mfk_ctrl's name, as the knob line says it; the message box
+    where the GUI has no mfk_ctrl): the names among names seen, in turns at most; stops on the last one seen when
+    names is a single name (12-04: the knob line's words never come to the message box, 'only []' on both)"""
     nxt = str(oa.cfg(r, "knob_press_next")) == "1"
     if not nxt:
         wi._keys(r, "MFK")                  # a press: the knob chooses the control
@@ -816,7 +839,7 @@ def _mfk_items(o, r, names, turns=40):
             else:
                 r.send("knob mfk 1")
                 time.sleep(0.6)
-            said = " ".join(oa.msgs_since(r, t0))
+            said = " ".join(oa.msgs_since(r, t0)) + " | " + _mfk_now(r)
             seen |= {x for x in names if x in said}
             if seen == set(names):
                 break
@@ -1523,6 +1546,7 @@ def t_cl_wf_colours(o):
     _mods()
     res, look = {}, []
     wf0 = {n: oa.cfg(r, "cluster_spots_wf") for n, r in o.r.items()}
+    diag = {}
     try:
         with wi.kept_each(o, wi.CONF), wi.cfg_each(o, {"cluster_column": 0}):
             with o.step("the busiest band's middle spot; the spots on the waterfall on") as s:
@@ -1545,9 +1569,11 @@ def t_cl_wf_colours(o):
                 p = oa.shot(o, r, label)
                 near = {x["c"].upper(): x for x in wi.spots(r) if abs(x["f"] - int(r.state.get("freq", 0))) <= 25000}
                 found, seen = [], set()
+                diag[n] = {"near": sorted(near)[:12], "read": []}
                 for kw in ({}, {"by_line": True}):
                     for row in _tsv_rows(p, WF_TOP, psm=11, **kw):
                         ws = row["words"]
+                        diag[n]["read"] += [t for t, _ in ws if len(t) >= 3 and not t[:2].isdigit()][:8]
                         cands = list(ws) + [(ws[k][0] + ws[k + 1][0], (ws[k][1][0], min(ws[k][1][1], ws[k + 1][1][1]),
                                                                        ws[k + 1][1][2], max(ws[k][1][3], ws[k + 1][1][3])))
                                             for k in range(len(ws) - 1) if ws[k + 1][1][0] - ws[k][1][2] < 14]
@@ -1563,7 +1589,8 @@ def t_cl_wf_colours(o):
                 def two(n, r):
                     p, found = calls_drawn(n, r, "spots on the waterfall")
                     if len(found) < 2:
-                        raise Refused(f"{n}: {len(found)} calls read over the waterfall")
+                        raise Refused(f"{n}: {len(found)} calls read over the waterfall (the spots within 25 kHz "
+                                      f"{diag[n]['near']}, the words read {diag[n]['read'][:12]})")
                     # a second row only for a call that would run into one already placed (spot_marks.c place()):
                     # calls apart all sit on the first; on one row none may overlap
                     tops = sorted(b[1] for _, b, _ in found)
@@ -2386,7 +2413,9 @@ def t_wl_connections(o):
                 out["session"] = {"seen": sorted(set(x for x in sessions if x)), "last": d.get("last_result"),
                                   "text": d.get("last_text"), "card": _t(c, "#c-last-head"), "cms": cms.lines[-3:]}
                 if not any(x in ("connected", "dialing") for x in sessions):
-                    raise Refused(f"{n}: the Session row never Connected/Calling: {out['session']}")
+                    rr = ps.result()
+                    raise Refused(f"{n}: the Session row never Connected/Calling: {out['session']} (Pat: "
+                                  f"{rr['log'][-3:]}, done {rr.get('done')}, {ps.other[-2:]})")
                 if d.get("last_result") not in ("done", "delivered") or not str(d.get("last_text")).startswith("Done "
                                                                                                                 "with"):
                     raise Refused(f"{n}: the last connection {out['session']} (Pat: {ps.result()['log'][-3:]})")
@@ -3132,7 +3161,7 @@ def t_links_bands(o):
     10): Zello>RF / SVX>RF on 27.185 AM 'No ham band'; RF>Zello / RF>SVX on 9.650 AM 'No ham band'; TX outside ham
     bands on (put back off): RF>net 'Outside bands', the link to RF still 'No ham band' (it keys only in the bands);
     split: RX on 14.200 with TX (VFO B) on 9.650: to RF 'No ham band', RF>net 'On'; RX on 9.650 with TX on 14.200: to
-    RF 'On', RF>net 'No ham band'. Nothing keyed throughout. Every link, the split and VFO B put back"""
+    RF 'On' (the X6200 'No ham band': its base keys the dial in split), RF>net 'No ham band'. Nothing keyed throughout. Every link, the split and VFO B put back"""
     _mods()
     res = {}
     t0 = time.time()
@@ -3208,7 +3237,11 @@ def t_links_bands(o):
                 for n in o.r:
                     if "No ham band" not in out["outside_on"][n][0]:
                         bad[f"{n} outside_on {rf}"] = out["outside_on"][n]
-                    if not out["split_tx_out"][n][1].endswith("On") or not out["split_rx_out"][n][0].endswith("On"):
+                    # the link keys as a voice message (radio_set_modem): the X6200's base keys the dial in split
+                    # whatever VFO B says (radio.c split_keys_dial), so on 9.650 with B on 14.200 its link to RF
+                    # stays off: 'No ham band' (12-04); the X6100 sends on B: 'On'
+                    to_rf = "No ham band" if n == H.B else "On"
+                    if not out["split_tx_out"][n][1].endswith("On") or not out["split_rx_out"][n][0].endswith(to_rf):
                         bad[f"{n} split {rf}/{net}"] = (out["split_tx_out"][n], out["split_rx_out"][n])
                 if bad:
                     raise Refused(f"{app['win']}: {bad}")

@@ -491,6 +491,10 @@ cat /tmp/bench_settle.txt
 # the voltage or % as a word of its own: the Sentry's title has the version's commit, whose "97dc2e7" OCR reads as
 # "9%dc2e7" (a % in a word is no power box)
 POWER_TEXT = re.compile(r"(?<![0-9A-Za-z])(?:\d{1,2}[.,]\d\s*V|\d{1,3}\s*%)(?![0-9A-Za-z])")
+# The Sentry's title line, where a radio starts: '11:39 EST 61C 93% <bolt>' once read, its '%' read '2' and the bolt
+# '§' ('11:39 EST 680 932 §', 12-04: the X6200's box never 'shown' in 37 s): the token after the clock, its zone and
+# the temperature
+SENTRY_POWER = re.compile(r"\d{1,2}:\d{2}\s+[A-Z]{2,4}\s+\S{2,4}\s+(?:\d{1,3}\s*[%2Z]|\d{1,2}[.,]\d\s*V)(?![0-9A-Za-z])")
 
 
 def t_battery_settle(o):
@@ -517,7 +521,7 @@ def t_battery_settle(o):
                 for k, up in shots:
                     p = wsy._raw_png(r, f"/tmp/bench_settle_{k}.raw", f"battery settle {k}")
                     txt = oa.ocr(p, box=TOP_BAR, psm=11, scale=3) if p else ""
-                    seen.append((round(up - start, 1), bool(POWER_TEXT.search(txt))))
+                    seen.append((round(up - start, 1), bool(POWER_TEXT.search(txt) or SENTRY_POWER.search(txt))))
                     wsy._keep_shot(o, r, f"battery settle {round(up - start)} s", p)
                 _ssh(r, "rm -f /tmp/bench_settle_*.raw /tmp/bench_settle.txt")
                 out["seen"] = seen
