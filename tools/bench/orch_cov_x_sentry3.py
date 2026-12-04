@@ -1281,9 +1281,10 @@ _N = r"[0-9OISBLG@AÉ]"           # a digit as the pixel font's OCR gives it (it
 _VER_RE = re.compile(rf"V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,3}}[.,]{_N}{{1,3}})\s+([0-9A-F@OISBLGÉT?]{{6,9}})")
 # (the commit's É, T and ?: d08a8a7 read 'DÉSABA?', 12-04)
 _BASE_RE = re.compile(rf"BASE\s+V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,2}})")
-_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B06SGD", "6": "68", "9": "9G0", "4": "40A", "7": "71T?",
+_LIKE = {"0": "0O@89A4GÉLB", "1": "1IL7", "5": "5S", "8": "8B06SGD", "6": "68", "9": "9G0", "4": "40A", "7": "71T?F",
          ".": ".,", "A": "A4@", "D": "D0O", "B": "B8", "E": "EF", "F": "FE", "C": "CG("}
-# (8 read G or D in the commit d08a8a7: the X6100's 'D@GADA?', half its reads 'DÉSADA?', 12-04)
+# (8 read G or D in the commit d08a8a7: the X6100's 'D@GADA?', half its reads 'DÉSADA?'; 0e7ce16 read 'BEFCEL6' by
+# every read on both: 0 as B, 7 as F, 12-04)
 
 
 def _gui_commit(r):
