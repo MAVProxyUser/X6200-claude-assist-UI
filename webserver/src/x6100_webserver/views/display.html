@@ -425,6 +425,7 @@ $("#bp_img").on("load", function() { $(this).prop("hidden", false); })
 $("#bp_upload").on("click", function() {
   const f = $("#bp_file")[0].files[0];
   if (!f) { bpStatus("Choose a picture first", true); return; }
+  if (f.size > 2 * 1024 * 1024) { bpStatus("Larger than 2 MB: save it smaller (800x480 PNG)", true); return; }
   const fd = new FormData();
   fd.append("file", f);
   $("#bp_upload").prop("disabled", true);

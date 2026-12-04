@@ -2920,6 +2920,24 @@ def api_error(status, msg):
     return {"status": "error", "msg": msg}
 
 
+DRAIN_MAX = 8 * 1024 * 1024
+
+
+def drain_body(limit=DRAIN_MAX):
+    """The request's body read and dropped before an early refusal (413 on its length alone): closed under a client
+    still sending, the client reads a broken pipe or "connection reset", never the reason (the bench's 2.1 MB boot
+    picture, 2026-12-04). Past limit it is left: the connection closes as before"""
+    left = bottle.request.content_length
+    if not 0 < left <= limit:
+        return
+    src = bottle.request.environ.get("wsgi.input")
+    while src is not None and left > 0:
+        chunk = src.read(min(left, 65536))
+        if not chunk:
+            break
+        left -= len(chunk)
+
+
 @app.route('/memories')
 def memories():
     ranges = tune_ranges()
@@ -3367,6 +3385,7 @@ def boot_picture_png():
 def set_boot_picture():
     """A PNG (multipart field "file") kept as the own boot picture, once boot_picture_error finds nothing"""
     if bottle.request.content_length > BOOT_PICTURE_MAX + 65536:
+        drain_body()
         return api_error(413, "Larger than 2 MB")
     upload = bottle.request.files.get("file")
     if upload is None:

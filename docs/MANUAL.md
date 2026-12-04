@@ -10184,6 +10184,9 @@ card. No SSH needed.
   text or a colour profile. Scale or crop it to 800x480 in any picture
   editor and save it as a plain PNG (interlacing off; for transparency pick
   RGBA, not a palette) and it is taken.
+- One over 2 MB is turned down before it is sent ("Larger than 2 MB"). Up
+  to v0.3.12.49 it was sent first and could end in "connection reset",
+  without the reason.
 - It fades in as a whole over about 3 seconds, from the colour of its
   top-left pixel; the built-in logo's steps are made for that logo alone.
   With the [boot sound](#audio-tab) on it ends with the sound's last
