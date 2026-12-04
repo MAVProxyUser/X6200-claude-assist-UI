@@ -1665,12 +1665,18 @@ def _word_boxes(path, box):
     return words
 
 
+# a word measured for the text size: a capital or a digit in it (the cap height) and no letter that hangs below the
+# line (the descender made 'Squelch' 20 px beside 'Volume' 16 in one size: RF.Guru's buttons, 12-04); the brackets
+# and commas hang too
+_NO_DESCENDER = re.compile(r"^(?=.*[A-Z0-9])[^gjpqyQ,;()\[\]{}|]+$")
+
+
 def _button_heights(path):
-    """Each of the five buttons' tallest word (px), None where none was read"""
+    """Each of the five buttons' tallest word without a descender (px), None where none was read"""
     out = []
     for i in range(5):
         x0 = i * 160
-        ws_ = _word_boxes(path, (x0 + 2, BTN_BOX[1], x0 + 158, BTN_BOX[3]))
+        ws_ = [w for w in _word_boxes(path, (x0 + 2, BTN_BOX[1], x0 + 158, BTN_BOX[3])) if _NO_DESCENDER.match(w[0])]
         out.append(round(max(h for _, h, _ in ws_), 1) if ws_ else None)
     return out
 
