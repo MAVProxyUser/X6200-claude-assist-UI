@@ -563,9 +563,13 @@ def t_classic(o):
                         if len(k) != 5 or not re.match(r"\(?(VOL|MFK|APP|MEM|KEY|DFN|DFL|GEN)\s*\d+:\d+\)?", k[0] or "")}
             if bad_keys:
                 raise Refused(f"the buttons: no page of five headed by its page key: {bad_keys}")
-            unread = [n for n, t in words_b.items() if not re.search(r"\b(VOL|MFK|APP|MEM|KEY|DFN|DFL)\s*\d", t)]
-            if unread:
-                raise Refused(f"the buttons' page key not read on {unread}: {words_b}")
+            # the buttons drawn (lit in their box): their words are fkeys?'s above, which OCR of the small caps only
+            # misread ('VO 22' for VOL 1:2, 11-29/12-04)
+            btn_lit = {n: round(ws._lit(pth, BTN_BOX, 60), 3) for n, pth in paths.items()}
+            res["buttons_lit"] = btn_lit
+            unlit = [n for n, x in btn_lit.items() if x < 0.003]
+            if unlit:
+                raise Refused(f"the buttons not drawn on {unlit}: {btn_lit} (OCR read {words_b})")
             res["look_flag"] = look
             s.confirm(f"{words}; {keys[H.A]}")
         with o.step("APP's Sentry tile on both (icon menus on): the Sentry again") as s:
