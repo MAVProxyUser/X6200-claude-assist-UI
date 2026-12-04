@@ -997,7 +997,15 @@ def t_panel_clock(o):
                               "python3 -c 'import time;time.clock_settime(time.CLOCK_REALTIME, time.time())'")
                     stopped = True
                     ntp = _ntpd(r)
-                    near = _clk(r, int(time.time() * 1000), rtt)     # within 0.3 s: 'clk ok', nothing moved
+                    # the GUI asks ntpd at most every 10 s (clock_sync.c NTPD_ASK_S): asked again sooner it still
+                    # said 'clk ntp' and set nothing (12-04); the right time, which moves nothing, asked till it is
+                    # answered afresh: within 0.3 s, 'clk ok'
+                    t_near = time.time()
+                    while True:
+                        near = _clk(r, int(time.time() * 1000), rtt)
+                        if not (near or "").startswith("clk ntp ") or time.time() - t_near > 16:
+                            break
+                        time.sleep(2.0)
                     off0 = oa._clock_off(r)
                     rtc0 = _rtc_off(r)
                     t0 = time.time()
@@ -1006,6 +1014,9 @@ def t_panel_clock(o):
                         raise Refused(f"{n}: a GPS fix keeps its clock ('{a}'): the phone's clock rightly refused, the "
                                       f"set not shown (a GPS for gpsd Off shows it)")
                     diff = int(a.split()[2]) if a and a.startswith("clk set ") else None
+                    if diff is None:
+                        raise Refused(f"{n}: with ntpd stopped a phone 5 s ahead answered {a!r} ('clk set ~5000' "
+                                      f"wanted; the right time: {near!r})")
                     said = oa.wait_msg(r, t0, r"Clock set from the phone: \+\d+\.\d s", 8)
                     off1 = oa._clock_off(r)
                     time.sleep(2.5)                 # x6100-rtc writes the chip on its second's turn
