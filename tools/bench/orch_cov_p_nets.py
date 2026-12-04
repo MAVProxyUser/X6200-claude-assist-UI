@@ -151,9 +151,28 @@ def _set_wait(r, key, val, secs=5):
 
 # ---- pictures: words with their places, the colour of what is drawn ----
 
-def _tsv_rows(path, box=None, psm=6, scale=3):
+def _by_line(im, diff=15):
+    """A grey picture as black text on white, each pixel line against its own ground (its median): the bright text
+    on the black, the dim calls on the near rows' faint ground and the dark text on the chosen row's amber bar all
+    read; one inversion of the whole picture lost the last two (band list, 12-04)"""
+    from PIL import Image
+    w, h = im.size
+    src, out = im.load(), Image.new("L", (w, h), 255)
+    dst = out.load()
+    for y in range(h):
+        line = [src[x, y] for x in range(w)]
+        ground = sorted(line)[w // 2]
+        for x, v in enumerate(line):
+            if abs(v - ground) > diff:
+                dst[x, y] = 0
+    return out
+
+
+def _tsv_rows(path, box=None, psm=6, scale=3, by_line=False, bright=0):
     """The lines tesseract reads in path (or its box), each {y, text, words: [(word, (x0, y0, x1, y1))], box}, in the
-    picture's own coordinates, top to bottom (the picture inverted: the GUI's light text on dark)"""
+    picture's own coordinates, top to bottom (the picture inverted: the GUI's light text on dark; by_line: each pixel
+    line against its own ground, _by_line; bright: only the pixels lighter than it, as the column's text over the
+    waterfall seen through it)"""
     if not path or not os.path.exists(path) or not os.path.exists(oa.TESSERACT):
         return []
     from PIL import Image, ImageOps
@@ -161,7 +180,12 @@ def _tsv_rows(path, box=None, psm=6, scale=3):
     x0, y0 = (box[0], box[1]) if box else (0, 0)
     if box:
         im = im.crop(box)
-    big = ImageOps.invert(im.resize((im.width * scale, im.height * scale), Image.LANCZOS))
+    if bright:
+        big = im.point(lambda v: 0 if v > bright else 255).resize((im.width * scale, im.height * scale), Image.LANCZOS)
+    elif by_line:
+        big = _by_line(im).resize((im.width * scale, im.height * scale), Image.LANCZOS)
+    else:
+        big = ImageOps.invert(im.resize((im.width * scale, im.height * scale), Image.LANCZOS))
     tmp = f"{path}.tsv.png"
     big.save(tmp)
     try:
@@ -595,9 +619,37 @@ def _match_rows(rows, spots, least=0.75):
     return out
 
 
+def _col_title_read(p, band, order):
+    """The cluster column's title off a picture (wi._col_title): as read, else its bright pixels only (a spot's call
+    seen through the column behind the title read 'Freq' as 'spfqeq', 12-04); the band word alike, as the screen's
+    0 reads 4 (20m read 24m): (title or None, the text read)"""
+    def ok(m):
+        return m and m[1] == order and (band is None or oa.ocr_alike(m[0], band))
+    txt = oa.ocr(p, box=wi.COLUMN_BOX, psm=6, scale=3)
+    m = wi._col_title(txt)
+    if not ok(m):
+        t2 = "\n".join(x["text"] for x in _tsv_rows(p, wi.COLUMN_BOX, bright=140))
+        m2 = wi._col_title(t2)
+        if ok(m2) or not m:
+            m, txt = m2, t2
+    return (m if ok(m) else None), txt
+
+
+def _col_lines(p, spots):
+    """The cluster column's rows matched to spots, top down: as read (the dim old rows), then its bright pixels only
+    for the spots not matched (the young rows over the waterfall seen through it): (lines, [(index, spot)])"""
+    lines = _tsv_rows(p, wi.COLUMN_BOX)
+    pairs = _match_rows(lines, spots)
+    seen = {id(x) for _, x in pairs}
+    more = _tsv_rows(p, wi.COLUMN_BOX, bright=140)
+    pairs += [(i + len(lines), x) for i, x in _match_rows(more, spots) if id(x) not in seen]
+    lines = lines + more
+    return lines, sorted(pairs, key=lambda t: lines[t[0]]["y"])
+
+
 def _list_view(p):
     """The Cluster app's rows read off a picture: (rows with their Hz, the VFO row's index or None)"""
-    rows = [x for x in _tsv_rows(p, oa.WINDOW_BOX) if x["y"] > oa.WINDOW_BOX[1] + 36]
+    rows = [x for x in _tsv_rows(p, oa.WINDOW_BOX, by_line=True) if x["y"] > oa.WINDOW_BOX[1] + 36]
     vfo = next((i for i, x in enumerate(rows) if oa.ocr_has(x["text"], "VFO")), None)
     for x in rows:
         x["hz"] = _row_hz(x["text"])
@@ -777,14 +829,13 @@ def t_cl_column(o):
 
                 def rows(n, r):
                     p = oa.shot(o, r, "cluster column rows")
-                    txt = oa.ocr(p, box=wi.COLUMN_BOX, psm=6, scale=3)
-                    m = wi._col_title(txt)
-                    if not m or m[0] != wi._loose(band) or m[1] != "FREQ":
+                    m, txt = _col_title_read(p, band, "FREQ")
+                    if not m:
                         raise Refused(f"{n}: the title is not 'Cluster {band} - Freq' ({' '.join(txt.split())[:100]!r})")
                     L = [x for x in wi.spots(r) if wi.band_of(x["f"]) == band]
-                    lines = _tsv_rows(p, wi.COLUMN_BOX)
+                    lines, pairs = _col_lines(p, L)
                     full = []
-                    for i, x in _match_rows(lines, L):
+                    for i, x in pairs:
                         row = lines[i]
                         toks = [wi._loose(t) for t, _ in row["words"]]
                         has_khz = any(_close_digits(t, str(x["f"] // 1000)) for t in toks)
@@ -823,13 +874,11 @@ def t_cl_column(o):
 
                 def newest(n, r):
                     p = oa.shot(o, r, "cluster column time")
-                    txt = oa.ocr(p, box=wi.COLUMN_BOX, psm=6, scale=3)
-                    m = wi._col_title(txt)
-                    if not m or m[1] != "TIME":
-                        raise Refused(f"{n}: Order Time: the title {m[2] if m else ' '.join(txt.split())[:60]}")
+                    m, txt = _col_title_read(p, band, "TIME")
+                    if not m:
+                        raise Refused(f"{n}: Order Time: the title {' '.join(txt.split())[:60]}")
                     L = sorted([x for x in wi.spots(r) if wi.band_of(x["f"]) == band], key=lambda x: x["a"])
-                    lines = _tsv_rows(p, wi.COLUMN_BOX)
-                    matched = _match_rows(lines, L)
+                    lines, matched = _col_lines(p, L)
                     if len(matched) < 2 or not L:
                         raise Refused(f"{n}: no rows read in Time order ({[x['text'][:30] for x in lines][:6]})")
                     top = matched[0][1]
