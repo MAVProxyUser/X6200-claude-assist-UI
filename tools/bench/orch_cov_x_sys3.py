@@ -3006,6 +3006,21 @@ def _charger_walk(o, r, want, cur):
     ws._settings_close(r)
 
 
+def _charger_to(o, r, want, tries=3):
+    """Settings' Charger walked to want and params.db seen on it, walked again from where it stopped (12-04: Shadow to
+    Off by two detents stopped on On, and the key from 'Off' said 'Charger: Off')"""
+    ws = _m("orch_cov_w_screens")
+    cur = _int(_param(r, "charger") or "1", 1)
+    for _ in range(tries):
+        if cur == want:
+            return cur
+        _charger_walk(o, r, want, cur)
+        cur = _int(ws._wait_param(r, "charger", lambda v: str(v) == str(want), 8, str(cur)), cur)
+    if cur != want:
+        raise Refused(f"{r.name}: Settings' Charger not on {want} in {tries} walks (params.db {cur})")
+    return cur
+
+
 def t_charger(o):
     """Charger whole, on both on their supplies: Settings > General > CONTROLS > Charger walked to Off, On, Shadow:
     params.db's charger follows each; Settings > Info's POWER box says 'charging' with On only (where the battery
@@ -3020,11 +3035,8 @@ def t_charger(o):
 
     def walk_states(n, r):
         out = {}
-        cur = c0[n]
         for want, name in ((0, "Off"), (1, "On"), (2, "Shadow")):
-            _charger_walk(o, r, want, cur)
-            cur = want
-            got = _int(ws._wait_param(r, "charger", lambda v, w=want: str(v) == str(w), 8, str(c0[n])))
+            got = _charger_to(o, r, want)
             time.sleep(3.0)
             ws._settings(o, r, "Info")
             try:
@@ -3054,7 +3066,7 @@ def t_charger(o):
         out = {}
         with oa.cfg_kept(r, {"user_f1": ACTION_CHARGER}):
             for start in (0, 1):
-                _charger_walk(o, r, start, _int(_param(r, "charger") or "1", 1))
+                _charger_to(o, r, start)
                 _classic(r)
                 with ws._no_icon_menus(r):
                     ws._group_page(r, "APP", "APP 4:")          # User keys' page (button_bar.cpp), of 6 now
@@ -3070,7 +3082,7 @@ def t_charger(o):
         return out
 
     def charge(n, r):
-        _charger_walk(o, r, 1, _int(_param(r, "charger") or "1", 1))
+        _charger_to(o, r, 1)
         first = _ssh(r, "tail -1 /mnt/battery_log.csv").strip().split(",")
         cap0, ext = _int(first[2] if len(first) > 2 else -1), float(first[3] if len(first) > 3 else 0)
         if ext < 3.0:
