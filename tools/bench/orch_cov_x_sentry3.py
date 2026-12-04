@@ -22,6 +22,7 @@ VFO click on A: AUTO/SEMI locks move A); every test ends with both radios on the
 
 SPDX-License-Identifier: LGPL-2.1-or-later
 """
+import collections
 import os
 import re
 import subprocess
@@ -181,12 +182,12 @@ def _osd_text(o, r, label):
     return " ".join((oa.ocr(p, OSD_BOX, psm=6, stretch=True) + "\n" + oa.ocr(p, psm=11)).upper().split())
 
 
-def _title_text(o, r, label):
-    """The Sentry's title read twice (large, and stretched), one line"""
+def _title_text(o, r, label, reads=((5, False), (4, True))):
+    """The Sentry's title read at each of reads' (scale, stretched), one line"""
     p = oa.shot(o, r, label)
     if not p:
         return None, ""
-    t = oa.ocr(p, TITLE_BOX, scale=5, psm=7) + "\n" + oa.ocr(p, TITLE_BOX, scale=4, psm=7, stretch=True)
+    t = "\n".join(oa.ocr(p, TITLE_BOX, scale=sc, psm=7, stretch=st) for sc, st in reads)
     return p, " ".join(t.upper().split())
 
 
@@ -1032,7 +1033,9 @@ def t_g_f5_modes(o):
         oa.home_both(o)
 
 
-VOICEPRINT_TAG_BOX = (355, 50, 395, 300)    # G's voiceprint caption, running down beside its panel (landscape px)
+VOICEPRINT_TAG_BOX = (360, 140, 392, 270)   # G's voiceprint caption, running down beside its panel (landscape px):
+                                            # its word alone (the wider 355-395 x 50-300 took the panel's noise in
+                                            # and read 'AEAE', 12-04)
 
 
 def _voiceprint_read(p, t):
@@ -1040,8 +1043,11 @@ def _voiceprint_read(p, t):
     the whole screen's OCR lost it, and the caption alone reads its V as a Y"""
     if oa.ocr_has(t, "VOICEPRINT"):
         return True
-    cap = oa.squash(oa.ocr(p, box=VOICEPRINT_TAG_BOX, upright=True, psm=11)) if p else ""
-    return re.search(r"[VY]O[IL]CEPR[IL]NT", cap) is not None
+    for stretch in (False, True):
+        cap = oa.squash(oa.ocr(p, box=VOICEPRINT_TAG_BOX, upright=True, psm=11, stretch=stretch)) if p else ""
+        if re.search(r"[VYW]O[ILT]CEPR[IL]NT", cap):
+            return True
+    return False
 
 
 def t_g_portrait(o):
@@ -1263,7 +1269,10 @@ _N = r"[0-9OISBLG@AÉ]"           # a digit as the pixel font's OCR gives it (it
                                 # L: the X6100's v0.3 read 'VÉ.3' at scale 5 and 4, 'VL.3' at 6, 12-04)
 _VER_RE = re.compile(rf"V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,3}}[.,]{_N}{{1,3}})\s+([0-9A-F@OISBLG]{{6,9}})")
 _BASE_RE = re.compile(rf"BASE\s+V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,2}})")
-_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B0", "9": "9G0", "4": "40A", "7": "71", ".": ".,"}
+_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B06", "6": "68", "9": "9G0", "4": "40A", "7": "71",
+         ".": ".,"}
+TITLE_READS = ((3, False), (4, False), (5, False), (4, True))   # the title's scales (stretched or not): the X6200's
+                                # 'base v1.0.8' read 1.4.6 at 5 and 1.4.5 at 4 stretched, right at 3 and 4 (12-04)
 
 
 def _like(got, want):
@@ -1297,11 +1306,16 @@ def t_titles_version(o):
                     time.sleep(1.2)
                     got = None
                     for k in range(3):
-                        _, t = _title_text(o, r, f"{n} title {pg} {k + 1}")
-                        m, b = _VER_RE.search(t), _BASE_RE.search(t)
-                        if m and b and oa.ocr_has(t, TITLES[pg]):
-                            got = (m.group(1), m.group(2), b.group(1), t)
-                            break
+                        _, t = _title_text(o, r, f"{n} title {pg} {k + 1}", TITLE_READS)
+                        vs, bs = list(_VER_RE.finditer(t)), [x.group(1) for x in _BASE_RE.finditer(t)]
+                        if vs and bs and oa.ocr_has(t, TITLES[pg]):
+                            # every read judged: one that gives the version as it is, else the first
+                            v = next((x for x in vs if _like(x.group(1), want_ver)), vs[0])
+                            c = collections.Counter(x.group(2) for x in vs).most_common(1)[0][0]
+                            b = next((x for x in bs if _like(x, want_base)), bs[0])
+                            got = (v.group(1), c, b, t)
+                            if _like(got[0], want_ver) and (not want_base or _like(b, want_base)):
+                                break
                         time.sleep(1.0)
                     if not got:
                         raise Refused(f"{n}: page {pg}'s title not read as '{TITLES[pg]}: v... <commit> - base v...' "
@@ -1314,7 +1328,6 @@ def t_titles_version(o):
                 commits[n] = [v[1] for v in out.values()]
                 s.confirm(str(out))
         with o.step("one commit, on the pages of both (read alike on most of them)") as s:
-            import collections
             top = {n: collections.Counter(v).most_common(1)[0] for n, v in commits.items()}
             if any(k < len(commits[n]) / 2 for n, (_, k) in top.items()) or \
                     not _like(top[H.A][0], top[H.B][0]):
