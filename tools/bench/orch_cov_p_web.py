@@ -3021,6 +3021,7 @@ def _colour_share(path, box, rgb, tol=60):
 
 WF_BOX = (0, 175, 800, 400)       # the classic screen's waterfall, between the band plan strip and its scale
 SPEC_BOX = (0, 118, 800, 400)     # its spectrum and waterfall: where the trace and its fill are drawn
+SPEC_GAIN_PX = 15                  # pixels of the trace's red and the fill's green gained over the picture before
 
 
 def t_display_colours(o):
@@ -3095,8 +3096,14 @@ def t_display_colours(o):
                                       "red": (round(red0, 4), round(red1, 4)), "green": (round(grn0, 4), round(grn1, 4))}
                     if d1.get("spectrum_line_color") != 0xFF0000 or d1.get("spectrum_fill_color") != 0x00FF00:
                         raise Refused(f"{n}: read back {out['colours']}")
-                    if red1 < red0 + 0.002 or grn1 < grn0 + 0.01:
-                        raise Refused(f"{n}: the spectrum's red {red0:.2%} -> {red1:.2%}, green {grn0:.2%} -> {grn1:.2%}")
+                    # in pixels gained: the colours show where the trace rises over the floor, and a quiet band
+                    # gives a few dozen (the X6100 on 20 m: none before, ~45 each after, 12-04)
+                    area = (SPEC_BOX[2] - SPEC_BOX[0]) * (SPEC_BOX[3] - SPEC_BOX[1])
+                    gained = (round((red1 - red0) * area), round((grn1 - grn0) * area))
+                    out["colours"]["gained_px"] = gained
+                    if min(gained) < SPEC_GAIN_PX:
+                        raise Refused(f"{n}: the spectrum's red {red0:.2%} -> {red1:.2%}, green {grn0:.2%} -> {grn1:.2%} "
+                                      f"({gained} px gained, {SPEC_GAIN_PX} wanted)")
                     s.confirm(str(out["colours"]))
             finally:
                 for k, v in keep.items():
