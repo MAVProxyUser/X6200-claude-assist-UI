@@ -10414,7 +10414,9 @@ Setting it up:
      bandwidth, and XARA's speed), Delivered ("Done with DM6TS at 500 Hz: 1
      sent, 0 received"), Done (nothing to send or receive) or Failed, with
      what to do next, from Pat's log, ARDOP's or XARA's and Pat's event log
-     (`/run/winlink`):
+     (`/run/winlink`). A Telnet connection made from Pat's own mailbox page
+     (over the internet) is shown the same way (up to v0.3.12.49 the card
+     kept the radio's last one and said nothing of it):
 
      | What happened | What to do |
      |---|---|
@@ -10426,6 +10428,7 @@ Setting it up:
      | The gateway refused the password (secure login failed) | Check the password; one set before 31 January 2018 is in capitals |
      | The link dropped during the exchange | What was delivered counts; connect again, narrower on a weak path |
      | Pat could not tune the radio (Unable to QSY) | The radio's screen says why |
+     | No connection over the internet, or it dropped (Telnet) | Check the radio's WiFi or Ethernet, then connect again |
 
      The same line goes into Pat's log, so the mailbox shows it too. A
      connection refused while another is under way ("no connection through

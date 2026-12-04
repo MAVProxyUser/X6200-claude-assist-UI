@@ -3976,12 +3976,15 @@ class PatSession:
     for the answer and says nothing in its log meanwhile (runs 27-33: 'its first frame did not come within 60 s', 7
     of 7). The answer holds 100 days (Pat's .account-confirmed mark). Every other question is left to the test"""
 
-    def __init__(self, r, url):
+    def __init__(self, r, url, loopback=False):
+        """loopback: a telnet URL to the radio's own 127.0.0.1 (a stand-in CMS), which the helper takes only when
+        asked (X6100_WINLINK_LOOPBACK: over the air alone otherwise, 12-04)"""
         self.r, self.url, self.t0 = r, url, time.time()
         self.log, self.prompts, self.answered, self.done, self.other = [], [], [], None, []
         self.lock = threading.Lock()
+        env = "X6100_WINLINK_LOOPBACK=1 " if loopback else ""
         self.p = subprocess.Popen(["ssh", "-4", "-o", "BatchMode=yes", f"root@{r.host}",
-                                   f"x6100-winlink-mail session '{url}'"],
+                                   f"{env}x6100-winlink-mail session '{url}'"],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                                   bufsize=1)
         self.th = threading.Thread(target=self._read, daemon=True)

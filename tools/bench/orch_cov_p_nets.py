@@ -2312,7 +2312,7 @@ def t_wl_prompts(o, s, l):
                 call = _wl_call(S)
                 cms = FakeCms(S, "pq", limit=150)
                 t0 = time.time()
-                ps = oc.PatSession(S, f"telnet://{call}:CMSTelnet@127.0.0.1:{CMS_PORT}/wl2k")
+                ps = oc.PatSession(S, f"telnet://{call}:CMSTelnet@127.0.0.1:{CMS_PORT}/wl2k", loopback=True)
                 try:
                     while ps.alive() and time.time() - t0 < 130:
                         time.sleep(1.0)
@@ -2403,7 +2403,7 @@ def t_wl_connections(o):
                 call = _wl_call(r)
                 cms = FakeCms(r, "done", limit=120, hold=10)
                 t0 = time.time()
-                ps = oc.PatSession(r, f"telnet://{call}:CMSTelnet@127.0.0.1:{CMS_PORT}/wl2k")
+                ps = oc.PatSession(r, f"telnet://{call}:CMSTelnet@127.0.0.1:{CMS_PORT}/wl2k", loopback=True)
                 sessions = []
                 try:
                     while ps.alive() and time.time() - t0 < 100:

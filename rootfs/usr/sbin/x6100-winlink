@@ -766,7 +766,9 @@ def nap(seconds):
 PAT_TIME_RE = re.compile(r"^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d)(?:\.\d+)? (.*)$")
 ARDOP_STATUS_RE = re.compile(r"\[STATUS: (.*)\]\s*$")
 PAT_QSY_RE = re.compile(r"QSY (ardop|varahf): (.*)$")
-PAT_CONNECTING_RE = re.compile(r"Connecting to (\S+) \((ardop|varahf)\)\.\.\.$")
+# telnet too: Pat's own mailbox page connects over the internet as well (its "telnet" alias), and the Connections
+# card's last connection is that one then (12-04: a telnet session was never the last connection)
+PAT_CONNECTING_RE = re.compile(r"Connecting to (\S+) \((ardop|varahf|telnet)\)\.\.\.$")
 XARA_ECHO_RE = re.compile(r"^\s*[\d.]+ < (.*)$")       # a reply XARA sent Pat, as its console echoes it
 # Mercury 1.9.25's warning (datalink_arq/arq.c) for an answer to our call from a station of 1.9.20 to 1.9.24: those
 # still answer a 1.9.25 call, 1.9.25 ignores the answer (the versions do not connect), and Pat's call times out
@@ -1074,12 +1076,18 @@ def judge(c, chosen="ardop"):
         if "secure login failed" in low:
             return "failed", f"{gw} refused the password", (
                 "Check the Winlink password on the radio's Winlink page; one set before 31 January 2018 is in capitals")
+        if c.transport == "telnet":
+            return "failed", f"The connection to {gw} over the internet dropped ({c.error})", (
+                "What was delivered before it counts. Check the radio's WiFi or Ethernet, then connect again")
         if c.refused:
             return "failed", f"The link to {gw} dropped: the radio stopped transmitting, {c.refused}", radio_fix(c.refused)
         return "failed", f"The link to {gw}{at} dropped ({c.error})", (
             f"What was delivered before it counts. Connect again; on a weak path {narrow}")
     if low == "cancelled":
         return "failed", f"The call to {gw} was cancelled", ""
+    if c.transport == "telnet":
+        return "failed", f"No connection to {gw} over the internet ({c.error})", (
+            "Check the radio's WiFi or Ethernet, then connect again")
     if low.startswith("unable to qsy"):
         return "failed", f"Pat could not tune the radio ({c.error})", (
             "The radio's screen says why (an app open, LOCK, on the air): fix that, then connect again")

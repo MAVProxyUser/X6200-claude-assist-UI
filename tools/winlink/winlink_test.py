@@ -658,6 +658,19 @@ class Outcomes(Logs):
         self.poll()
         self.assertEqual(len(self.notes()), 1)          # said once
 
+    def test_telnet_done_and_failed(self):
+        """A telnet connection (Pat's own mailbox page, or the bench's stand-in CMS) is the last connection too"""
+        k = self.poll(pat="2026/12/04 14:27:07 Connecting to WL2K (telnet)...\n")
+        self.assertEqual((k["last_result"], k["last_text"]), ("dialing", "Calling WL2K"))
+        k = self.poll(pat="2026/12/04 14:27:07 Connected to 127.0.0.1:18772 (tcp)\n[WL2K-5.0-B2FWIHJM$]\n"
+                          ">FF\nFQ\n2026/12/04 14:27:17 Disconnected.\n")
+        self.assertEqual((k["last_result"], k["last_text"]), ("done", "Done with WL2K: nothing to send or receive"))
+        k = self.poll(pat="2026/12/04 14:30:00 Connecting to WL2K (telnet)...\n"
+                          "2026/12/04 14:30:05 Unable to establish connection to remote: dial tcp: i/o timeout\n")
+        self.assertEqual(k["last_result"], "failed")
+        self.assertEqual(k["last_text"], "No connection to WL2K over the internet (dial tcp: i/o timeout)")
+        self.assertEqual(k["last_next"], "Check the radio's WiFi or Ethernet, then connect again")
+
     def test_m7sva_step_by_step(self):
         log = fixture("m7sva-dm6ts-40m.pat.log").splitlines(keepends=True)
         k = self.poll(pat="".join(log[:2]), ardop="Audio socket /run/ardop.sock connected")
