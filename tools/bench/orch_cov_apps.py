@@ -233,18 +233,21 @@ def press(r, key, names, hold=False, rest=0.5):
 
 def fkeys(r, timeout=3.0):
     """What F1-F5 show now (the remote's "fkeys?"): ([5 texts as the code gives them, '\\n' kept], [5 marks: 1 checked,
-    2 greyed], hidden). Refused from a GUI without the query"""
+    2 greyed], hidden). Asked once more when the first answer does not come (the X6100's went missing once just after
+    its Scanner started, 12-04, never again in six starts timed after: within 0.12 s); refused from a GUI without the
+    query"""
     t0 = time.time()
-    r.send("fkeys?")
-    end = t0 + timeout
-    while time.time() < end:
-        with r.lock:
-            got = [x for at, x in list(r.lines) if at >= t0 - 0.05 and x.startswith("fkeys ")]
-        if got:
-            d = json.loads(got[-1][6:])
-            return d["t"], d["m"], bool(d["hid"])
-        time.sleep(0.05)
-    raise Refused(f"{r.name}: no answer to fkeys? (a GUI from before it)")
+    for ask in range(2):
+        r.send("fkeys?")
+        end = time.time() + timeout
+        while time.time() < end:
+            with r.lock:
+                got = [x for at, x in list(r.lines) if at >= t0 - 0.05 and x.startswith("fkeys ")]
+            if got:
+                d = json.loads(got[-1][6:])
+                return d["t"], d["m"], bool(d["hid"])
+            time.sleep(0.05)
+    raise Refused(f"{r.name}: no answer to fkeys? (asked twice, {timeout:.0f} s each; a GUI from before it?)")
 
 
 def flat(label):
