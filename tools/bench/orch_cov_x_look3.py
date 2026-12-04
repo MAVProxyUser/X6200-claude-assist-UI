@@ -59,6 +59,9 @@ STILL_LEVEL = 24                # a pixel still on a radio: its two pictures a s
 DIFF_LEVEL = 48                 # a still pixel different between the radios: by this at least (suite.DIFF_LEVEL)
 HEIGHT_PX = 1.0                 # the words read on both: their heights' median difference at most this (px)
 HEIGHT_SHARE = 0.8              # ... and this share of them within 2 px
+HEIGHT_MISREAD = 2              # ... but this many may be off whatever their number: a word read on both by its text
+                                # is now and then two different words (a decode, a grid, a signal's label: JTTY's 4
+                                # words with one 28 vs 14 px failed on a median of 0.0, 12-04)
 GRADIENT_WARM = 0.85            # the classic waterfall's coloured pixels in the warm gradient, this share at least
 
 # what each radio shows of its own on a screen (its networks, its devices, its versions, its receiver's aircraft):
@@ -73,6 +76,16 @@ OWN_CONTENT = {103: "its own GPS (the Bluetooth GPS serves one radio)", 105: "it
                "page C": "its own log of what it heard", "page D": "its own bands' activity",
                "page E": "its own decodes", "page F": "its own system (battery, versions)",
                "page G": "its own walkie channel (G tunes each radio to its own)", "page H": "its own aircraft"}
+
+# pages A and B show each radio's own receiver: the boxes' lines under their titles (its name, span, signals), the
+# spectrum and 3D panes, the legend that scrolls under them and the LISTEN key's receiver; masked, so their frame,
+# titles and keys are what is compared (all of it judged showed 14-17 % differing, every bit of it reception, 12-04)
+RX_OWN = ((8, 74, 792, 126), (8, 130, 792, 402), (0, 402, 800, 426), (480, 452, 632, 478))
+PAGE_OWN = {"page A": RX_OWN, "page B": RX_OWN}
+
+# files an app keeps its own place in, the X6100's made like the X6200's for the picture and put back after: Field
+# Ops opens on the tile and programme each radio last chose (XOTA and LOG: 72.8 % differing, 12-04)
+APP_STATE = {118: "/mnt/field/state"}
 
 # lookfeel-screen-* : the app's action, the feature (suite.py t_screens: the remote's apps list, opened by 'open N')
 SCREEN_FEATURES = {
@@ -269,10 +282,11 @@ def _heights_alike(pa, pb, box=TEXT_BOX):
         return None, {"matched": len(pairs), "read": (len(wa), len(wb))}
     ds = sorted(abs(a - b) for _, a, b in pairs)
     med = ds[len(ds) // 2]
-    near = sum(1 for d in ds if d <= 2.0) / float(len(ds))
+    far = sum(1 for d in ds if d > 2.0)
+    near = 1.0 - far / float(len(ds))
     info = {"matched": len(pairs), "median_px": round(med, 2), "within_2px": round(near, 2),
             "worst": [(w, round(a, 1), round(b, 1)) for w, a, b in sorted(pairs, key=lambda x: -abs(x[1] - x[2]))[:3]]}
-    return med <= HEIGHT_PX and near >= HEIGHT_SHARE, info
+    return med <= HEIGHT_PX and (near >= HEIGHT_SHARE or far <= HEIGHT_MISREAD), info
 
 
 def _hues(path, box):
@@ -309,6 +323,30 @@ def _pictures_both(o, label):
     if not all(p1.get(n) and p2.get(n) for n in o.r):
         raise Refused(f"{label}: a picture missing ({p1}, {p2})")
     return p1, p2
+
+
+def _app_state_like(o, path):
+    """The X6100's app state file made like the X6200's for the picture (the app closed on both): what it had (its
+    text, None when it had none) for _app_state_back"""
+    src, dst = o.r[H.B], o.r[H.A]
+    q = shlex.quote(path)
+    was = bench.ssh(dst.host, f"[ -f {q} ] && cat {q} || echo __none__", timeout=15)
+    now = bench.ssh(src.host, f"[ -f {q} ] && cat {q} || echo __none__", timeout=15)
+    if now.strip() != "__none__" and now != was:
+        bench.ssh(dst.host, f"mkdir -p $(dirname {q}) && cat > {q}.look3 && mv {q}.look3 {q}", timeout=15,
+                  input=now)
+        o.st.ev(f"{H.A}: {path} made like {H.B}'s for the picture ({' '.join(now.split())})", "conf")
+    return None if was.strip() == "__none__" else was
+
+
+def _app_state_back(o, path, was):
+    """The X6100's own app state file back (the app closed: it writes the file as it closes)"""
+    dst = o.r[H.A]
+    q = shlex.quote(path)
+    try:
+        bench.ssh(dst.host, f"cat > {q}.look3 && mv {q}.look3 {q}", timeout=15, input=was)
+    except CATCH as e:
+        o.st.ev(f"{H.A}: its own {path} NOT put back: {e} (it had: {' '.join(was.split())})", "bad")
 
 
 def _judge_pair(o, label, own=(), own_why=None, heights=True):
@@ -749,13 +787,16 @@ def t_every_screen(o):
     start a guide by opening; RADE with a TCI client on each, as it wants) opened on both at once and seen within
     25 s (its window's name; the Modes menu: the Sentry gone), each pair against the Sentry's gold on black (cyan,
     blue, purple under 1 %), its still parts alike (the status row with the model, battery and clock masked; a pair
-    over 12 % fails, over 3 % to look at; the radios' own lists only to look at), its words' text heights alike
-    (the same font and size); the classic screen's spectrum and waterfall in the Sentry's warm gradient; then on each
+    over 12 % fails, over 3 % to look at; the radios' own lists only to look at; pages A and B with each radio's own
+    receiver masked, RX_OWN; Field Ops with the X6100's start tile made like the X6200's, APP_STATE, and put back),
+    its words' text heights alike (the same font and size: a median within 1 px, 80 % of them within 2 px or no more
+    than two off, HEIGHT_MISREAD); the classic screen's spectrum and waterfall in the Sentry's warm gradient; then on each
     radio a card that chose another theme keeps it and a card that chose none starts on the Sentry (params.db's row
     written while its GUI was stopped), the row as found after. Back on A"""
     res = {"screens": {}, "look": {}}
     bad, look = [], []
     tci = {}
+    kept = None                         # _app_state_like's: the X6100's own app state file, put back after the app
     holder = {}                         # _photo_sync's keep: the X6100's own settings, put back in the cleanup
     o.changing += 1
     try:
@@ -791,7 +832,8 @@ def t_every_screen(o):
                         if off:
                             raise Refused(f"page {p}: not on it within 25 s: {off}")
                     time.sleep(1.5)
-                    b, lk, info = _judge_pair(o, f"page {p}", own_why=OWN_CONTENT.get(f"page {p}"))
+                    b, lk, info = _judge_pair(o, f"page {p}", own=PAGE_OWN.get(f"page {p}", ()),
+                                              own_why=OWN_CONTENT.get(f"page {p}"))
                     res["screens"][f"page {p}"] = info
                     look += lk
                     if b:
@@ -821,6 +863,8 @@ def t_every_screen(o):
                     try:
                         if i == RADE:
                             tci = {n: H.tci_open(r.host)[0] for n, r in o.r.items()}
+                        if i in APP_STATE:
+                            kept = _app_state_like(o, APP_STATE[i])
                         shut = _open_app_both(o, i, name)
                         if shut:
                             raise Refused(f"{label}: did not open on {shut} within 25 s (the window reads "
@@ -835,6 +879,9 @@ def t_every_screen(o):
                                   f"{(info.get('heights') or {}).get('median_px')}")
                     finally:
                         _close_both(o)
+                        if kept is not None:
+                            _app_state_back(o, APP_STATE[i], kept)
+                            kept = None
                         for t in tci.values():
                             try:
                                 t.close()
