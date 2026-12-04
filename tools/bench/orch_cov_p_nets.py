@@ -260,6 +260,20 @@ def _near_rgb(c, want, slack=30):
     return want is not None and all(abs(a - b) <= slack for a, b in zip(c, want))
 
 
+def _side_fill(path, box, want, slack=40):
+    """The share of the pixels just left and right of a word's box (the label's 2 px pad) in want, the lesser side: an
+    inverted label (its ground in want) near 1, a call drawn on the waterfall near 0 (one beside the VFO's line
+    half on that side alone, 12-04)"""
+    from PIL import Image
+    im = Image.open(path).convert("RGB")
+    x0, y0, x1, y1 = (int(v) for v in box)
+    sides = []
+    for xs in ((x0 - 2, x0 - 1), (x1 + 1, x1 + 2)):
+        px = [im.getpixel((x, y)) for y in range(y0, y1) for x in xs if 0 <= x < im.width and 0 <= y < im.height]
+        sides.append(sum(_near_rgb(c, want, slack) for c in px) / max(1, len(px)))
+    return min(sides)
+
+
 def _magenta(c):
     return c[0] > c[1] + 40 and c[2] > c[1] + 25
 
@@ -943,7 +957,7 @@ DEFAULT_SERVERS = ["DXFUN", "VE7CC", "W3LPL", "K1TTT", "NC7J", "W1NR", "WA9PIE",
 def t_cl_default_servers(o):
     """cluster.conf with no server= and no host= lines (kept and put back; the link off in it, so nothing logs in):
     GET /api/cluster lists the fifteen public clusters, DXFUN dxfun.com:8000 the one in use; the GUI's link file names
-    dxfun.com:8000; the Cluster app's page 2 Server list holds them (DXFUN and others read on the screen)"""
+    dxfun.com:8000; the Cluster app's page 2 Server list holds them (its head counts 15; DXFUN and the next read in its window of four)"""
     _mods()
     res = {}
     try:
@@ -968,11 +982,16 @@ def t_cl_default_servers(o):
                     oa.press_label(r, r"^Server", CL_NAMES)
                     time.sleep(1.0)
                     p, txt = oa.popup_text(o, r, "cluster servers")
-                    found = [x for x in DEFAULT_SERVERS if oa.ocr_has(txt, x)]
+                    found = [x for x in DEFAULT_SERVERS if oa.ocr_alike(txt, x)]
+                    count = [c for c in re.findall(r"CLUSTER\s+SERVERS\s+(\S+)", txt.upper())
+                             if oa.ocr_alike(c, str(len(DEFAULT_SERVERS)))]
                     oa.press_label(r, r"^Server", CL_NAMES)      # Server again closes it
-                    if "DXFUN" not in found or len(found) < 5:
-                        raise Refused(f"{n}: the Server list read {found} ({' '.join(txt.split())[:120]!r})")
-                    return found
+                    # four rows at a time in its window (12-04: DXFUN, VE7CC, W3LPL, K1TTT and '15' in its head)
+                    top = [x for x in DEFAULT_SERVERS[:4] if x in found]
+                    if "DXFUN" not in found or len(top) < 3 or not count:
+                        raise Refused(f"{n}: the Server list read {found}, its count {count} "
+                                      f"({' '.join(txt.split())[:120]!r})")
+                    return {"read": found, "count": count[0]}
                 res["list"] = oa.each(o, listed, wait=60)
                 s.confirm(str(res["list"]))
         return True, f"the default servers: {res}", res
@@ -1411,8 +1430,8 @@ def t_cl_refused_wait(o):
 def t_cl_server_select(o):
     """The Cluster app's page 2 Server on each radio (the link off so nothing logs in elsewhere; cluster.conf kept): the
     list opens, MFK one down and its press uses that server: cluster.conf's host and port and GET /api/cluster/link's
-    server follow; Server opens it again and Server again closes it, the app still open (ESC: the remote has no ESC
-    key, the X6100 none either). cluster.conf and the link put back"""
+    server follow, the list still open (its dot on the one in use); Server closes it and Server again opens it, the app
+    still open (ESC: the remote has no ESC key, the X6100 none either). cluster.conf and the link put back"""
     _mods()
     res = {}
     try:
@@ -1440,23 +1459,32 @@ def t_cl_server_select(o):
                     return f"{st0['host']}:{st0['port']} -> {want[0]}:{want[1]}"
                 res["chosen"] = oa.each(o, choose, wait=60)
                 s.confirm(str(res["chosen"]))
-            with o.step("Server opens the list again, Server again closes it (the app stays)") as s:
+            with o.step("the list still open after the press (it marks the one in use); Server closes it, Server "
+                        "opens it again (the app stays)") as s:
                 def again(n, r):
-                    oa.press_label(r, r"^Server", CL_NAMES)
-                    time.sleep(1.0)
-                    p, txt = oa.popup_text(o, r, "cluster server list open")
                     names = [x["name"] for x in wi.cl_state(r)["servers"]]
-                    shown = [x for x in names if len(x) >= 4 and oa.ocr_has(txt, x)]
+
+                    def shown(label):
+                        p, txt = oa.popup_text(o, r, label)
+                        return [x for x in names if len(x) >= 4 and oa.ocr_has(txt, x)], txt
+                    # use_server (dialog_cluster.c) keeps the list: its dot moves to the server in use; Server or
+                    # ESC closes it (the run of 12-04 took the first Server for an open and found it closed)
+                    still, t0 = shown("cluster server list after use")
                     oa.press_label(r, r"^Server", CL_NAMES)
                     time.sleep(1.0)
-                    p2, txt2 = oa.popup_text(o, r, "cluster server list closed")
-                    still = [x for x in shown if oa.ocr_has(txt2, x)]
-                    if not shown:
-                        raise Refused(f"{n}: the Server list did not open ({' '.join(txt.split())[:100]!r})")
-                    if not oa.win(r).startswith("Cluster") or len(still) >= max(2, len(shown) // 2 + 1):
-                        raise Refused(f"{n}: Server again: the window {oa.win(r)!r}, the list's names still read "
-                                      f"{still}")
-                    return {"opened": shown[:4], "closed": True}
+                    closed, t1 = shown("cluster server list closed")
+                    oa.press_label(r, r"^Server", CL_NAMES)
+                    time.sleep(1.0)
+                    opened, t2 = shown("cluster server list open again")
+                    oa.press_label(r, r"^Server", CL_NAMES)          # left closed
+                    time.sleep(1.0)
+                    if len(still) < 2:
+                        raise Refused(f"{n}: the list not open after the press ({' '.join(t0.split())[:100]!r})")
+                    if len(closed) >= 2 or not oa.win(r).startswith("Cluster"):
+                        raise Refused(f"{n}: Server: the window {oa.win(r)!r}, the list's names still read {closed}")
+                    if len(opened) < 2:
+                        raise Refused(f"{n}: Server again: the list did not open ({' '.join(t2.split())[:100]!r})")
+                    return {"after_use": still[:4], "closed": True, "opened": opened[:4]}
                 res["again"] = oa.each(o, again, wait=40)
                 s.confirm(str(res["again"]))
         return True, f"Server chosen from the app: {res}", res
@@ -1498,25 +1526,40 @@ def t_cl_wf_colours(o):
                 s.confirm(f"{band} {fs[len(fs) // 2]}")
 
             def calls_drawn(n, r, label):
+                """[(call, its box, its ink)] read over the waterfall: as is and line by line (a call on the
+                passband's shading read 'KN4766' and 'KD8JJF' as 'KOS IJJF', 12-04), a word and the next joined"""
                 p = oa.shot(o, r, label)
-                rows = _tsv_rows(p, WF_TOP, psm=11)
                 near = {x["c"].upper(): x for x in wi.spots(r) if abs(x["f"] - int(r.state.get("freq", 0))) <= 25000}
-                found = []
-                for row in rows:
-                    for t, b in row["words"]:
-                        c = next((k for k in near if len(k) >= 4 and _call_like(t, k, 0.8)), None)
-                        if c:
-                            found.append((c, b, _ink(p, b)))
+                found, seen = [], set()
+                for kw in ({}, {"by_line": True}):
+                    for row in _tsv_rows(p, WF_TOP, psm=11, **kw):
+                        ws = row["words"]
+                        cands = list(ws) + [(ws[k][0] + ws[k + 1][0], (ws[k][1][0], min(ws[k][1][1], ws[k + 1][1][1]),
+                                                                       ws[k + 1][1][2], max(ws[k][1][3], ws[k + 1][1][3])))
+                                            for k in range(len(ws) - 1) if ws[k + 1][1][0] - ws[k][1][2] < 14]
+                        for t, b in cands:
+                            c = next((k for k in near if len(k) >= 4 and k not in seen and _call_like(t, k, 0.8)),
+                                     None)
+                            if c:
+                                seen.add(c)
+                                found.append((c, b, _ink(p, b)))
                 return p, found
 
-            with o.step("calls in two rows, cyan, a line under each") as s:
+            with o.step("calls in rows, none running into another, cyan, a line under each") as s:
                 def two(n, r):
                     p, found = calls_drawn(n, r, "spots on the waterfall")
                     if len(found) < 2:
                         raise Refused(f"{n}: {len(found)} calls read over the waterfall")
-                    ys = sorted({round(b[1] / 6) for _, b, _ in found})
-                    if len(ys) < 2 or max(b[1] for _, b, _ in found) - min(b[1] for _, b, _ in found) < 8:
-                        raise Refused(f"{n}: the calls all on one row ({[(c, round(b[1])) for c, b, _ in found]})")
+                    # a second row only for a call that would run into one already placed (spot_marks.c place()):
+                    # calls apart all sit on the first; on one row none may overlap
+                    tops = sorted(b[1] for _, b, _ in found)
+                    rows_ = [[x for x in found if abs(x[1][1] - y) < 8] for y in
+                             [t for i, t in enumerate(tops) if not i or t - tops[i - 1] >= 8]]
+                    ys = list(range(len(rows_)))
+                    for row_ in rows_:
+                        xs = sorted((b[0], b[2], c) for c, b, _ in row_)
+                        if any(xs[i + 1][0] < xs[i][1] for i in range(len(xs) - 1)):
+                            raise Refused(f"{n}: calls run into each other on one row ({xs})")
                     lines = 0
                     for c, b, ink in found:
                         below = [_px(p, (x, b[3] + 4)) for x in range(int(b[0]), int(b[2]))]
@@ -1546,6 +1589,17 @@ def t_cl_wf_colours(o):
                     others = [ink for c, _, ink in found if c != call]
                     if not mine:
                         raise Refused(f"{n}: the alert's call {call} not read on the waterfall")
+                    spot, alert = _theme_rgb(r, "spot"), _theme_rgb(r, "alert")
+                    if not _coloured(p) and spot is not None and spot == alert:
+                        # the Sentry's amber: no colour of its own, the alert's call inverted (on a ground of the
+                        # spots' colour, 12-04); the others not
+                        box = next(b for c, b, _ in found if c == call)
+                        fill = _side_fill(p, box, spot)
+                        rest = [_side_fill(p, b, spot) for c, b, _ in found if c != call]
+                        if fill < 0.5 or any(f >= 0.5 for f in rest):
+                            raise Refused(f"{n}: the alert's call {call} not inverted (its sides {fill:.2f} the "
+                                          f"spots' colour, the others' {[round(f, 2) for f in rest]})")
+                        return {"call": call, "inverted": round(fill, 2), "others": [round(f, 2) for f in rest]}
                     if _coloured(p) and not _magenta(mine[0]):
                         raise Refused(f"{n}: the alert's call drawn {mine[0]}, not pink")
                     if others and _close_to(mine[0], others[0], 20):
@@ -1717,7 +1771,8 @@ def t_settings_cluster_view(o):
                     sy._settings(o, r, "Cluster")
                     seen = []
                     for _ in range(50):
-                        t = (oa.focus(r).get("text") or "")
+                        f = oa.focus(r)         # switches and sliders: their label is the row's, no text of their own
+                        t = " | ".join(x for x in (f.get("row") or "", f.get("text") or "") if x)
                         for w in ("Newest first", "All bands", "Spot snap hold", "Spot snap speed"):
                             if w.lower() in t.lower() and w not in seen:
                                 seen.append(w)
@@ -4031,7 +4086,7 @@ SINGLES = [
     ("nets-cluster-refused-wait", t_cl_refused_wait, 600, "both RX", "a second login with the radio's call from the "
      "bench computer: 'retry in 30 min'; a -2 login at once (internet)"),
     ("nets-cluster-server-select", t_cl_server_select, 150, "both RX", "the app's Server list: MFK and press use the "
-     "next server (cluster.conf, the link's server), ESC closes the list (link off)"),
+     "next server (cluster.conf, the link's server), the list kept open, Server closes it (link off)"),
     ("nets-cluster-wf-colours", t_cl_wf_colours, 240, "both RX", "spots on the waterfall: calls in two rows, cyan, a "
      "line under each, an alert's pink (internet)"),
     ("nets-cluster-vhf-rows", t_cl_vhf_rows, 480, "both RX", "VHF spots: '144.300' grey rows, 'No transverter', tuned "
