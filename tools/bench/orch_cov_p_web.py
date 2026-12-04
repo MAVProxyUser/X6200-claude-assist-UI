@@ -2740,8 +2740,10 @@ def t_df_tune_ui(o):
                         page.wait_for_selector("#tgrows input[data-tg='0']", timeout=8000)
                         page.fill("#tgrows input[data-tg='0']", f"{(tgt + 200000) / 1e6:.4f}")
                         page.press("#tgrows input[data-tg='0']", "Enter")
-                        _until(f"{n}: target 2 typed", lambda: (nw._df_cfg(r).get("tg") or [{}])[0].get("hz") ==
-                               tgt + 200000 or None, 6)
+                        # typed to 100 Hz (4 decimals of MHz): the target the spectrum click left is any Hz
+                        # (439.538087 MHz, 12-04)
+                        _until(f"{n}: target 2 typed", lambda: abs(((nw._df_cfg(r).get("tg") or [{}])[0].get("hz") or 0)
+                                                                   - (tgt + 200000)) <= 100 or None, 6)
                         page.click("#tgadd")
                         _until(f"{n}: the target watched too", lambda: tgt in [t.get("hz") for t in
                                                                                nw._df_cfg(r).get("tg", [])] or None, 6)
