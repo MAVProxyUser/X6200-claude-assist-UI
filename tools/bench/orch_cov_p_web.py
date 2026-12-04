@@ -3406,9 +3406,9 @@ def t_flights_page(o):
                     _hide(page, True)
                     t1 = time.time()
                     time.sleep(max(due, 0) + 8)
-                    hidden = len([t for t in asks if t > t1 + 1])
+                    t2 = time.time()        # before: the ask's request event comes in while _hide's evaluate runs
+                    hidden = len([t for t in asks if t1 + 1 < t < t2])
                     _hide(page, False)
-                    t2 = time.time()
                     _until(f"{n}: an ask when seen again", lambda: [t for t in asks if t >= t2] or None, 10)
                 out["asks"] = {"first": first, "hidden_s": round(t2 - t1), "while_hidden": hidden, "seen_again": True}
                 if hidden:
