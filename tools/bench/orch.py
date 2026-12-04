@@ -1432,6 +1432,9 @@ class Orch:
                 self.st.ev(f"{n}: {e}", "bad")
         try:
             self.both_page("A")
+            if any(r.state.get("vfo") not in (None, 0) for r in self.r.values()):
+                self.both({"vfo": 0})       # left on VFO A as every test starts (12-04: batch 5 ended both on B)
+            self.bands_on_a()
             if None not in last.values():
                 self.both({"freq": int(last["freq"]), "mode": int(last["mode"])})
             self.st.ev(f"both on the Sentry's page A on {int(last['freq']) / 1e6:.4f} MHz mode {last['mode']}, "
