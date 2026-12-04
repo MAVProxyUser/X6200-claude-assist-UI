@@ -2978,9 +2978,10 @@ XARA_SPANS = {500: "1240-1760", 2300: "350-2650", 2750: "120-2880"}
 
 
 def t_wl_xara_speed(o):
-    """XARA chosen on each radio (its test call, Winlink on): the VARA HF licence box off: the status's speed 'free'
-    and the Modem row 'Ready, VARA's free speed levels', /run/winlink/xara.conf without 'registered'; ticked: 'full
-    speed (VARA HF licence ticked)', 'registered' in it; the box put back as found"""
+    """XARA chosen on each radio (its test call, Winlink on): the VARA HF licence box off: /run/winlink/xara.conf
+    without 'registered', XARA ready again, the Modem row 'Ready' (', VARA's free speed levels' once XARA has said it,
+    after Pat's MYCALL, which comes with a call); ticked: 'registered' in it (', full speed (VARA HF licence
+    ticked)'); a speed said must be the box's; the box put back as found"""
     _mods()
     res, found = {}, {}
     try:
@@ -2993,15 +2994,19 @@ def t_wl_xara_speed(o):
                     for tick, word, speed in ((False, "VARA's free speed levels", "free"),
                                               (True, "full speed (VARA HF licence ticked)", "full")):
                         _wl(r, {"vara_licence": tick}, timeout=120)
-                        d = _wait(f"{n}: XARA at {speed}", lambda: (lambda d: d if d.get("speed") == speed and
-                                                                     d.get("modem") == "ready" else None)(
+                        # XARA says its speed (REGISTERED) only after Pat's MYCALL, which Pat sends when it dials
+                        # (x6100-winlink, winlink_test: no speed before it): idle, the row is 'Ready' and xara.conf
+                        # carries the box; a speed said already must be the box's (12-04: 90 s idle, none said)
+                        conf_ok = (lambda: (lambda c: c if (re.search(r"^\s*registered", c, re.M | re.I) is not None)
+                                            == tick else None)(oa.ssh(r, f"cat {WL_RUN}/xara.conf 2>/dev/null; true")))
+                        _wait(f"{n}: xara.conf with the box {tick}", conf_ok, 60, every=2.0)
+                        d = _wait(f"{n}: XARA ready again", lambda: (lambda d: d if d.get("modem") == "ready" else None)(
                             _wl(r, timeout=20)), 90, every=3.0)
                         c = _card(r, ("#c-modem",))
-                        conf = oa.ssh(r, f"cat {WL_RUN}/xara.conf 2>/dev/null; true")
-                        reg = re.search(r"^\s*registered", conf, re.M | re.I) is not None
-                        out[speed] = {"row": _t(c, "#c-modem"), "registered": reg}
-                        if _t(c, "#c-modem") != f"Ready, {word}" or reg != tick:
-                            raise Refused(f"{n}: licence {tick}: {out[speed]} (speed {d.get('speed')})")
+                        row = _t(c, "#c-modem")
+                        out[speed] = {"row": row, "registered": tick, "said": d.get("speed")}
+                        if row not in ("Ready", f"Ready, {word}") or d.get("speed") not in (None, speed):
+                            raise Refused(f"{n}: licence {tick}: {out[speed]}")
                     st.confirm(str(out))
         return True, f"XARA's speed by the licence box on both: {res}", res
     except Refused as e:
@@ -3131,7 +3136,7 @@ def t_links_bands(o):
     _mods()
     res = {}
     t0 = time.time()
-    kept = {}
+    kept, kept_bc = {}, {}                  # VFO B as found on 20 m and on 9.650's band
     try:
         if any(str(oa.cfg(r, "tx_outside_bands")) != "0" for r in o.r.values()):
             raise Refused("TX outside ham bands is on (the owner's): the words are judged from off")
@@ -3170,9 +3175,12 @@ def t_links_bands(o):
                         for (rx, rx_m, tx, tx_m), tag in (((14200000, USB, F_BC, AM), "split_tx_out"),
                                                           ((F_BC, AM, 14200000, USB), "split_rx_out")):
                             for n, r in o.r.items():
-                                kept.setdefault(n, _set_b(r, tx, tx_m))
+                                # A first: VFO B is the band's own (cfg_band_vfob_freq), so A moved to 9.650 after B
+                                # was set brought 9.650's band's B with it (12-04: the X6200's out of the bands)
                                 if (int(r.state.get("freq", 0)), int(r.state.get("mode", 0))) != (rx, rx_m):
                                     bench.ensure(r, {"freq": rx, "mode": rx_m})
+                                was = _set_b(r, tx, tx_m)
+                                (kept if rx == 14200000 else kept_bc).setdefault(n, was)
                                 _set_wait(r, "split", 1)
                                 bench.cfg_set(r, app["to_rf"], 1)
                                 bench.cfg_set(r, app["to_net"], 1)
@@ -3213,6 +3221,16 @@ def t_links_bands(o):
         return False, str(e), res
     finally:
         wi._links_off(o)
+        if kept_bc:
+            with bench.apart({"vfo": bench.STEPPED, "freq": bench.STEPPED, "mode": bench.STEPPED},
+                             "nets-links-bands: VFO B put back on 9.650's band, one radio at a time"):
+                for n, was in kept_bc.items():
+                    try:
+                        bench.ensure(o.r[n], {"freq": F_BC, "mode": AM})
+                        _set_b(o.r[n], *was)
+                        bench.ensure(o.r[n], {"freq": 14200000, "mode": USB})
+                    except Refused:
+                        pass
         for n, was in kept.items():
             try:
                 _set_b(o.r[n], *was)
