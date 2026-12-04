@@ -490,6 +490,9 @@ B20 = (14000000, 14350000)
 
 # ---- settings-bluetooth-adapter: the ADAPTER card against BlueZ, read only ----
 
+ADDR_ROWS = ((160, 266, 790, 294), (160, 256, 790, 304))  # the ADAPTER card's Address row (landscape px)
+
+
 def t_bt_adapter(o):
     """Settings > Bluetooth on each radio: the ADAPTER card's Status says what BlueZ has (bluetoothctl show, read
     only): Powered yes -> 'on' and 'hidden' (or 'pairing', 'visible and pairable' while a window is open), no ->
@@ -509,7 +512,9 @@ def t_bt_adapter(o):
                     raise Refused(f"{n}: bluetoothctl show names no controller")
                 want = (["PAIRING", "VISIBLE"] if window == "open" else ["HIDDEN"]) if powered else ["OFF"]
                 miss = [w for w in want if w not in txt] + [w for w in ("STATUS", "ADDRESS") if w not in txt]
-                seen = _addr_seen(kv["addr"], txt) if powered else True
+                # the whole page's read can run the address into its neighbours (the X6100's 12-04): its row alone
+                seen = (_addr_seen(kv["addr"], txt) or any(_addr_seen(kv["addr"], oa.ocr(p, box=b, psm=7))
+                                                            for b in ADDR_ROWS)) if powered else True
                 res[n] = {"Powered": kv.get("Powered"), "window": window, "status_words": want,
                           "address_matches": seen}
                 if miss or not seen:

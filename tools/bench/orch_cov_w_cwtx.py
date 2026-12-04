@@ -2967,6 +2967,13 @@ def t_rade_over(o, s, l):
                 pass
 
 
+def _reporter_pids(r):
+    """x6100-freedv-reporter's processes: a Python script (#!/usr/bin/env python3), which BusyBox's pidof never names,
+    so ps's lines (the radios have no pgrep)"""
+    out = oa.ssh(r, "ps w | grep '[x]6100-freedv-reporter'; true")
+    return " ".join(ln.split()[0] for ln in out.splitlines() if ln.split())
+
+
 def t_rade_reporter(o):
     """FreeDV Reporter (RADE page 2, off by default: put back as found) on each radio in turn, its locator the test's
     GK00aa while it runs (the radio's own put back; refused while the Bluetooth GPS runs, its fix would be published):
@@ -2993,7 +3000,7 @@ def t_rade_reporter(o):
                     t0 = time.time()
                     oa.press_label(r, r"^Reporter", RADE, rest=1.0)
                     out["on"] = oa.wait_msg(r, t0, rf"FreeDV Reporter: {H.TEST_CALLS[n]} is on qso\.freedv\.org", 30)
-                    out["helper"] = oa.ssh(r, "pidof x6100-freedv-reporter; true").strip()
+                    out["helper"] = _reporter_pids(r)
                     if not out["helper"]:
                         raise Refused(f"{n}: no x6100-freedv-reporter running with the Reporter on")
                     st.confirm(out["on"])
@@ -3013,7 +3020,7 @@ def t_rade_reporter(o):
                     out["off"] = oa.wait_msg(r, t1, r"FreeDV Reporter off", 4)
                     bench.close_apps(r)
                     time.sleep(3.0)
-                    left = oa.ssh(r, "pidof x6100-freedv-reporter; true").strip()
+                    left = _reporter_pids(r)
                     if left:
                         raise Refused(f"{n}: x6100-freedv-reporter still runs with RADE closed ({left})")
                     st.confirm(out["off"])
@@ -3249,7 +3256,8 @@ MTIME = "python3 -c \"import os;print(os.path.getmtime('/run/winlink/radio'))\" 
 
 def t_winlink_cli(o):
     """Winlink's files and command line over SSH on each radio, Winlink on: 'x6100-winlink status' prints state= and
-    pat= lines; Pat runs at a higher nice than the GUI; /run/winlink/radio is written each second (its mtime moves);
+    pat= lines; Pat runs at a higher nice than the GUI; /run/winlink/radio is written each second it changed and every
+    5 s (RADIO_KEEP_MS: its mtime moves within 6 s);
     /var/lib/winlink is the root's alone (700, the password 600 if there), off the data card; /mnt/winlink.conf and
     /mnt/winlink/pat/mailbox there; Pat's calls home off; its logs in /run/winlink; the Winlink page never shows the
     password (page, pat or none). Not here: a new image asking again, Backup and Files leaving it out"""
@@ -3267,7 +3275,7 @@ def t_winlink_cli(o):
                         if len(p) >= 3:
                             nice[p[2]] = int(p[1])
                     m1 = _num(oa.ssh(r, MTIME).strip())
-                    time.sleep(2.5)
+                    time.sleep(6.0)                 # an idle radio's file: rewritten every 5 s (RADIO_KEEP_MS)
                     m2 = _num(oa.ssh(r, MTIME).strip())
                     perm = oa.ssh(r, PERM_OWNER + "; true").split("\n")
                     files = oa.ssh(r, "ls -d /mnt/winlink.conf /mnt/winlink/pat/mailbox /run/winlink/pat.log "
@@ -3282,8 +3290,8 @@ def t_winlink_cli(o):
                         wrong.append("status")
                     if "pat" not in nice or "x6100_gui" not in nice or nice["pat"] <= nice["x6100_gui"]:
                         wrong.append(f"nice {nice}")
-                    if out["radio_file_moved"] < 1.5:
-                        wrong.append(f"/run/winlink/radio moved {out['radio_file_moved']} s in 2.5 s")
+                    if out["radio_file_moved"] <= 0:
+                        wrong.append(f"/run/winlink/radio not rewritten in 6 s (moved {out['radio_file_moved']} s)")
                     if not out["perm"] or not out["perm"][0].startswith("700 root") or \
                             (len(out["perm"]) > 1 and not out["perm"][1].startswith("600 root")):
                         wrong.append(f"permissions {out['perm']}")
