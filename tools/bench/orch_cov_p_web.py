@@ -2877,6 +2877,9 @@ DISPLAY_CARDS = [
 ]
 
 
+DISPLAY_SETTLE = {"theme": 6.0, "buttons_hide": 5.0}      # s from the set to the picture
+
+
 def t_display_cards(o):
     """On each radio's classic screen: System > Display served; one option of each card set through the page's API
     (Theme, S-meter Needle, Waterfall speed, the cluster column, the button lights, the buttons hidden), each answered
@@ -2915,7 +2918,9 @@ def t_display_cards(o):
                     o.changing += 1
                     try:
                         st1, ans = _disp_set(r, name, v1, theme=v1 if name == "theme" else None)
-                        time.sleep(6.0 if name == "theme" else 1.5)
+                        # the theme redraws everything; Hide buttons hides them 3 s after the last touch (the
+                        # picture at 1.5 s still had them, 12-04)
+                        time.sleep(DISPLAY_SETTLE.get(name, 1.5))
                         d1 = _get(r, "/api/display")
                         b = oa.shot(o, r, f"{name} {v1}") if box else None
                         time.sleep(max(0.0, bench.DB_SETTLE_S - 1.0))
