@@ -2200,7 +2200,9 @@ settings: a change on either shows on the other.
   channel below).
 - **Other targets**: targets 2-4 (as F1 TUNE's), each with its frequency (type one, or clear it), bearing, fit, level
   and how many blocks it kept up with; **Watch the target too** keeps the main target's frequency as the next free
-  one, and a shift-click on the spectrum puts one there. Their needles are on the compass in their colours.
+  one, and a shift-click on the spectrum puts one there. Their needles are on the compass in their colours. Quick
+  adds each take a slot of their own: up to v0.3.12.49 a second add before the page showed the first (two
+  shift-clicks, or a target typed then Watch the target too) went to the same slot, in place of the first.
 - **The band**: CH0's spectrum across the Kraken's passband with the target's window, and the bearings over time
   (0-359 degrees across, newest on top).
 - **Channels**: each antenna's stick, state, the target on it, the calibration's phase, gain and fit, and Use (an

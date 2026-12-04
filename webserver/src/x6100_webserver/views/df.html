@@ -197,6 +197,7 @@ table.xy input{width:100%;min-width:60px;font:14px ui-monospace,monospace}
 const $ = id => document.getElementById(id);
 let D = null, lists = null, lastSeq = -1, inFlight = false, editing = null, joined = false;
 let tgtAsked = null, tgtAskedMs = 0;    /* the target + or - asked for, till the radio shows it (step) */
+const tgAsked = [null, null, null], tgAskedMs = [0, 0, 0];  /* each other target asked for, till the radio shows it */
 const wfRows = [], trail = [];
 const WF_N = 150, TRAIL_MS = 120000;
 
@@ -653,6 +654,7 @@ async function poll() {
     if (!r.ok || !D.loaded) { $('state').textContent = r.ok ? 'READING PAGE I\'S SETTINGS…' : 'THE RADIO DID NOT ANSWER'; D = null; return; }
     lists = D.lists;
     if (tgtAsked !== null && D.cfg && D.cfg.target === tgtAsked) tgtAsked = null;    /* the radio has it */
+    (D.cfg && D.cfg.tg || []).forEach((t, i) => { if (tgAsked[i] !== null && (t.hz || 0) === tgAsked[i]) tgAsked[i] = null; });
     if (D.do && D.do.seq !== lastSeq) {
       lastSeq = D.do.seq;
       wfRows.unshift({p: D.do.p, gate: D.do.gate}); if (wfRows.length > WF_N) wfRows.pop();
@@ -704,15 +706,21 @@ $('acgo').onclick = () => {
 };
 $('acforget').onclick = () => { if (confirm('Forget the antenna calibration in use here?')) set('acal_forget', 1); };
 $('chs').onchange = e => { const m = +e.target.dataset.m; if (!isNaN(m)) set('mask', D.cfg.mask ^ (1 << m)); };
-function freeTg() { return (D.cfg.tg || []).findIndex(t => !t.hz); }
+/* the first slot free, counting what was asked and not shown yet: two quick adds (a shift-click twice, a target typed
+   then Watch the target too) go to two slots, not both to the one free at the last poll */
+function freeTg() {
+  return (D.cfg.tg || []).findIndex((t, i) =>
+    !(tgAsked[i] !== null && Date.now() - tgAskedMs[i] < 3000 ? tgAsked[i] : t.hz));
+}
+function setTg(i, hz) { tgAsked[i] = hz; tgAskedMs[i] = Date.now(); set('tg' + (i + 2), hz); }
 $('spec').onclick = e => {
   if (!D || !D.sp) return;
   const r = e.target.getBoundingClientRect(), x = (e.clientX - r.left) / r.width;
   const hz = Math.round(D.sp.fc - D.sp.rate / 2 + x * D.sp.rate);
-  if (e.shiftKey) { const i = freeTg(); if (i < 0) say('Three other targets already', true); else set('tg' + (i + 2), hz); }
+  if (e.shiftKey) { const i = freeTg(); if (i < 0) say('Three other targets already', true); else setTg(i, hz); }
   else set('target', hz);
 };
-$('tgadd').onclick = () => { const i = freeTg(); if (i >= 0) set('tg' + (i + 2), D.cfg.target); };
+$('tgadd').onclick = () => { const i = freeTg(); if (i >= 0) setTg(i, D.cfg.target); else say('Three other targets already', true); };
 $('tgrows').onfocusin = e => { if (e.target.dataset.tg != null) editing = 'tg' + e.target.dataset.tg; };
 $('tgrows').onfocusout = () => { editing = null; };
 $('tgrows').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
@@ -721,11 +729,11 @@ $('tgrows').onchange = e => {
   if (i == null) return;
   const v = e.target.value.trim(), f = parseFloat(v);
   editing = null;
-  if (!v) set('tg' + (+i + 2), 0);
-  else if (f >= 24 && f <= 1766) set('tg' + (+i + 2), Math.round(f * 1e6));
+  if (!v) setTg(+i, 0);
+  else if (f >= 24 && f <= 1766) setTg(+i, Math.round(f * 1e6));
   else say('24 to 1766 MHz', true);
 };
-$('tgrows').onclick = e => { const i = e.target.dataset.tgclear; if (i != null) set('tg' + (+i + 2), 0); };
+$('tgrows').onclick = e => { const i = e.target.dataset.tgclear; if (i != null) setTg(+i, 0); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 setInterval(poll, 250);
 poll();
