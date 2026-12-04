@@ -1282,10 +1282,11 @@ _VER_RE = re.compile(rf"V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,3}}[.,]{_N}{{
 # (the commit's É, T and ?: d08a8a7 read 'DÉSABA?'; % for 7: 97dc2e7 read '9%DE2E7+', 12-04; the X6100's
 # v0.3.12.49 read V4.5.12.49 on every read, 12-04: 3 as 5; its 9 read S or O on most pages of both, 12-04)
 _BASE_RE = re.compile(rf"BASE\s+V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,2}})")
-_LIKE = {"0": "0O@89A4GÉLB", "1": "1IL7", "3": "35", "5": "5S", "8": "8B06SGD", "6": "68", "9": "9G0SO", "4": "40A", "7": "71T?F%",
+_LIKE = {"0": "0O@89A4GÉLB", "1": "1IL7", "3": "35", "5": "5S", "8": "8B06SGD", "6": "68", "9": "9G0SO", "4": "40AD", "7": "71T?F%",
          ".": ".,", "A": "A4@", "D": "D0O", "B": "B8", "E": "EF", "F": "FE", "C": "CG(E"}
 # (8 read G or D in the commit d08a8a7: the X6100's 'D@GADA?', half its reads 'DÉSADA?'; 0e7ce16 read 'BEFCEL6' by
-# every read on both: 0 as B, 7 as F, 12-04; 97dc2e7 read '9%DE2E7+' on the X6100: 7 as %, C as E, 12-04)
+# every read on both: 0 as B, 7 as F, 12-04; 97dc2e7 read '9%DE2E7+' on the X6100: 7 as %, C as E, 12-04; 54bc22c
+# read 'SDBC22C' by every read on both: 4 as D, 12-04)
 
 
 def _gui_commit(r):
