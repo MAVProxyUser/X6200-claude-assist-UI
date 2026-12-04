@@ -50,9 +50,9 @@ E_OPEN = {
     "FT8": (1, 5, 14074000, 14074000, USB_D, "FT8"),
     "WSPR": (3, 5, 14095600, 14095600, USB_D, "WSPR"),
     "JS8": (4, 3, 14078000, 14078000, USB_D, "JS8"),
-    "PSK": (5, 3, 14070000, 14070000, USB_D, "PSK"),
+    "PSK": (5, 4, 14070000, 14070000, USB_D, "PSK"),
     "RTTY": (6, 2, 14085000, 14085000, USB_D, "RTTY"),
-    "OLIVIA": (7, 3, 14072500, 14072500, USB_D, "OLIVIA|CONTESTIA"),
+    "OLIVIA": (7, 4, 14071000, 14071000, USB_D, "OLIVIA|CONTESTIA"),
     "JTTY": (8, 4, 14090000, 14090000, USB_D, "JTTY"),
     "SSTV": (9, 2, 14230000, 14230000, USB, "SSTV"),
     "CW": (10, 1, 7030000, 7030000, CW, ""),
@@ -63,7 +63,10 @@ E_OPEN = {
     "TIME SIGNAL": (15, 2, 10000000, 10000000, AM, "TIME SIGNAL"),
     "BEACONS": (16, 0, 14100000, 14100000, CW, "PROPAGATION"),
 }
-E_ROWS = {1: 11, 2: 9, 3: 11, 4: 7, 5: 8, 6: 5, 7: 7, 8: 9, 9: 5, 10: 8, 11: 5, 12: 3, 13: 6, 14: 11, 15: 6, 16: 5}
+# PSK, OLIVIA and JTTY's rows are their apps' built-in lists (digi_freqs.c, 20 m the fifth in every region) while the
+# Digital modes page has none of the owner's own (E_APP_TYPES: checked first)
+E_APP_TYPES = {"PSK": 6, "OLIVIA": 7, "JTTY": 8}    # cfg_digital_type_t of digital_modes.type
+E_ROWS = {1: 11, 2: 9, 3: 11, 4: 7, 5: 10, 6: 5, 7: 10, 8: 9, 9: 5, 10: 8, 11: 5, 12: 3, 13: 6, 14: 11, 15: 6, 16: 5}
 APP_FREQS = "/mnt/app_freqs"    # app_window.c: each app's dial and mode, read as it opens
 SQL_TEST = 6                    # a squelch the decoder apps must open (sql_open_for) and give back
 
@@ -578,6 +581,12 @@ def t_e_open_apps(o):
     g0 = {n: _gs(r) for n, r in o.r.items()}
     tci = {}
     try:
+        for n, r in o.r.items():                # E's PSK/OLIVIA/JTTY rows: the apps' lists, the owner's own in them
+            own = oa.ssh(r, "sqlite3 -readonly -cmd '.timeout 3000' /mnt/params.db \"select type || ':' || freq from "
+                            f"digital_modes where type in ({','.join(map(str, E_APP_TYPES.values()))})\"; true", 20).split()
+            if own:
+                raise Refused(f"{n}: the Digital modes page has its own PSK/Olivia/JTTY rows ({own}): E's rows "
+                              f"of those apps are not the built-in ones this test opens")
         tci = oa._tci_hold(o)
         for name in ("JS8", "PSK", "OLIVIA", "JTTY", "SSTV", "RADE", "WEFAX"):
             with o.step(f"{name}: E's row {E_OPEN[name][2]} opened by F2 on both") as s:

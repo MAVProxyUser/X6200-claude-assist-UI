@@ -69,6 +69,7 @@
 #include "cfg/settings_manager_api.h"
 #include "cfg/tx_ranges.h"     /* the SDR walkie's bands: tx_ranges_sdr_check */
 #include "cfg/gmrs.h"          /* GMRS's channels: B's scan of them, G's groups, their names (receive only) */
+#include "digi_freqs.h"         /* PSK, Olivia and JTTY's lists: E's rows of them */
 #include "cfg/memory.h"        /* A's dial kept while G has the radio: cfg_memory_save, MEM_SENTRY_ID */
 #include "dsp.h"
 #include "events.h"
@@ -510,7 +511,7 @@ static void tx_text(int64_t hz, bool two_way, char *t, size_t n) {
 
 /* E holds every receiving function of the radio, the X6200's apps and the SDR's decoders (the user, 2026-11-17: "E & D
  * fully in sync with all the available functions"); each frequency's band is one of D's, and D names E's types in
- * each band. Not here: JTTY (no calling frequencies yet), On the Air (a list of its own), the Scanner */
+ * each band. Not here: On the Air (a list of its own), the Scanner */
 static const int32_t f_ft8[] = {1840000, 3573000, 5357000, 7074000, 10136000, 14074000, 18100000, 21074000,
                                 24915000, 28074000, 50313000};
 static const int32_t f_ft4[] = {3575000, 7047500, 10140000, 14080000, 18104000, 21140000, 24919000, 28180000,
@@ -518,11 +519,11 @@ static const int32_t f_ft4[] = {3575000, 7047500, 10140000, 14080000, 18104000, 
 static const int32_t f_wspr[] = {1836600, 3568600, 5364700, 7038600, 10138700, 14095600, 18104600, 21094600,
                                  24924600, 28124600, 50293000};
 static const int32_t f_js8[] = {3578000, 7078000, 10130000, 14078000, 18104000, 21078000, 28078000};
-static const int32_t f_psk[] = {3580000, 7070000, 10142000, 14070000, 18100000, 21070000, 24920000, 28120000};
+/* PSK, Olivia and JTTY: the apps' own lists (digi_freqs.c: the band plan's region, the user's own from the Digital modes
+ * page in their place), read as E or D shows (app_lists_load): each app opens on the entry of its list nearest the dial,
+ * so a row of E's own beside it opened elsewhere (E's OLIVIA 14.0725 opened the app on its 14.071, 2026-12-04) */
+static int32_t f_psk[DIGI_FREQS_MAX], f_olivia[DIGI_FREQS_MAX], f_jtty[DIGI_FREQS_MAX];
 static const int32_t f_rtty[] = {3585000, 7085000, 14085000, 21085000, 28085000};
-static const int32_t f_olivia[] = {3583000, 7072500, 10141000, 14072500, 18102000, 21072500, 28075000};
-static const int32_t f_jtty[] = {1838000, 3575000, 7090000, 10140000, 14090000, 18100000, 21090000, 24920000,
-                                 28090000};                         /* WSJT-X's, as the JTTY app's list */
 static const int32_t f_sstv[] = {3845000, 7171000, 14230000, 21340000, 28680000};
 static const int32_t f_cw[] = {3530000, 7030000, 10115000, 14030000, 18080000, 21030000, 24900000, 28030000};
 static const int32_t f_rade[] = {3625000, 7177000, 14236000, 21313000, 28330000};
@@ -656,7 +657,7 @@ typedef struct {
     const char     *opens;      /* E's OPENS IN */
 } decoder_t;
 
-static const decoder_t decoders[] = {
+static decoder_t decoders[] = {        /* PSK, OLIVIA and JTTY's rows filled by app_lists_load() */
     {"EMERGENCY", "", 0, -1, -1, f_emer, EMER_N,
      "EMERGENCY FREQUENCIES TO LISTEN TO: WEATHER, CB, FRS, MURS, GMRS, HAM CALLING, MARINE, AIR, MUTUAL AID.", 0,
      'E', radio_agc_slow, false, "A OR B, RX ONLY"},
@@ -672,16 +673,16 @@ static const decoder_t decoders[] = {
     {"JS8", "JS8", ACTION_APP_JS8, radio_mode_usb_dig, -1, HZ(f_js8),
      "KEYBOARD CHAT BUILT ON FT8: SLOW, BUT IT GETS THROUGH. FEW STATIONS ON THE AIR.", 0,
      'X', radio_agc_slow, true, "THE JS8 APP"},
-    {"PSK", "PSK", ACTION_APP_PSK, radio_mode_usb_dig, -1, HZ(f_psk),
+    {"PSK", "PSK", ACTION_APP_PSK, radio_mode_usb_dig, -1, f_psk, 0,
      "PSK31: KEYBOARD CHAT, A LINE OF TEXT AT A TIME, THE CLASSIC DIGITAL CHAT. 14.070 IS THE BUSIEST.", 0,
      'X', radio_agc_slow, true, "THE PSK APP"},
     {"RTTY", "RTTY", ACTION_APP_RTTY, radio_mode_usb_dig, -1, HZ(f_rtty),
      "RADIOTELETYPE: TEXT IN TWO TONES, HAMS' CONTESTS AND CHATS. BUSIEST ON CONTEST WEEKENDS.", 0,
      'X', radio_agc_slow, true, "THE RTTY PANEL"},
-    {"OLIVIA", "Olivia", ACTION_APP_OLIVIA, radio_mode_usb_dig, -1, HZ(f_olivia),
+    {"OLIVIA", "Olivia", ACTION_APP_OLIVIA, radio_mode_usb_dig, -1, f_olivia, 0,
      "SLOW, VERY ROBUST TEXT THAT GETS THROUGH NOISE AND FADING. FEW STATIONS; WEEKENDS ARE BEST.", 0,
      'X', radio_agc_slow, true, "THE OLIVIA APP"},
-    {"JTTY", "JTTY", ACTION_APP_JTTY, radio_mode_usb_dig, -1, HZ(f_jtty),
+    {"JTTY", "JTTY", ACTION_APP_JTTY, radio_mode_usb_dig, -1, f_jtty, 0,
      "WSJT-X'S KEYBOARD CHAT: TEXT AS YOU TYPE IT, DOWN IN THE NOISE AS FT8 GOES. NEW, SO FEW STATIONS YET.", 0,
      'X', radio_agc_slow, true, "THE JTTY APP"},
     {"SSTV", "SSTV", ACTION_APP_SSTV, -1, -1, HZ(f_sstv),
@@ -729,6 +730,22 @@ static const decoder_t decoders[] = {
 };
 
 #define DECODERS_N N_OF(decoders)
+
+/* PSK, OLIVIA and JTTY's rows from their apps' lists as they are now (the Digital modes page may have changed them);
+ * the row chosen kept on the list */
+static void app_lists_load(void) {
+    static const struct { const char *name; cfg_digital_type_t type; int32_t *hz; } L[] = {
+        {"PSK", CFG_DIG_TYPE_PSK, f_psk}, {"OLIVIA", CFG_DIG_TYPE_OLIVIA, f_olivia}, {"JTTY", CFG_DIG_TYPE_JTTY, f_jtty}};
+
+    for (int i = 0; i < N_OF(L); i++) {
+        digi_freq_t list[DIGI_FREQS_MAX];
+        int         n = digi_freqs_get(L[i].type, list, DIGI_FREQS_MAX);
+
+        for (int k = 0; k < n; k++) L[i].hz[k] = list[k].freq;
+        for (int d = 0; d < DECODERS_N; d++)
+            if (!strcmp(decoders[d].name, L[i].name)) decoders[d].n = n;
+    }
+}
 
 /* The tables' rows, in the monospaced font: their heads take the same format */
 #define BAND_ROW "%c%-8.8s %-11.11s %-23.23s %s %-24.24s %s %s"   /* 97 of the row's 97 at most: RX 5 wide (X6200);
@@ -6431,7 +6448,14 @@ static void keys_dim(void) {
 }
 
 static void show_screen(void) {
-    scr_t shown = scr == SCR_SCAN ? SCR_RTL : scr;        /* A is C's screen, set up for the X6200 */
+    scr_t        shown = scr == SCR_SCAN ? SCR_RTL : scr;        /* A is C's screen, set up for the X6200 */
+    static scr_t lists_on = SCR_N;
+
+    if (scr != lists_on && (scr == SCR_DECODE || scr == SCR_BANDS)) {   /* E and D: the apps' lists as they are */
+        app_lists_load();
+        if (dec_row >= decoders[dec_sel].n) dec_row = decoders[dec_sel].n - 1;
+    }
+    lists_on = scr;
 
     for (int i = 0; i < SCR_N; i++) {
         if (i == (int)shown)
@@ -9827,6 +9851,7 @@ static void build_log(lv_obj_t *p) {
 }
 
 static void build_decode(lv_obj_t *p) {
+    app_lists_load();
     for (int i = 0; i < EMER_N; i++) f_emer[i] = emer[i].hz;      /* EMERGENCY's frequencies, as decoders[] reads them */
     for (int i = 0; i < EMER_N; i++) emer_ord[i] = i;               /* its scan's order: by frequency */
     for (int i = 1; i < EMER_N; i++)

@@ -1428,6 +1428,12 @@ written through to the card before it replaces the last copy, so a power cut kee
   | ACARS | H AIRSPACE, on its ACARS view | the SDR |
   | ADS-B | H AIRSPACE | the SDR or a GNS 5890 stick |
 
+  PSK, OLIVIA and JTTY's rows are their apps' own frequencies: the built-in ones of your band plan's region, and your
+  own from the web configurator's Digital modes page in their place (see
+  [Frequencies of PSK, Olivia and JTTY](#frequencies-of-psk-olivia-and-jtty)), read again each time E or D is shown.
+  Each of these apps opens on the frequency of its list nearest the dial, so a row of E's own opened it elsewhere: up
+  to v0.3.12.49 E's OLIVIA 14.0725 opened Olivia on its 14.071.
+
   **EMERGENCY**: the emergency frequencies to listen to, 65 of them, from a guide to emergency radio frequencies
   (buckhorncliffs.com): NOAA weather WX1-WX7; CB 9, 19 and 3 (AM); FRS 3 and 17; MURS 1-5; GMRS 20 and its
   repeater input; the ham calling frequencies (2 m 146.52, 70 cm 446.000, 6 m 52.525, 1.25 m 223.5); the Maritime
