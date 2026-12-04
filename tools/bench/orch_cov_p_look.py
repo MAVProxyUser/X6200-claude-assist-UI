@@ -269,9 +269,13 @@ def _page_walk(o, r, steps=80, every=0, label="walk"):
     """Settings open on a tab: the MFK up to the page's top, then down it one detent at a time to its end (the focus
     the same three reads running: the group does not wrap); every focus read on the way down [(kind, text)], and with
     every, the OCR text of the page's picture each every detents (labels and card headers are no focus)"""
+    # still: the same object three reads running, by its id: rows with no text of their own ('object', '') come
+    # several in a row (Screen always off, Panel stripes fix, Spectrum) and ended the walk there (12-04: 8 of the
+    # Display page's 60-odd steps, its 3D rows never reached)
     seen, texts, last, same = [], [], None, 0
     for _ in range(steps):                      # up to the top
-        f = _fkey(_focus(r))
+        fr = _focus(r)
+        f = _fkey(fr) + (str(fr.get("id") or ""),)
         same = same + 1 if f == last else 0
         last = f
         if same >= 2:
@@ -279,8 +283,9 @@ def _page_walk(o, r, steps=80, every=0, label="walk"):
         oa.turn(r, "mfk", -1, SET, rest=0.3)
     last, same = None, 0
     for k in range(steps):
-        f = _fkey(_focus(r))
-        seen.append(f)
+        fr = _focus(r)
+        seen.append(_fkey(fr))
+        f = seen[-1] + (str(fr.get("id") or ""),)
         if every and k % every == 0:
             p = _snap(r, label)
             texts.append(oa.ocr(p, box=PAGE_BOX, psm=6, scale=2))
@@ -1803,10 +1808,32 @@ def _caps_share(text):
     return sum(1 for c in letters if c.isupper()) / float(max(len(letters), 1)), len(letters)
 
 
+FIELD_FRAME_Y = 340      # a row through Field Ops' tiles under their text, over the scroll bar (landscape px)
+
+
 def _field_tiles(o, r, label):
+    """Field Ops' tile row: (the tiles across the screen, by their frames' pitch, to a tenth; the tile names read).
+    By the frames: OCR missed WWBOTA in the Sentry's font and VISION's half tile (12-04: 5 names read under each,
+    6.6 and 5.6 tiles drawn)"""
+    from PIL import Image
     p = oa.shot(o, r, label)
     t = oa.squash(oa.ocr(p, box=(0, 118, 800, 300), psm=11, scale=2))
-    return [w for w in oa.TILES if oa.squash(w) in t]
+    names = [w for w in oa.TILES if oa.squash(w) in t]
+    across = None
+    if p and os.path.exists(p):
+        im = Image.open(p).convert("L")
+        row = [im.getpixel((x, FIELD_FRAME_Y)) for x in range(im.width)]
+        groups = []
+        for x in range(1, im.width - 1):      # a frame's pixels: lit, with the dark of a tile or the ground beside
+            if row[x] >= 70 and (row[x - 1] < 45 or row[x + 1] < 45):
+                if groups and x - groups[-1] <= 3:
+                    groups[-1] = x
+                    continue
+                groups.append(x)
+        pitches = sorted(groups[i + 2] - groups[i] for i in range(len(groups) - 2))
+        if pitches:
+            across = round(im.width / pitches[len(pitches) // 2], 1)
+    return across, names
 
 
 def _three_d_rows(o, r):
@@ -1858,9 +1885,10 @@ def t_theme_layouts(o):
                         value = bool(re.search(r"\b[A-Z]{2,}\s*[+-]?\d", btn))
                         pure = _share(p, (0, 0, 800, 428), lambda a, b, c: a + b + c <= 6)
                         # the buttons' top line at 427 (one row: 0.99 lit on both, 12-04), their inside below it:
-                        # Black Metal's filled grey, Total Black's dark
-                        line = max(_share(p, (0, y, 800, y + 1), lambda a, b, c: max(a, b, c) > 60)
-                                   for y in range(422, 440))
+                        # Black Metal's filled grey, Total Black's dark. On the MFK page the line is the chosen
+                        # buttons' 4 px bars, 427-430, and the first's 1 px at 427 alone (0.79 on any one row): the
+                        # share of columns lit in any of its rows
+                        line = _cols_lit(p, (0, 422, 800, 434))
                         fill = sorted(_share(p, (0, y, 800, y + 1), lambda a, b, c: max(a, b, c) > 60)
                                       for y in range(429, 439))[5]
                         black[th] = {"marks": marks, "caps": round(caps, 2), "letters": nl, "value": value,
@@ -1892,27 +1920,29 @@ def t_theme_layouts(o):
                     with _disp_kept(r, {"spectrum_show": 0}):
                         _theme_set(r, "Amber Trey")
                         _oc().classic(r)
+                        # the radio's clock read on each side of the pictures: the minute can turn between them
+                        # (12-04: 20:11 drawn, 20:12 read after the OCR)
+                        before = oa.ssh(r, "date -u +%H:%M; date +%H:%M").split()
                         a = oa.shot(o, r, "amber a")
                         time.sleep(1.0)
                         b = oa.shot(o, r, "amber b")
+                        after = oa.ssh(r, "date -u +%H:%M; date +%H:%M").split()
                         moving = _rgb_diff(a, b, AMBER_STRIP, thr=20)
-                        t = " ".join(oa.ocr(b, box=AMBER_TIME_BOX, psm=11, scale=3).split())
-                        clock = oa.ssh(r, "date -u +%H:%M; date +%H:%M").split()
+                        # psm 11 split the hour once ('1 9:212', 12-04), psm 6 the minutes: both read
+                        t = " | ".join(" ".join(oa.ocr(b, box=AMBER_TIME_BOX, psm=m, scale=3).split()) for m in (11, 6))
+                        utc = {c[0] for c in (before, after) if c}
+                        local = {c[1] for c in (before, after) if len(c) > 1} - utc
                         lines = _button_lines(b)
-                        out["amber"] = {"strip_moving": round(moving, 3), "read": t[:40],
-                                        "utc": clock[0] if clock else None,
-                                        "local": clock[1] if len(clock) > 1 else None,
-                                        "lines": lines}
-                        # spaces inside a time read as they come: '17:1 3Z' (12-04)
-                        hhmm = re.findall(r"(\d{1,2})\s*[:.]\s*(\d)\s?(\d)", t)
-                        read = {f"{int(h):02d}:{m1}{m2}" for h, m1, m2 in hhmm}
-                        utc_ok = bool(clock) and clock[0] in read
+                        out["amber"] = {"strip_moving": round(moving, 3), "read": t[:90],
+                                        "utc": sorted(utc), "local": sorted(local), "lines": lines}
+                        # spaces inside a time read as they come: '17:1 3Z', '1 9:21Z' (12-04)
+                        hhmm = re.findall(r"(\d\s?\d|\d)\s*[:.]\s*(\d)\s?(\d)", t)
+                        read = {f"{int(h.replace(' ', '')):02d}:{m1}{m2}" for h, m1, m2 in hhmm}
                         if moving < 0.002:
                             raise Refused(f"{n}: Amber Trey with Spectrum off: the strip {out['amber']}")
-                        if not utc_ok or (len(clock) > 1 and clock[1] != clock[0] and clock[1] in read and
-                                          clock[0] not in read):
-                            raise Refused(f"{n}: Amber Trey's time {read} (UTC {clock[0] if clock else '?'} wanted, "
-                                          f"local {clock[1] if len(clock) > 1 else '?'})")
+                        if not read & utc:
+                            raise Refused(f"{n}: Amber Trey's time {read} (UTC {sorted(utc)} wanted, local "
+                                          f"{sorted(local)})")
                         if any(x > 1 for x in lines):
                             raise Refused(f"{n}: Amber Trey's buttons on {lines} lines (one wanted)")
                     s.confirm(str(out["amber"]))
@@ -1958,8 +1988,9 @@ def t_theme_layouts(o):
                 for n, r in o.r.items():
                     _theme_back(o, n, r, theme0[n])
             res["field_tiles"] = tiles
-            bad = {n: v for n, v in tiles.items() if not (5 <= len(v.get("VISION", [])) <= 6 and
-                                                          len(v["VISION"]) < len(v.get("Sentry", [])))}
+            bad = {n: v for n, v in tiles.items()
+                   if not (v.get("VISION", (None,))[0] and v.get("Sentry", (None,))[0] and
+                           5 <= v["VISION"][0] <= 6 and v["VISION"][0] < v["Sentry"][0])}
             if bad:
                 raise Refused(f"Field Ops' tiles read under VISION and the Sentry: {bad}")
             s.confirm(str({n: {k: len(x) for k, x in v.items()} for n, v in tiles.items()}))
@@ -2054,25 +2085,36 @@ def t_theme_files(o):
 # (settings-display-waterfall-3d-params)
 # =====================================================================================================================
 
-PEAK_BAND = (120, 330, 800, 400)        # the 3D view's front rows, right of the Volume/Zoom lines
-PEAK_SKIP = (388, 442)                  # the VFO's line and its passband's shading
 
-
-def _peak_light(path):
-    """The 3D peaks' line, by the pixels lighter than 150 grey in PEAK_BAND (the VFO's line and passband left out)"""
+def _cols_lit(path, box, lit=60):
+    """The share of box's columns with a pixel lit (a channel over lit) in any of its rows"""
     from PIL import Image
-    if not path or not os.path.exists(path):
-        return 0
-    im = Image.open(path).convert("L").crop(PEAK_BAND)
+    im = Image.open(path).convert("RGB").crop(box)
+    w, h = im.size
     px = im.load()
-    return sum(1 for y in range(im.height) for x in range(im.width)
-               if px[x, y] > 150 and not PEAK_SKIP[0] <= x + PEAK_BAND[0] < PEAK_SKIP[1])
+    return sum(any(max(px[x, y]) > lit for y in range(h)) for x in range(w)) / float(w)
+
+
+FRONT_BOX = (160, 360, 800, 398)    # the 3D view's newest trace at its foot, right of the Volume/Zoom words
+
+
+def _front_trace(path, box=FRONT_BOX):
+    """The newest 3D trace's bright pixels (one channel over 190) in a picture: how many, the share red (red over 190,
+    green under 120), the share near white (every channel over 150) and those's mean blue over red"""
+    from PIL import Image
+    px = [p for p in Image.open(path).convert("RGB").crop(box).getdata() if max(p) > 190]
+    red = [p for p in px if p[0] > 190 and p[1] < 120]
+    white = [p for p in px if min(p) > 150]
+    return {"bright": len(px), "red": round(len(red) / max(1, len(px)), 2),
+            "white": round(len(white) / max(1, len(px)), 2),
+            "b_r": round(sum(p[2] - p[0] for p in white) / max(1, len(white)), 1)}
 
 
 def t_wf_3d(o):
     """On each radio's classic screen with the 3D waterfall: depth, tilt, floor and range each change its picture and
-    come back (orch_cov_look's judges); under RF.Guru (the Sentry keeps its amber) the three 3D colours each change the
-    waterfall's colours; 3D peaks on and off change the traces; 3D glide Off takes less of the GUI's CPU than 30/s.
+    come back (orch_cov_look's judges); under RF.Guru (the Sentry keeps its amber) the three 3D colours each draw the
+    newest trace their own colour (Strength red, Waterfall white, Blue pale blue) and back; 3D peaks on draw a held
+    peak line (the GUI's count of its columns), off none; 3D glide Off takes less of the GUI's CPU than 30/s.
     Every setting and the theme put back"""
     import orch_cov_look as ol
     res = {}
@@ -2092,19 +2134,22 @@ def t_wf_3d(o):
                         # the peaks' line is drawn only where the front trace rises over the floor (waterfall_view.c
                         # d3_peak): on the cabled bench's quiet band the floor cut hides all of it (12-04: 1.8 %
                         # changed, 2.0 % by itself), so the noise is let over the floor for this step
-                        # The line is drawn over the newest trace alone: judged by the light pixels of the front
-                        # trace's rows (two pictures each way), not the whole 3D picture, whose traces all move by
-                        # themselves on a busy band (12-04: 8.4 % changed, 7.9 % by itself; the front rows' light
-                        # pixels 322-328 with the line, 251 without)
+                        # The line is drawn over the newest trace alone and its pixels drown in the band's own
+                        # motion (12-04: the whole picture 8.4 % changed, 7.9 % by itself; the front rows' light
+                        # pixels 20 % apart by themselves): judged by the GUI's own count of the columns it drew a
+                        # held peak on (cfg? wf_3d_peaks), two reads each way, the pictures kept for the eye
                         with oa.cfg_kept(r, {"wf_3d_floor": 0}):
                             time.sleep(1.5)
                             v0 = str(oa.cfg(r, "wf_3d_peak"))
                             v1 = "0" if v0 == "1" else "1"
 
                             def two(v):
+                                """the remote's count of held peak columns (cfg? wf_3d_peaks, from 12-04: the line's
+                                own pixels drown in the band's noise, 20 % by themselves), twice, and a picture"""
                                 got = []
                                 for k in range(2):
-                                    got.append(_peak_light(oa.shot(o, r, f"wf_3d_peak {v} {k}")))
+                                    got.append(int(oa.cfg(r, "wf_3d_peaks") or 0))
+                                    oa.shot(o, r, f"wf_3d_peak {v} {k}")
                                     time.sleep(0.6)
                                 return got
                             a = two(v0)
@@ -2112,27 +2157,38 @@ def t_wf_3d(o):
                                 time.sleep(1.5)
                                 b = two(v1)
                             time.sleep(1.5)
-                            c = _peak_light(oa.shot(o, r, "wf_3d_peak back"))
+                            c = int(oa.cfg(r, "wf_3d_peaks") or 0)
+                            oa.shot(o, r, "wf_3d_peak back")
                         on, off = (a, b) if v0 == "1" else (b, a)
-                        alone = max(abs(x[0] - x[1]) / max(max(x), 1) for x in (a, b))
-                        gain = (min(on) - max(off)) / max(max(on), 1)
-                        back = abs(c - sum(a) / 2) / max(sum(a) / 2, 1)
-                        out["wf_3d_peak"] = {"on": on, "off": off, "back": c, "gain": round(gain, 3),
-                                             "alone": round(alone, 3)}
-                        if gain < max(0.08, 3 * alone):
-                            raise Refused(f"{n}: 3D peaks: the front rows' light pixels {on} with the line, {off} "
-                                          f"without (by itself {alone:.1%})")
-                        if back > max(0.5 * gain, 3 * alone + 0.02):
-                            raise Refused(f"{n}: 3D peaks back to {v0}: {c} light pixels, {a} at first")
+                        out["wf_3d_peak"] = {"on": on, "off": off, "back": c}
+                        if min(on) < 5 or any(off):
+                            raise Refused(f"{n}: 3D peaks: held peak columns {on} with them on, {off} off")
+                        if (c > 0) != (v0 == "1"):
+                            raise Refused(f"{n}: 3D peaks back to {v0}: {c} held peak columns")
                         s.confirm(str(out["wf_3d_peak"]))
-                    with o.step(f"{n}: 3D glide 30/s against Off: the GUI's CPU lower with Off") as s:
+                    with o.step(f"{n}: 3D glide 30/s against Off (the waterfall at speed 1, under 10 rows a "
+                                f"second): the GUI's CPU lower with Off") as s:
+                        # the glide draws only between rows slower than 10 a second (waterfall_view.c d3_rows_fast):
+                        # at the default speed's 15 it draws nothing and both read the same (12-04: 30.2/28.8 % with
+                        # it, 33.5/30.8 % Off), so the waterfall is slowed to speed 1: 3 of the DSP's frames to a line
+                        # (cfg? wf_rows counts the frames: ~15 a second at any speed up to 3, 14.4 read on the X6100,
+                        # 7.9 on the X6200 under the 3D view, 12-04): lines between 1 and 9 a second
                         g0 = str(oa.cfg(r, "wf_3d_glide"))
                         try:
                             cpu = {}
-                            for g in (1, 0):
-                                bench.cfg_set(r, "wf_3d_glide", g)
+                            with oa.cfg_kept(r, {"waterfall_speed": 1}):
                                 time.sleep(2.0)
-                                cpu[g] = [H.gui_cpu(r.host, 4.0)[0] for _ in range(2)]
+                                w0, t0 = int(oa.cfg(r, "wf_rows") or 0), time.time()
+                                time.sleep(3.0)
+                                rate = (int(oa.cfg(r, "wf_rows") or 0) - w0) / (time.time() - t0)
+                                out["glide_lines_s"] = round(rate / 3, 1)
+                                if not 1 <= rate / 3 < 9:
+                                    raise Refused(f"{n}: waterfall speed 1: {rate:.1f} frames a second, {rate / 3:.1f} "
+                                                  f"lines (1 to 9 wanted, under the glide's 10: 3 frames to a line)")
+                                for g in (1, 0):
+                                    bench.cfg_set(r, "wf_3d_glide", g)
+                                    time.sleep(2.0)
+                                    cpu[g] = [H.gui_cpu(r.host, 4.0)[0] for _ in range(2)]
                         finally:
                             bench.cfg_set(r, "wf_3d_glide", g0)
                         out["glide_cpu"] = cpu
@@ -2140,16 +2196,47 @@ def t_wf_3d(o):
                             raise Refused(f"{n}: the GUI's CPU with glide 30/s {cpu[1]}, Off {cpu[0]} (lower with Off "
                                           f"wanted)")
                         s.confirm(str(cpu))
-                    with o.step(f"{n}: RF.Guru: each 3D colour scheme changes the waterfall's colours") as s:
+                    with o.step(f"{n}: RF.Guru: each 3D colour scheme draws the newest trace its own colour: Strength "
+                                f"red, Waterfall white, Blue pale blue") as s:
                         if "RF.Guru" not in (_disp(r).get("themes") or []):
                             raise Refused(f"{n}: no RF.Guru theme to show the 3D colours under")
                         _theme_set(r, "RF.Guru")
                         _oc().classic(r)
+                        # On the cabled bench's quiet band the stacked traces stay at the bottom of every scheme's
+                        # ramp, dark blue in all three (12-04: their lit pixels' mean (102,69,103), (98,70,97),
+                        # (95,68,91) at 3D range 20 and floor 0; the share of changed pixels 2.3 % against 1.5 % by
+                        # itself), so the newest trace's own colour (waterfall_view.c d3_palette's accent) is judged:
+                        # its bright pixels right of the Volume/Zoom words red (Strength, 0xff4020), or near white:
+                        # Waterfall's 0xffffff, Blue's 0xe8f6ff its blue over its red 19-23 more than Waterfall's in
+                        # three pairs (-17/4, -12/6, -2/21: the passband's red shade under a part moves both)
                         c0 = int(oa.cfg(r, "wf_3d_colors") or 0)
                         out["colors"] = {}
+
+                        def front(label):
+                            return _front_trace(oa.shot(o, r, f"wf_3d_colors {label}"))
+                        seen = {c0: front(str(c0))}
                         for v in [x for x in (0, 1, 2) if x != c0]:
-                            out["colors"][v] = ol._changes(o, n, r, "wf_3d_colors", lambda _v, v=v: v, ol.WF_BOX,
-                                                           "the waterfall's colours")
+                            with oa.cfg_kept(r, {"wf_3d_colors": v}):
+                                time.sleep(1.5)
+                                seen[v] = front(str(v))
+                        time.sleep(1.5)
+                        seen["back"] = front("back")
+                        out["colors"] = seen
+                        for v, f in seen.items():
+                            k = c0 if v == "back" else v
+                            if f["bright"] < 300:
+                                raise Refused(f"{n}: 3D colours {v}: the newest trace's bright pixels {f['bright']}: "
+                                              f"too few to judge")
+                            if (k == 0) != (f["red"] >= 0.7 and f["white"] < 0.2) or \
+                                    (k != 0 and (f["white"] < 0.6 or f["red"] >= 0.4)):
+                                want = "red" if k == 0 else "white"
+                                raise Refused(f"{n}: 3D colours {v}: the newest trace {f} ({want} wanted)")
+                        if seen[2]["b_r"] - seen[1]["b_r"] < 10:
+                            raise Refused(f"{n}: 3D colours Waterfall and Blue: the newest trace's blue over red "
+                                          f"{seen[1]['b_r']} and {seen[2]['b_r']} (Blue's 10 more wanted)")
+                        if c0 and abs(seen["back"]["b_r"] - seen[c0]["b_r"]) > 6:
+                            raise Refused(f"{n}: 3D colours back to {c0}: blue over red {seen['back']['b_r']}, "
+                                          f"{seen[c0]['b_r']} first")
                         s.confirm(str(out["colors"]))
             finally:
                 _theme_back(o, n, r, theme0)

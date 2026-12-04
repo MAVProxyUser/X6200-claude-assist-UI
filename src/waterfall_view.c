@@ -726,6 +726,9 @@ static int32_t      d3_vanish = WIDTH / 2;  /* the vanishing point, x: the VFO l
 static uint32_t     d3_ramp[256];
 static int32_t      d3_ramp_of = -1;        /* the 3D colours d3_ramp was made for */
 static float        d3_peak[WIDTH];         /* held levels of the newest trace, by screen x */
+static unsigned     d3_peak_cols;           /* the columns a held peak was drawn on in the last 3D picture (the
+                                               remote's cfg? wf_3d_peaks: the bench's judge, the line too faint by
+                                               its pixels against the band's noise, 12-04) */
 static int32_t      d3_peak_center;         /* the view they were held at */
 static uint32_t     d3_peak_span;
 static uint32_t     d3_peak_tick;
@@ -1381,15 +1384,19 @@ static void d3_draw(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *
 
         d3_peak[x] = LV_MIN(LV_MIN(d3_peak[x] + fall, f0), y);
     }
+    unsigned cols = 0;
+
     if (peaks) {
         uint32_t pc = o.mono ? theme_shape.ink : d3_light(accent & 0xffffff);
 
         for (int32_t x = 1; x < WIDTH; x++) {
             if (d3_peak[x] < f0 - 1 || d3_peak[x - 1] < f0 - 1) {
                 d3_join(&o, x, d3_peak[x - 1], d3_peak[x], 1.0f, pc, 0.55f);
+                cols++;
             }
         }
     }
+    __atomic_store_n(&d3_peak_cols, cols, __ATOMIC_RELAXED);
 
     /* The newest trace over it all: 2 px, antialiased, its columns joined */
     uint32_t lc = o.mono ? theme_shape.ink : accent & 0xffffff;
@@ -1684,13 +1691,17 @@ static void d3_render_gpu(const int32_t *ref_x, int n_refs) {
 
             d3_peak[x] = LV_MIN(LV_MIN(d3_peak[x] + fall, f0), y);
         }
+        unsigned cols = 0;
+
         if (param_i_get(cfg_wf_3d_peak)) {
             for (int32_t x = 1; x < WIDTH; x++) {
                 if (d3_peak[x] < f0 - 1 || d3_peak[x - 1] < f0 - 1) {
                     d3_join_rec(jp, x, d3_peak[x - 1], d3_peak[x], 1.0f, h, d3_join_y[0]);
+                    cols++;
                 }
             }
         }
+        __atomic_store_n(&d3_peak_cols, cols, __ATOMIC_RELAXED);
         for (int32_t x = 0; x < WIDTH; x++) {
             if (!isnan(front[x])) {
                 d3_join_rec(jl, x, x > 0 && !isnan(front[x - 1]) ? front[x - 1] : front[x], front[x], 2.0f, h,
@@ -2473,6 +2484,10 @@ static void line_room(int32_t half, int32_t shift, int32_t *lo, int32_t *hi) {
             *hi -= to;
         }
     }
+}
+
+unsigned waterfall_3d_peak_cols(void) {
+    return __atomic_load_n(&d3_peak_cols, __ATOMIC_RELAXED);
 }
 
 int32_t waterfall_view_shift(void) {

@@ -41,6 +41,9 @@ bool waterfall_mini_draw(lv_color_t *buf, lv_coord_t w, lv_coord_t h, uint32_t c
  * once they or the VFO are 40% of the span from the centre. */
 int32_t waterfall_view_shift(void);
 
+/* The columns a held peak was drawn on in the last 3D picture (Display's 3D peaks): 0 with them off */
+unsigned waterfall_3d_peak_cols(void);
+
 /* LV_EVENT_DRAW_MAIN_END of an object drawn on the DRM primary plane (waterfall,
  * spectrum): its area of the GUI fully transparent, whatever is behind it */
 void direct_hole_cb(lv_event_t *e);

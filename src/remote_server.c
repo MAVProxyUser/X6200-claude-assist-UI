@@ -14,8 +14,8 @@
  *  the GUI reads (the same path as the real keys: long presses, the screen waking, all of it).
  *
  *  Frames: binary, 8 bytes header {u16 width, u16 height, u32 sequence} little endian, then JPEG.
- *  Commands (text): "key NAME 1|0" (press, release), "knob main|vol|mfk|ring N" (detents, signed; ring: the X6200's
- *  MFK inner ring),
+ *  Commands (text): "key NAME 1|0" (press, release), "knob main|vol|mfk|ring N [GAP]" (detents, signed; ring: the
+ *  X6200's MFK inner ring; GAP: ms between the detents, 0-100, a turn at a known pace: the spot snap's speed),
  *  "ping [N]". Answers: "hello <version> <boot>", "size W H", "pong [N]", "err <text>". <boot> is a
  *  number chosen when the GUI started: a page that sees it change knows the radio restarted and
  *  nothing it had asked for survived (R6). The pong repeats the ping's number: a pong is dropped
@@ -175,6 +175,7 @@
 #include "tx_meters.h"
 #include "update_watch.h"   /* "cfg? upd_state" */
 #include "knob_info.h"      /* "cfg? mfk_ctrl" */
+#include "waterfall_view.h" /* "cfg? wf_3d_peaks" */
 #include "wefax_window.h"
 #include "voice.h"
 
@@ -1075,9 +1076,10 @@ static int rel_axis(int fd) {
 #endif
 
 /* A knob turned n detents (signed, positive clockwise): one event per detent, as the hardware
- * reports them. The main knob counts right turns as positive, VOL and MFK count left turns as
- * positive (knob_device.c, mfk_device.c): their events go out the other way round */
-static bool knob_emit(const char *name, int n) {
+ * reports them, back to back or gap_ms apart. The main knob counts right turns as positive, VOL
+ * and MFK count left turns as positive (knob_device.c, mfk_device.c): their events go out the
+ * other way round */
+static bool knob_emit(const char *name, int n, int gap_ms) {
     int      fd, axis, dir;
 
     if (!strcasecmp(name, "main"))
@@ -1094,9 +1096,15 @@ static bool knob_emit(const char *name, int n) {
         return false;
     if (n > 50) n = 50;
     if (n < -50) n = -50;
+    if (gap_ms < 0) gap_ms = 0;
+    if (gap_ms > 100) gap_ms = 100;
+    if (gap_ms * abs(n) > 1000) gap_ms = 1000 / abs(n);     /* the server thread waits it out: a second at most */
     ctl_injected();
-    for (int i = 0; i < abs(n); i++)
+    for (int i = 0; i < abs(n); i++) {
+        if (i && gap_ms)
+            usleep(gap_ms * 1000);
         emit(fd, EV_REL, axis, n > 0 ? dir : -dir);
+    }
     return true;
 }
 
@@ -1888,6 +1896,11 @@ static bool cfg_value(const char *name, char *out, size_t n) {
     if (!strcmp(name, "wf_rows")) {             /* read only: rows given to the main waterfall since the start (still
                                                    while an app rests it: JS8's main_dsp) */
         snprintf(out, n, "%u", (unsigned)dsp_waterfall_rows());
+        return true;
+    }
+    if (!strcmp(name, "wf_3d_peaks")) {         /* read only: the columns a held peak was drawn on in the last 3D
+                                                   picture (Display's 3D peaks; 0 off) */
+        snprintf(out, n, "%u", waterfall_3d_peak_cols());
         return true;
     }
     if (!strcmp(name, "mfk_ctrl")) {            /* read only: the MFK's control "Name: value", then " (edit)" while a
@@ -3699,7 +3712,7 @@ static void handle_text(client_t *c, char *text) {
     } else if (!strcmp(a[0], "knob") && n >= 3) {
         if (!allowed(c, ROLE_OPERATE, true))
             return;
-        if (!knob_emit(a[1], atoi(a[2])))
+        if (!knob_emit(a[1], atoi(a[2]), n >= 4 ? atoi(a[3]) : 0))
             client_textf(c, "err unknown knob %s", a[1]);
     } else {
         client_textf(c, "err unknown command %s", a[0]);
