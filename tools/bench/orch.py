@@ -7234,17 +7234,53 @@ def t_ambe_vocoder(o):
                   "it"), got
 
 
+def dv_chips_gone(o):
+    """The radios whose AMBE port (the SDR daemon's 2460) answers no chip, none plugged in: ([names], chip_ids)"""
+    for r in o.r.values():
+        scp_to(r.host, [os.path.join(HERE, "ambe_port.py")])
+    ids = chip_ids(o)
+    return [n for n, v in ids.items() if not v or v == "None"], ids
+
+
+def dv_frames_kept(sp):
+    """Where a chip's frames of the test speech sp are kept, by its content: the calls are made from them on a bench
+    with no chip plugged in (12-04: both radios on their RTL sticks, sy3-dsdfme's YSF and D-STAR calls refused)"""
+    import hashlib
+    with open(sp, "rb") as f:
+        return os.path.join(DV, "frames_" + hashlib.sha1(f.read()).hexdigest()[:12])
+
+
 def dv_calls(o, work):
     """The five calls as I/Q (2 MS/s int8, 200 kHz above centre) from the test speech: its DMR and D-STAR frames
-    made by the first radio's chip; {mode: path}"""
+    made by the first radio's chip that answers, else the frames a chip made of the same speech before (kept in
+    dv/frames_<its hash>); {mode: path}"""
+    import shutil
     tools = dv_tools()
     sp = dv_speech()
-    h = o.r[A].host
-    scp_to(h, [os.path.join(HERE, "ambe_port.py"), sp])
-    bench.ssh(h, "cd /tmp && python3 ambe_port.py enc 33 speech.s16 dv33.frames && "
-                 "python3 ambe_port.py enc dstar speech.s16 dvdstar.frames", timeout=120)
-    for f in ("dv33.frames", "dvdstar.frames"):
-        scp_from(h, f"/tmp/{f}", os.path.join(work, f))
+    keep = dv_frames_kept(sp)
+    made = None
+    for n in [A] + [x for x in o.r if x != A]:
+        h = o.r[n].host
+        try:
+            scp_to(h, [os.path.join(HERE, "ambe_port.py"), sp])
+            bench.ssh(h, "cd /tmp && python3 ambe_port.py enc 33 speech.s16 dv33.frames && "
+                         "python3 ambe_port.py enc dstar speech.s16 dvdstar.frames", timeout=120)
+            for f in ("dv33.frames", "dvdstar.frames"):
+                scp_from(h, f"/tmp/{f}", os.path.join(work, f))
+            made = n
+            break
+        except (Refused, RuntimeError, subprocess.SubprocessError) as e:
+            say(f"dv_calls: {n}'s chip made no frames ({str(e)[:120]})")
+    if made:
+        os.makedirs(keep, exist_ok=True)
+        for f in ("dv33.frames", "dvdstar.frames"):
+            shutil.copy(os.path.join(work, f), os.path.join(keep, f))
+    elif all(os.path.exists(os.path.join(keep, f)) for f in ("dv33.frames", "dvdstar.frames")):
+        for f in ("dv33.frames", "dvdstar.frames"):
+            shutil.copy(os.path.join(keep, f), os.path.join(work, f))
+    else:
+        raise Refused("needs the owner's word: an AMBE stick on a radio (USB-3000 or DVMega) for the test speech's "
+                      "frames (no chip answers and none were kept)")
     for f, out in (("dv33.frames", "dmr9.ambe"), ("dvdstar.frames", "dstar9.ambe")):
         fr = frames_of(os.path.join(work, f))
         if any(b != 72 for b, _ in fr):
@@ -7296,6 +7332,13 @@ def dv_voice(o, m, parity_off=False):
     os.makedirs(work, exist_ok=True)
     try:
         with o.step(f"the {m.upper()} call made from the test speech (its voice frames by {A}'s chip)") as s:
+            # the voice is each radio's chip's: none plugged in, the call alone judged there, the frames a chip
+            # made of the same speech before (dv_calls), the result LOOK (12-04: both on RTL sticks, 'rate 33
+            # refused: None'); P25 and the parity field are the chips' own: those need them
+            gone, _ = dv_chips_gone(o)
+            if gone and (m == "p25" or parity_off):
+                raise Refused(f"needs the owner's word: an AMBE stick on {' and '.join(gone)} (USB-3000 or DVMega: "
+                              f"its port answers no chip)")
             if work not in _DV_CALLS:
                 _DV_CALLS[work] = dv_calls(o, work)
             iq = _DV_CALLS[work][m]
@@ -7310,6 +7353,8 @@ def dv_voice(o, m, parity_off=False):
                 seen = [c for c in said if want in c]
                 if not seen:
                     raise Refused(f"no call '{want}' ({said[:3]})")
+                if n in gone:
+                    return {"call": seen[0], "voice": "not judged: no AMBE stick"}
                 if m == "p25":
                     tone, loud = tone_frames(y, fs)
                     if "P25" in ids[n]:
@@ -7335,7 +7380,7 @@ def dv_voice(o, m, parity_off=False):
             got[m] = res
             s.confirm("; ".join(f"{n} " + (f"voice r {v['voice_r']}" if "voice_r" in v else
                                            f"{v['tone_frames']} frames of 1 kHz" if "tone_frames" in v
-                                           else "silent (no P25 option)") for n, v in res.items()))
+                                           else v.get("voice", "silent (no P25 option)")) for n, v in res.items()))
         if parity_off:
             with o.step("both chips' parity field on again") as s:
                 p = parity(o)
@@ -7344,10 +7389,13 @@ def dv_voice(o, m, parity_off=False):
                 s.confirm(str(p))
     except Refused as e:
         return False, str(e), got
-    return True, f"{m.upper()}: " + "; ".join(f"{n} {v['call']}, " + (f"voice r {v['voice_r']}" if "voice_r" in v else
-                                                                   f"{v['tone_frames']} frames of 1 kHz" if
-                                                                   "tone_frames" in v else "silent")
-                                              for n, v in got[m].items()), got
+    says = f"{m.upper()}: " + "; ".join(f"{n} {v['call']}, " + (f"voice r {v['voice_r']}" if "voice_r" in v else
+                                                              f"{v['tone_frames']} frames of 1 kHz" if
+                                                              "tone_frames" in v else v.get("voice", "silent"))
+                                         for n, v in got[m].items())
+    if any("voice" in v for v in got[m].values()):
+        return None, f"{says} (the voice wants an AMBE stick, USB-3000 or DVMega, on that radio: the owner's)", got
+    return True, says, got
 
 
 class Test:
