@@ -1496,8 +1496,8 @@ def _power_read(o, r, label):
 
 def t_power_display(o):
     """On each radio's classic screen, Power display (POST /api/display power_display, GET reads it): % + time shows
-    the battery's % (no volts); Volts shows volts, no %; Alternate shows one then the other (two pictures 5.5 s
-    apart); % + V shows the % (and on a supply the supply's volts). Put back as found"""
+    the battery's % (no volts); Volts shows volts, no %; Alternate shows one then the other (pictures every 2.5 s,
+    15 s at most); % + V shows the % (and on a supply the supply's volts). Put back as found"""
     res = {}
     try:
         for n, r in _both(o):
@@ -1518,12 +1518,18 @@ def t_power_display(o):
                         if v == 1 and (a["pct"] or not a["volts"]):
                             raise Refused(f"{n}: Volts reads {a}")
                         if v == 2:
-                            time.sleep(5.5)
-                            b = _power_read(o, r, "power 2 later")
-                            out[v].append(b)
-                            forms = {(x["pct"], bool(x["volts"])) for x in (a, b)}
+                            # each form 5 s by the clock (clock.c: now / POWER_TURN_S % 2): a second picture 5.5 s
+                            # after the first, 7 s with its OCR, fell in the same half (12:09:38 and :45, 12-04): read
+                            # every 2.5 s till both have shown, 15 s at most
+                            forms = {(a["pct"], bool(a["volts"]))}
+                            end = time.time() + 15
+                            while not ((True, False) in forms and (False, True) in forms) and time.time() < end:
+                                time.sleep(2.5)
+                                b = _power_read(o, r, f"power 2 later {len(out[v])}")
+                                out[v].append(b)
+                                forms.add((b["pct"], bool(b["volts"])))
                             if not ((True, False) in forms and (False, True) in forms):
-                                raise Refused(f"{n}: Alternate reads {a} then {b} (% then volts, or volts then %)")
+                                raise Refused(f"{n}: Alternate reads {out[v]} in 15 s (% then volts, or volts then %)")
                         if v == 3 and not a["pct"]:
                             raise Refused(f"{n}: % + V reads {a}")
                         s.confirm(str(out[v]))
