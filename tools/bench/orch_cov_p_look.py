@@ -1903,8 +1903,9 @@ def t_theme_layouts(o):
                                         "utc": clock[0] if clock else None,
                                         "local": clock[1] if len(clock) > 1 else None,
                                         "lines": lines}
-                        hhmm = re.findall(r"(\d{1,2})[:.](\d{2})", t)
-                        read = {f"{int(h):02d}:{m}" for h, m in hhmm}
+                        # spaces inside a time read as they come: '17:1 3Z' (12-04)
+                        hhmm = re.findall(r"(\d{1,2})\s*[:.]\s*(\d)\s?(\d)", t)
+                        read = {f"{int(h):02d}:{m1}{m2}" for h, m1, m2 in hhmm}
                         utc_ok = bool(clock) and clock[0] in read
                         if moving < 0.002:
                             raise Refused(f"{n}: Amber Trey with Spectrum off: the strip {out['amber']}")
