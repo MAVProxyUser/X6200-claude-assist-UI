@@ -756,6 +756,7 @@ def t_every_screen(o):
     res = {"screens": {}, "look": {}}
     bad, look = [], []
     tci = {}
+    holder = {}                         # _photo_sync's keep: the X6100's own settings, put back in the cleanup
     o.changing += 1
     try:
         with o.step("both on the Sentry, the same font and theme rows") as s:
@@ -767,6 +768,12 @@ def t_every_screen(o):
             if rows[H.A]["font"] != rows[H.B]["font"] or rows[H.A]["rows"] != rows[H.B]["rows"]:
                 bad.append(f"the font and theme rows differ: {rows}")
             s.confirm(str(rows))
+        # the X6100 made like the X6200 for the comparison, as plook-sentry-pages does (suite.photo_sync's rule: all
+        # but its own hardware and identity), its own settings back in the cleanup: compared as found, the owner's
+        # own choices on each (icon menus, ADS-B range...) showed as 58 % of page A differing (12-04)
+        with o.step(f"{H.A} made like {H.B} for the comparison (its GUI restarted with the rows written)") as s:
+            keep = _pl()._photo_sync(o, H.B, H.A, holder)
+            s.confirm(f"{len(keep['rows'])} rows, the GUI state")
         for p in PAGES:
             try:
                 with o.step(f"the Sentry's page {p} on both, photographed together: gold on black, alike") as s:
@@ -882,6 +889,13 @@ def t_every_screen(o):
                 t.close()
             except OSError:
                 pass
+        if holder.get("keep"):
+            try:
+                left = _pl()._photo_undo(o, H.A, holder["keep"])
+                if left:
+                    bad.append(f"{H.A}: rows not back after the comparison: {left[:12]}")
+            except CATCH as e:
+                bad.append(f"{H.A}: its own settings not put back: {e}")
         oa.home_both(o)
     n_screens = len(res["screens"])
     if bad:
