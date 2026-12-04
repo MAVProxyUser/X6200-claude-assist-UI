@@ -2891,6 +2891,7 @@ DISPLAY_CARDS = [
 
 
 DISPLAY_SETTLE = {"theme": 6.0, "buttons_hide": 5.0}      # s from the set to the picture
+SW_OPT = "wf_center_line"   # the switch the Chromium step flips (Waterfall > Center line)
 
 
 def t_display_cards(o):
@@ -2964,17 +2965,18 @@ def t_display_cards(o):
             with o.step(f"{n}: in Chromium: a switch says Applied on the radio; a refused change Failed, the control "
                         f"back") as s:
                 d0 = _get(r, "/api/display")
-                v0 = int(d0.get("smeter_needle"))
+                # a switch row: the S-meter type is two buttons (Bars, Needle); the waterfall's Center line a switch
+                v0 = int(d0.get(SW_OPT))
                 with _page(r, "/display") as (page, _):
-                    _wait_page(page, "the S-meter row", "!!document.getElementById('opt-smeter_needle')", 15)
+                    _wait_page(page, "the Center line row", f"!!document.getElementById('opt-{SW_OPT}')", 15)
                     try:
-                        page.click("#row-smeter_needle label.sw")
-                        applied = _status_text(page, "#row-smeter_needle .rst", 10, r"Applied|Failed")
-                        now = int(_get(r, "/api/display").get("smeter_needle"))
+                        page.click(f"#row-{SW_OPT} label.sw")
+                        applied = _status_text(page, f"#row-{SW_OPT} .rst", 10, r"Applied|Failed")
+                        now = int(_get(r, "/api/display").get(SW_OPT))
                     finally:
-                        _disp_set(r, "smeter_needle", v0)
+                        _disp_set(r, SW_OPT, v0)
                     page.reload(wait_until="domcontentloaded")
-                    _wait_page(page, "the S-meter row", "!!document.getElementById('opt-smeter_needle')", 15)
+                    _wait_page(page, "the Center line row", f"!!document.getElementById('opt-{SW_OPT}')", 15)
 
                     def refuse(route):
                         if route.request.method == "POST":
@@ -2983,11 +2985,11 @@ def t_display_cards(o):
                         else:
                             route.continue_()
                     page.route("**/api/display", refuse)
-                    page.click("#row-smeter_needle label.sw")
-                    failed = _status_text(page, "#row-smeter_needle .rst", 10, r"Failed|Applied")
-                    checked = page.evaluate("document.getElementById('opt-smeter_needle').checked")
+                    page.click(f"#row-{SW_OPT} label.sw")
+                    failed = _status_text(page, f"#row-{SW_OPT} .rst", 10, r"Failed|Applied")
+                    checked = page.evaluate(f"document.getElementById('opt-{SW_OPT}').checked")
                     page.unroute("**/api/display")
-                radio = int(_get(r, "/api/display").get("smeter_needle"))
+                radio = int(_get(r, "/api/display").get(SW_OPT))
                 out["browser"] = {"applied": applied.strip(), "took": now == 1 - v0, "failed": failed.strip()[:60],
                                   "control_back": bool(checked) == bool(v0), "radio_kept": radio == v0}
                 b = out["browser"]
@@ -3030,7 +3032,7 @@ def t_display_colours(o):
             time.sleep(1.5)
             d0 = _get(r, "/api/display")
             keep = {k: d0.get(k) for k in ("wf_palette", "spectrum_line_color", "spectrum_fill_color",
-                                           "spectrum_filled", "wf_3d")}
+                                           "spectrum_filled", "wf_3d", "spectrum_show")}
             o.changing += 1
             try:
                 with o.step(f"{n}: each of the seven waterfall colours: read back, the waterfall's picture changes") \
@@ -3068,6 +3070,11 @@ def t_display_colours(o):
                                       f"{len(seen)} palettes (by itself it moves {alone:.1%})")
                     s.confirm(f"{len(seen)} palettes read back, {len(means)} different waterfalls")
                 with o.step(f"{n}: Trace red, Fill green (filled): the spectrum shows them; read back") as s:
+                    if not int(keep["spectrum_show"] or 0):
+                        # Display > Spectrum off (the X6100's classic screen had the waterfall alone, 12-04): on for
+                        # the colours, put back after; the screen builds again for it
+                        _call(r, "/api/display", {"name": "spectrum_show", "val": 1})
+                        time.sleep(4.0)
                     b0 = oa.shot(o, r, "spectrum as found")
                     _call(r, "/api/display", {"name": "spectrum_filled", "val": 1})
                     _call(r, "/api/display", {"name": "spectrum_line_color", "val": 0xFF0000})
@@ -3319,8 +3326,10 @@ def _flights_get(r, path):
     answers 502 'next try in N s' inside it: asked again once its sooner turn comes (web-flights-page's centre ask, 2 s
     after the radio's own, got 'airplanes.live: next try in 26 s; adsb.lol: next try in 56 s', 2026-12-04)"""
     st, d = _web(r, path, timeout=60)
-    waits = [int(w) for w in re.findall(r"next try in (\d+) s", _msg(d))] if st == 502 else []
-    if waits and min(waits) <= 70:
+    for _ in range(3):      # the radio's own Flights polls take the turn too (adsb.lol 'next try in 27 s' again after
+        waits = [int(w) for w in re.findall(r"next try in (\d+) s", _msg(d))] if st == 502 else []    # the wait)
+        if not waits or min(waits) > 70:
+            break
         time.sleep(min(waits) + 2)
         st, d = _web(r, path, timeout=60)
     if st != 200:
