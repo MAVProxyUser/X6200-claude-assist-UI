@@ -2374,17 +2374,21 @@ def send(pk, secs):
         ahead = sent / 44100 - (time.time() - start)
         if ahead > 0.1:
             read(ahead - 0.05)
+# every tone made before the key: made between the segments (0.4 s each in Python on the radio) they left gaps of
+# carrier alone, the transmission 7.8 s for 5.3 s of audio and the judge's 1 s windows off the tones (12-04)
+segs = [(hz, amp, packets(hz, amp)) for hz, amp in ((100, 3000), (1000, 3000), (2000, 3000), (5000, 3000),
+                                                    (2500, 32000))] if mode == 'shape' else []
+pk = packets(1000, 3000)
 read(1.0)
 s.send(b't 146520000 10 0\n')
 read(0.3)
 if mode == 'shape':
-    for hz, amp in ((100, 3000), (1000, 3000), (2000, 3000), (5000, 3000), (2500, 32000)):
+    for hz, amp, tone in segs:
         print('seg %.2f %d %d' % (time.time() - t0, hz, amp), flush=True)
-        send(packets(hz, amp), 1.0)
+        send(tone, 1.0)
     print('gone %.2f' % (time.time() - t0), flush=True)
     s.close()
 else:
-    pk = packets(1000, 3000)
     send(pk, 190)
     s.send(b't 0\n')
     read(1.0)
