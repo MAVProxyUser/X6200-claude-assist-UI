@@ -2747,6 +2747,7 @@ def t_df_tune_ui(o):
                         page.click("#tgadd")
                         _until(f"{n}: the target watched too", lambda: tgt in [t.get("hz") for t in
                                                                                nw._df_cfg(r).get("tg", [])] or None, 6)
+                        page.locator("#spec").scroll_into_view_if_needed()     # the target rows' typing scrolled
                         box = page.locator("#spec").bounding_box()
                         page.keyboard.down("Shift")
                         page.mouse.click(box["x"] + box["width"] * 0.7, box["y"] + box["height"] / 2)
