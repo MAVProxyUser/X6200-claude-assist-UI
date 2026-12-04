@@ -7997,8 +7997,11 @@ On the main screen. Where: Settings > Display > MAIN SCREEN.
 
 - Cluster spots: a short cyan line at each spot frequency at the top of the
   waterfall (across the band plan strip), with the callsign under it, in two
-  staggered rows on a dark see-through background. Alert calls are pink. The
-  waterfall does not move.
+  staggered rows on a dark see-through background. Alert calls are pink; in a
+  theme where an alert has no colour of its own (the Sentry's amber, the 1-bit
+  ones) the alert's call is inverted, dark on a ground of the spots' colour (up
+  to v0.3.12.49 the Sentry's amber drew it as any other spot). The waterfall
+  does not move.
 - Cluster column: a box at the right of the waterfall (80 % opaque) with the
   spots (kHz, callsign, mode, age) around the VFO marker row, coloured by
   age: green under 2 minutes, yellow under 10, amber under 30, grey older.

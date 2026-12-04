@@ -112,10 +112,16 @@ static int place(int n, lv_coord_t x, int32_t hz, const char *text, uint32_t col
     lv_label_set_text(m->label, text);
     lv_obj_set_pos(m->label, lx, tag_y0 + row * ROW_H);
     lv_obj_set_style_text_color(m->label, lv_color_hex(color), 0);
-    if (theme_shape.mono) {     /* 1bit: an alert call inverted, not in its own colour */
+    /* An alert call inverted where the theme gives it no colour of its own: 1bit, and the Sentry's amber (its alert
+     * and spot colours alike: an alert looked like any other spot) */
+    bool inv = inverted && (theme_shape.mono || theme_hex(TC_alert) == SPOT_COLOR);
+    if (theme_shape.mono) {
         lv_obj_set_style_bg_color(m->label, TC(text), 0);
-        lv_obj_set_style_bg_opa(m->label, inverted ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    } else if (inv) {
+        lv_obj_set_style_bg_color(m->label, lv_color_hex(color), 0);
+        lv_obj_set_style_text_color(m->label, TC(bg), 0);
     }
+    lv_obj_set_style_bg_opa(m->label, inv ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
     lv_obj_clear_flag(m->label, LV_OBJ_FLAG_HIDDEN);
 
     shown_hz[n - 1] = hz;
