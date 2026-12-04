@@ -2395,7 +2395,11 @@ static void app_apply(void *arg) {
             main_screen_start_app((press_action_t)a->arg);
             break;
         case A_APP_CLOSE:
-            /* a window, or RTTY: the one app that is the main screen's panel, no window (screen_main.c) */
+            /* a window, or RTTY: the one app that is the main screen's panel, no window (screen_main.c). The Sentry
+             * itself, the home screen, closed to the main screen as its CLASSIC RADIO does: closed, the home rule
+             * opened it again and the second close of close_apps() took it or not by timing (the X6200 kept the
+             * Sentry, the X6100 went to the main screen: orch remote3-panel-open, 12-04) */
+            if (dialog_type_is_run(dialog_sentry)) main_screen_home_pause(true);
             if (dialog_is_run() || rtty_get_state() != RTTY_OFF) main_screen_close_app();
             break;
         case A_SENTRY:

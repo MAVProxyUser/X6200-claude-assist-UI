@@ -11264,7 +11264,8 @@ Sentry's page (`"A"` to `"G"`, `"S"` for SCAN CFG, `""` when it is not
 open). `apps` is answered `apps [[ACTION,"Name"],...]`, the apps this radio
 has; `open ACTION` opens one of them, `open sentry L` the Sentry on its page
 L (`H` AIRSPACE, `I` the direction finder) and `close` closes the app open,
-the RTTY panel too (operate and control; never the SWR scan, WSPR or the first-start guide,
+the RTTY panel too; on the Sentry it goes to the main screen, as F SYSTEM's CLASSIC RADIO does (up to v0.3.12.49 the
+Sentry, your home screen, sometimes came straight back) (operate and control; never the SWR scan, WSPR or the first-start guide,
 `err open ACTION`): what the two-radio suite (tools/bench/suite.py)
 photographs every screen with. The WeFax app's state comes as `wefax {...}` (open,
 auto, fax: a chart coming in, tx and txp, gen: a new picture, rows kept,
