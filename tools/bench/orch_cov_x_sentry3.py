@@ -1278,9 +1278,10 @@ def t_x6100_page_turn(o):
 
 _N = r"[0-9OISBLG@AÉ]"           # a digit as the pixel font's OCR gives it (its zero slashed: 8, 9, 4, @, G, A, O, É,
                                 # L: the X6100's v0.3 read 'VÉ.3' at scale 5 and 4, 'VL.3' at 6, 12-04)
-_VER_RE = re.compile(rf"V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,3}}[.,]{_N}{{1,3}})\s+([0-9A-F@OISBLG]{{6,9}})")
+_VER_RE = re.compile(rf"V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,3}}[.,]{_N}{{1,3}})\s+([0-9A-F@OISBLGÉT?]{{6,9}})")
+# (the commit's É, T and ?: d08a8a7 read 'DÉSABA?', 12-04)
 _BASE_RE = re.compile(rf"BASE\s+V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,2}})")
-_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B06", "6": "68", "9": "9G0", "4": "40A", "7": "71",
+_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B06S", "6": "68", "9": "9G0", "4": "40A", "7": "71T?",
          ".": ".,"}
 TITLE_READS = ((3, False), (4, False), (5, False), (4, True))   # the title's scales (stretched or not): the X6200's
                                 # 'base v1.0.8' read 1.4.6 at 5 and 1.4.5 at 4 stretched, right at 3 and 4 (12-04)
