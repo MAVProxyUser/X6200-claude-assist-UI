@@ -1353,6 +1353,24 @@ def t_field_spot_post(o):
         o.roles = {H.A: "RX", H.B: "RX"}
 
 
+BAND_COLUMN_BOX = (12, 88, 90, 364)     # the Bands tile's BAND column: 160m ... 10m
+BAND_LABELS = ("160M", "80M", "60M", "40M", "30M", "20M", "17M", "15M", "12M", "10M")
+
+
+def _band_column(p):
+    """The band labels read in the Bands tile's own column, the font's look-alikes taken (the X6100's '168M', '44M'
+    for 160m and 40m, 12-04), each read row standing for one label"""
+    rows = [re.sub(r"[^A-Z0-9]", "", x.upper()) for x in oa.ocr(p, box=BAND_COLUMN_BOX, psm=11, stretch=True)
+            .splitlines()]
+    found = set()
+    for row in rows:
+        for lab in BAND_LABELS:
+            if lab not in found and len(row) == len(lab) and oa.ocr_alike(row, lab):
+                found.add(lab)
+                break
+    return {lab[:-1] for lab in found}
+
+
 def t_field_bands_rbn(o):
     """Field Ops' Bands tile on both, open 60 s: its rows read per band spot counts and an activity word (HIGH, GOOD,
     FAIR, POOR); while it is open the radio holds a connection to the RBN's telnet (port 7000), none 10 s after Back"""
@@ -1371,7 +1389,8 @@ def t_field_bands_rbn(o):
                     p = oa.shot(o, r, "field bands")
                     txt = (oa.ocr(p, psm=6, stretch=True) + "\n" + oa.ocr(p, psm=11)).upper()
                     words = sorted(set(re.findall(r"\b(HIGH|GOOD|FAIR|POOR)\b", txt)))
-                    bands = sorted(set(re.findall(r"\b(160|80|60|40|30|20|17|15|12|10|6)\s?M\b", txt)))
+                    bands = sorted(set(re.findall(r"\b(160|80|60|40|30|20|17|15|12|10|6)\s?M\b", txt)) |
+                                   _band_column(p))
                     conn = rbn(r)
                     res[n] = {"activity": words, "bands": bands, "rbn": conn}
                     if not words or len(bands) < 4 or conn in ("", "0"):
