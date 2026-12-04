@@ -1036,8 +1036,9 @@ def _watching(o, r, n):
     seen, found = [], None
     for k in range(70):
         f = oa.focus(r)
-        txt = str(f.get("text") or "")
-        seen.append(txt[:40])
+        # a switch's or a slider's row has no text: focus? names it in "row" (its label, 11-29)
+        txt = " ".join(str(f.get(k) or "") for k in ("row", "text")).strip()
+        seen.append(f"{f.get('kind')}:{txt[:40]}")
         if re.search(r"BROWSER REMOTE|remote, port|viewer", txt, re.I) or me in txt:
             found = txt
             break
