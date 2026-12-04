@@ -54,6 +54,7 @@ FIELD_ACTION = 118                  # ACTION_APP_FIELD
 BANDS_ACTION = 119                  # ACTION_APP_BANDS
 SETTINGS_ACTION = 104               # ACTION_APP_SETTINGS
 TEST_THEME = "QBenchTheme"          # the test's own theme file's name: /mnt/themes/QBenchTheme.json
+SCALE_STRIP = (0, 120, 800, 148)    # the classic screen's frequency scale, on the theme's own background ("bg")
 
 
 # ---- small helpers ----
@@ -1959,10 +1960,15 @@ def t_theme_files(o):
                     p1 = oa.shot(o, r, TEST_THEME)
                     def mag(a, b, c):
                         return a > 180 and c > 180 and b < 90
+                    # "bg" is the screen's own background: the frequency scale's strip and the gaps between the
+                    # boxes (the boxes and the waterfall keep their colours): 9 % of the screen, the strip nearly all
+                    # (12-04: the whole screen's 15 % wanted failed a right theme)
                     out["magenta"] = (round(_share(p0, (0, 0, 800, 428), mag), 3),
                                       round(_share(p1, (0, 0, 800, 428), mag), 3))
-                    if out["magenta"][1] < 0.15 or out["magenta"][1] < out["magenta"][0] + 0.1:
-                        raise Refused(f"{n}: {TEST_THEME}: magenta share {out['magenta']}")
+                    out["strip"] = (round(_share(p0, SCALE_STRIP, mag), 3), round(_share(p1, SCALE_STRIP, mag), 3))
+                    if out["strip"][1] < 0.6 or out["strip"][0] > 0.05 or out["magenta"][1] < out["magenta"][0] + 0.05:
+                        raise Refused(f"{n}: {TEST_THEME}: magenta share {out['magenta']}, in the scale's strip "
+                                      f"{out['strip']}")
                     s.confirm(f"magenta {out['magenta']}")
                 with o.step(f"{n}: themes/Codec copied: offered, chosen, renders") as s:
                     if not had_codec:
