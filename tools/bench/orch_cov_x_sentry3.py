@@ -1281,8 +1281,28 @@ _N = r"[0-9OISBLG@AÉ]"           # a digit as the pixel font's OCR gives it (it
 _VER_RE = re.compile(rf"V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,3}}[.,]{_N}{{1,3}})\s+([0-9A-F@OISBLGÉT?]{{6,9}})")
 # (the commit's É, T and ?: d08a8a7 read 'DÉSABA?', 12-04)
 _BASE_RE = re.compile(rf"BASE\s+V\s?({_N}{{1,2}}[.,]{_N}{{1,2}}[.,]{_N}{{1,2}})")
-_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B06S", "6": "68", "9": "9G0", "4": "40A", "7": "71T?",
-         ".": ".,"}
+_LIKE = {"0": "0O@89A4GÉL", "1": "1IL7", "5": "5S", "8": "8B06SGD", "6": "68", "9": "9G0", "4": "40A", "7": "71T?",
+         ".": ".,", "A": "A4@", "D": "D0O", "B": "B8", "E": "EF", "F": "FE", "C": "CG("}
+# (8 read G or D in the commit d08a8a7: the X6100's 'D@GADA?', half its reads 'DÉSADA?', 12-04)
+
+
+def _gui_commit(r):
+    """The commit the radio's GUI is built from, as its title shows it (GIT_COMMIT, cmake/git_commit.cmake: 7 hex
+    digits, '+' when built from a tree with changes), found in the running binary: the literal that is a commit here"""
+    out = oa.ssh(r, "python3 -c \"import re; b=open('/usr/sbin/x6100_gui','rb').read(); print(' '.join(sorted({m.decode() "
+                    "for m in re.findall(rb'\\x00([0-9a-f]{7})\\+?\\x00', b)})))\"; true")
+    for c in out.split():
+        if c.isalnum() and subprocess.run(["git", "cat-file", "-e", f"{c}^{{commit}}"], capture_output=True,
+                                          cwd=os.path.dirname(os.path.abspath(__file__))).returncode == 0:
+            return c
+    return None
+
+
+def _commit_like(got, want):
+    """A title's commit read against the GUI's: alike, its '+' (a build with changes) read as one more character"""
+    return _like(got[:len(want)], want) and len(got or "") - len(want) in (0, 1)
+
+
 TITLE_READS = ((3, False), (4, False), (5, False), (4, True))   # the title's scales (stretched or not): the X6200's
                                 # 'base v1.0.8' read 1.4.6 at 5 and 1.4.5 at 4 stretched, right at 3 and 4 (12-04)
 
@@ -1339,12 +1359,22 @@ def t_titles_version(o):
                         raise Refused(f"{n}: page {pg}'s base v{got[2]} (the start trace's {want_base})")
                 commits[n] = [v[1] for v in out.values()]
                 s.confirm(str(out))
-        with o.step("one commit, on the pages of both (read alike on most of them)") as s:
-            top = {n: collections.Counter(v).most_common(1)[0] for n, v in commits.items()}
-            if any(k < len(commits[n]) / 2 for n, (_, k) in top.items()) or \
-                    not _like(top[H.A][0], top[H.B][0]):
-                raise Refused(f"the titles' commits: {commits}")
-            s.confirm(top[H.B][0])
+        with o.step("one commit, on the pages of both: the one in each radio's GUI (read so on most pages)") as s:
+            truth = {n: _gui_commit(r) for n, r in _both(o)}
+            res["gui_commit"] = truth
+            if truth[H.A] and truth[H.B]:
+                if truth[H.A] != truth[H.B]:
+                    raise Refused(f"the radios run different builds: {truth}")
+                alike = {n: sum(_commit_like(c, truth[n]) for c in v) for n, v in commits.items()}
+                if any(k < len(commits[n]) / 2 for n, k in alike.items()):
+                    raise Refused(f"the titles' commits {commits}, the GUI's {truth} (read alike on {alike})")
+                s.confirm(f"{truth[H.B]}: alike on {alike}")
+            else:       # a build not from a commit here: the reads against each other
+                top = {n: collections.Counter(v).most_common(1)[0] for n, v in commits.items()}
+                if any(k < len(commits[n]) / 2 for n, (_, k) in top.items()) or \
+                        not _like(top[H.A][0], top[H.B][0]):
+                    raise Refused(f"the titles' commits: {commits} (the GUI's commit not found: {truth})")
+                s.confirm(top[H.B][0])
         with o.step("Settings > Info's Baseband reads the base the titles give") as s:
             for n, r in _both(o):
                 r.take_control()
