@@ -2748,12 +2748,28 @@ def t_df_tune_ui(o):
                         _until(f"{n}: the target watched too", lambda: tgt in [t.get("hz") for t in
                                                                                nw._df_cfg(r).get("tg", [])] or None, 6)
                         page.locator("#spec").scroll_into_view_if_needed()     # the target rows' typing scrolled
-                        box = page.locator("#spec").bounding_box()
-                        page.keyboard.down("Shift")
-                        page.mouse.click(box["x"] + box["width"] * 0.7, box["y"] + box["height"] / 2)
-                        page.keyboard.up("Shift")
-                        _until(f"{n}: a third by a shift-click", lambda: all(t.get("hz") for t in
-                                                                             nw._df_cfg(r).get("tg", [])[:3]) or None, 6)
+                        # the page's own copy first: a shift-click takes the first slot free IN THE PAGE (freeTg on
+                        # its last poll) and needs its spectrum frame (D.sp); the X6200's missed it once (12-04)
+                        try:
+                            for i in range(2):      # a poll without a frame drops a click; a second one is harmless
+                                _wait_page(page, "the page's watched target and spectrum",
+                                           "typeof D !== 'undefined' && D && D.sp && freeTg() === 2", 8)
+                                box = page.locator("#spec").bounding_box()
+                                page.keyboard.down("Shift")
+                                page.mouse.click(box["x"] + box["width"] * 0.7, box["y"] + box["height"] / 2)
+                                page.keyboard.up("Shift")
+                                try:
+                                    _until(f"{n}: a third by a shift-click", lambda: all(
+                                        t.get("hz") for t in nw._df_cfg(r).get("tg", [])[:3]) or None, 5)
+                                    break
+                                except Refused:
+                                    if i:
+                                        raise
+                                    out["shift_click_again"] = True
+                        except Refused as e:
+                            said = page.evaluate("document.getElementById('status').textContent")
+                            tgs = page.evaluate("JSON.stringify(D.cfg.tg)")
+                            raise Refused(f"{e}; the page said {said!r}, its targets {tgs}") from None
                         hz = [t.get("hz") for t in nw._df_cfg(r).get("tg", [])]
                         time.sleep(1.5)
                         rd = nw._page_i_read(o, r, "page I other targets from the page")
