@@ -7,6 +7,7 @@ ends with both radios on the Sentry's page A (home_both).
 
 SPDX-License-Identifier: LGPL-2.1-or-later
 """
+import collections
 import os
 import re
 import time
@@ -239,20 +240,42 @@ DIGITS = str.maketrans({"O": "0", "o": "0", "D": "0", "Q": "0", "I": "1", "l": "
                         "Z": "2", "G": "6"})
 
 
+CODE_READS = (((100, 265, 700, 350), 6, 2, False), ((180, 280, 620, 335), 7, 4, False),
+              ((180, 280, 620, 335), 7, 3, False), ((180, 280, 620, 335), 6, 3, False),
+              ((360, 20, 440, 460), 7, 3, True))      # the last: drawn standing on page G
+
+
+def code_in_picture(p):
+    """The six-digit pairing code in a picture ('Pair code: 061346 (2 min)' in its box over the middle), by a vote of
+    several reads, or None. The font's slashed 0 is read as 8, 4 or 6, or split in two ('326022' read '3268022' and
+    '3264022', 12-04): a seven-digit read gives its 8/4/6 before a 0 folded into that 0, and the winner needs two
+    votes and more than any other (one read 922628 as 222028 the same each time, 11-27)"""
+    votes = collections.Counter()
+    for box, psm, scale, up in CODE_READS:
+        txt = oa.ocr(p, box=box, psm=psm, scale=scale, upright=up)
+        for m in re.finditer(r"code\W*([0-9OoDQIl|SBZG]{6,7})(?![0-9])", txt, re.I):
+            d = m.group(1).translate(DIGITS)
+            if not d.isdigit():
+                continue
+            if len(d) == 6:
+                votes[d] += 1
+            else:
+                folds = {d[:i] + d[i + 1:] for i in range(6) if d[i] in "846" and d[i + 1] == "0"}
+                for f in folds:
+                    votes[f] += 1.0 / len(folds)
+    top = votes.most_common(2)
+    if not top or top[0][1] < 2 or (len(top) > 1 and top[1][1] >= top[0][1]):
+        return None
+    return top[0][0]
+
+
 def _code_on_screen(o, r, label):
-    """The six-digit pairing code read off r's screen ('Pair code: 061346 (2 min)' in its box over the middle), the
-    same in two pictures running, or None: a wrong code tried burns it (and three double the wait)"""
+    """The six-digit pairing code read off r's screen (code_in_picture), the same in two pictures running, or None: a
+    wrong code tried burns it (and three double the wait)"""
     reads = []
     for k in range(5):
         p = oa.shot(o, r, f"{label} {k + 1}")
-        got = set()
-        # two ways that read it right (one read 922628 as 222028 the same both times, 11-27): both must agree
-        for box, psm, scale, up in (((100, 265, 700, 350), 6, 2, False), ((180, 280, 620, 335), 7, 4, False),
-                                    ((360, 20, 440, 460), 7, 3, True)):     # drawn standing on page G
-            txt = oa.ocr(p, box=box, psm=psm, scale=scale, upright=up)
-            for m in re.finditer(r"code\W*([0-9OoDQIl|SBZG]{6})\b", txt, re.I):
-                got.add(m.group(1).translate(DIGITS))
-        reads.append(next(iter(got)) if len(got) == 1 and next(iter(got)).isdigit() else None)
+        reads.append(code_in_picture(p))
         if len(reads) >= 2 and reads[-1] and reads[-1] == reads[-2]:
             return reads[-1]
         time.sleep(0.6)
@@ -627,12 +650,14 @@ def t_train_oob(o):
 # ---- B's SDR: its demodulation by band, its VFO's channels (sentry-b-mode-by-band, sentry-b-vfo-channel) ----
 
 B_BANDS = [(98100000, "WFM", 100000), (121500000, "AM", 25000), (146525000, "NFM", 12500)]   # on each band's grid
+B_OFF_GRID = 146520000      # the US 2 m calling frequency: between B's 12.5 kHz steps
 
 
 def t_sentry_b(o):
     """On each radio with an SDR on HOST, page B: B's channel on 98.1 (FM broadcast), 121.5 (the airband) and 146.525
     MHz: WFM, AM and NFM as the band says (bmode); one VFO click moves B's channel 100 kHz, 25 kHz and 12.5 kHz there;
-    B's channel put back as found"""
+    146.520 (between the 12.5 kHz steps) kept as given, a click from it to 146.525 up and 146.5125 down; B's channel
+    put back as found"""
     res = {}
     try:
         for n, r in _both(o):
@@ -655,6 +680,19 @@ def t_sentry_b(o):
                         out[hz] = (r.state.get("bmode"), moved)
                         if abs(moved) != step:
                             raise Refused(f"{n}: a VFO click on {hz / 1e6:.3f} moved B {moved} Hz, not {step}")
+                    # a channel between B's 12.5 kHz steps (146.520, the US 2 m calling frequency): kept as given;
+                    # the first click to the next step that way (up 146.525, down 146.5125)
+                    for click, want in ((1, 146525000), (-1, 146512500)):
+                        r.send(f"set bch {B_OFF_GRID}")
+                        r.wait(f"B on {B_OFF_GRID} as given", lambda: int(r.state.get("bhz") or 0) == B_OFF_GRID, 8)
+                        r.take_control()
+                        r.send(f"knob main {click}")
+                        r.wait("B's channel moved", lambda: int(r.state.get("bhz") or 0) != B_OFF_GRID, 4)
+                        got = int(r.state.get("bhz") or 0)
+                        out[f"146.520 {click:+d}"] = got
+                        if got != want:
+                            raise Refused(f"{n}: a VFO click {click:+d} on 146.520 took B to {got / 1e6:.4f}, not "
+                                          f"{want / 1e6:.4f}")
                 finally:
                     if bhz0:
                         r.send(f"set bch {bhz0}")
@@ -1055,7 +1093,7 @@ COVERS = {
     "tci-card": (["tci-card-client"], []),
     "tci-ask-flow": (["tci-ask-one-question", "tci-cw-ask-first-text"], ["tci-ask-always", "tci-browser-key-no-ask"]),
     "sentry-rds": (["sentry-b-rds", "sentry-title-usb-tags", "scancfg-b-gain-squelch"], []),
-    "sentry-b-sdr": (["sentry-b-mode-by-band", "sentry-b-vfo-channel"], []),
+    "sentry-b-sdr": (["sentry-b-mode-by-band", "sentry-b-vfo-channel", "sentry-b-channel-exact"], []),
     "g-vol-popup": (["g-vol-popup"], []),
     "control-rules": (["control-stop-needs-none", "control-injected-keys-keep"], []),
     "xvtr-limit": (["transverter-limit-caps-pwr", "transverter-waterfall-band"], []),
@@ -1079,8 +1117,8 @@ def tests(Test, A, B):
         Test("remote-pairing", "X6100", "a new browser's pair?: a code on the screen, a second paused, a viewer's "
              "mirror stopped meanwhile; paired as an operator with TX; its token a session again; unpaired after",
              t_pairing, 40),
-        Test("sentry-b-sdr", "both RX", "B's SDR on 98.1, 121.5 and 146.52 MHz: WFM, AM, NFM; a VFO click 100, 25 and "
-             "12.5 kHz", t_sentry_b, 50),
+        Test("sentry-b-sdr", "both RX", "B's SDR on 98.1, 121.5 and 146.525 MHz: WFM, AM, NFM; a VFO click 100, 25 and "
+             "12.5 kHz; 146.520 kept as given, a click to 146.525 / 146.5125", t_sentry_b, 60),
         Test("g-vol-popup", "both", "page G: a VOL click draws the pop-up, gone 3.5 s later", t_g_vol_popup, 30),
         Test("tci-card", "both", "Settings > General's TCI SERVER card names a connected client, then says no client",
              t_tci_card, 60),

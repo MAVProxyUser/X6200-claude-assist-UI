@@ -1161,13 +1161,7 @@ def _code_read(o, r, label):
                 if o.st.cur is not None:
                     o.st.tests[o.st.cur]["shots"].append({"t": time.time(), "label": f"{label} {k + 1}",
                                                           "paths": {r.name: p}})
-        got = set()
-        for box, psm, scale, up in (((100, 265, 700, 350), 6, 2, False), ((180, 280, 620, 335), 7, 4, False),
-                                    ((360, 20, 440, 460), 7, 3, True)):
-            txt = oa.ocr(p, box=box, psm=psm, scale=scale, upright=up)
-            for m in re.finditer(r"code\W*([0-9OoDQIl|SBZG]{6})\b", txt, re.I):
-                got.add(m.group(1).translate(ocr_.DIGITS))
-        reads.append(next(iter(got)) if len(got) == 1 and next(iter(got)).isdigit() else None)
+        reads.append(ocr_.code_in_picture(p))
         if len(reads) >= 2 and reads[-1] and reads[-1] == reads[-2]:
             return reads[-1]
         time.sleep(0.6)
