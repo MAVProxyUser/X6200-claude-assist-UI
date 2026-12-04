@@ -468,16 +468,18 @@ def t_settings_alike(o):
     tz0 = oa.ssh(A_, "cat /mnt/tz.conf 2>/dev/null; true").strip()
     v0, row0 = None, _row(A_, ALIGN_PROBE)
     bad = []
+    aligned = None                      # align's undo file while its undo has not run
     try:
         with o.step("both radios' look-and-behaviour rows and the filter edges: the same") as s:
             d0 = _settings_diff(o)
             res["diff"] = [{"name": k, H.A: a, H.B: b} for k, a, b in d0]
             with open(os.path.join(_oc().run_dir(o), "look3_settings_diff.json"), "w") as f:
                 json.dump(res["diff"], f, indent=1)
-            if d0:
-                bad.append(f"{len(d0)} look/behaviour settings differ: " +
-                           ", ".join(f"{k}={a}/{b}" for k, a, b in d0[:12]))
-            s.confirm(f"{len(d0)} differ (look3_settings_diff.json)")
+            # recorded, not judged: each radio keeps its owner's own choices until an align (the X6100's icon menus,
+            # its ADS-B range: 16 differed on 12-04, and the test called it a fault); align and its undo are judged
+            # against this list below
+            s.confirm(f"{len(d0)} differ (look3_settings_diff.json): " +
+                      ", ".join(f"{k}={a}/{b}" for k, a, b in d0[:8]))
         with o.step(f"{H.A}: {ALIGN_PROBE} set the other way: the diff names it") as s:
             v0 = str(oa.cfg(A_, ALIGN_PROBE))
             v1 = "0" if v0 == "1" else "1"
@@ -489,6 +491,7 @@ def t_settings_alike(o):
             s.confirm(f"{ALIGN_PROBE} {v0} -> {v1}: in the diff")
         with o.step(f"suite.py align {H.B} {H.A}: the two alike, its undo file holds {ALIGN_PROBE}") as s:
             undo = _align(o, H.B, H.A)
+            aligned = undo
             rows = json.load(open(undo))
             res["undo"] = {"file": undo, "rows": len(rows)}
             mine = [x for x in rows if x.get("name") == ALIGN_PROBE]
@@ -504,15 +507,26 @@ def t_settings_alike(o):
             s.confirm(f"alike; undo {os.path.basename(undo)} with {len(rows)} rows")
         with o.step(f"suite.py align --undo: {H.A}'s {ALIGN_PROBE} {v1} back, the diff names it again") as s:
             _align(o, H.B, H.A, undo=undo)
+            aligned = None
             got = str(oa.cfg(A_, ALIGN_PROBE))
             d3 = {k for k, _, _ in _settings_diff(o)}
             res["after_undo"] = sorted(d3)
             if got != v1 or ALIGN_PROBE not in d3:
                 raise Refused(f"after the undo {ALIGN_PROBE} reads {got} ({v1} wanted), the diff {sorted(d3)[:8]}")
+            # the X6100's own settings all back: the differences of the start, and the probe's
+            want = {k for k, _, _ in d0} | {ALIGN_PROBE}
+            if d3 != want:
+                raise Refused(f"after the undo the differences are not those of the start: "
+                              f"{sorted(d3 - want)[:8]} new, {sorted(want - d3)[:8]} gone")
             s.confirm(f"{ALIGN_PROBE} {got}, in the diff again")
     except CATCH as e:
         bad.append(str(e))
     finally:
+        if aligned:                     # aligned and not undone (a step failed between): the X6100's own settings back
+            try:
+                _align(o, H.B, H.A, undo=aligned)
+            except CATCH as e:
+                bad.append(f"{H.A}: align's undo not run after a failed step ({aligned}): {e}")
         try:
             if v0 is not None and str(oa.cfg(A_, ALIGN_PROBE)) != v0:
                 bench.cfg_set(A_, ALIGN_PROBE, v0)
