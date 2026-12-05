@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <complex>
@@ -56,6 +57,15 @@ struct ModeI;
 
 template <typename Mode>
 class DecodeMode;
+
+// x6100 patch: the decode thread's cancel flag (legacy_decode's), read between
+// submodes, passes and candidates so a closing app does not wait out a decode.
+thread_local std::atomic<bool> const* t_cancel = nullptr;
+
+inline bool cancelled()
+{
+    return t_cancel && t_cancel->load(std::memory_order_relaxed);
+}
 }  // namespace
 
 // A C++ conversion of the Fortran JS8 encoding and decoder function.
@@ -2430,7 +2440,7 @@ namespace
 
             Decode::Map decodes;
 
-            for (int ipass = 1; ipass <= 3; ++ipass)
+            for (int ipass = 1; ipass <= 3 && !cancelled(); ++ipass)
             {
                 // Determine if there's anything worth considering in the signal.
                 // If not, then we can just bail completely; more passes will not
@@ -2467,6 +2477,8 @@ namespace
 
                 for (auto [f1, xdt, sync] : candidates)
                 {
+                    if (cancelled()) break;
+
                     float xsnr        =  0.0f;
                     int   nharderrors = -1;
 
@@ -2533,8 +2545,15 @@ namespace
 }
 
 std::size_t legacy_decode(DecodeState const& state,
-                          std::function<void(events::Variant const&)> emit_fn)
+                          std::function<void(events::Variant const&)> emit_fn,
+                          std::atomic<bool> const* cancel)
 {
+    struct CancelScope
+    {
+        explicit CancelScope(std::atomic<bool> const* c) { t_cancel = c; }
+        ~CancelScope() { t_cancel = nullptr; }
+    } const cancel_scope(cancel);
+
     // Decoder instances are heavy (FFT plans and full-period buffers), so
     // each one is built on first use by the thread that decodes it. A host
     // that only ever decodes Normal never pays for the other four.
@@ -2574,11 +2593,11 @@ std::size_t legacy_decode(DecodeState const& state,
 #endif
 
     // Same order as the desktop multi-decoder: fastest submodes first.
-    if (set & (1 << 4)) sum += run(decI, state.params.kposI, state.params.kszI, emit);
-    if (set & (1 << 3)) sum += run(decE, state.params.kposE, state.params.kszE, emit);
-    if (set & (1 << 2)) sum += run(decC, state.params.kposC, state.params.kszC, emit);
-    if (set & (1 << 1)) sum += run(decB, state.params.kposB, state.params.kszB, emit);
-    if (set & (1 << 0)) sum += run(decA, state.params.kposA, state.params.kszA, emit);
+    if (set & (1 << 4) && !cancelled()) sum += run(decI, state.params.kposI, state.params.kszI, emit);
+    if (set & (1 << 3) && !cancelled()) sum += run(decE, state.params.kposE, state.params.kszE, emit);
+    if (set & (1 << 2) && !cancelled()) sum += run(decC, state.params.kposC, state.params.kszC, emit);
+    if (set & (1 << 1) && !cancelled()) sum += run(decB, state.params.kposB, state.params.kszB, emit);
+    if (set & (1 << 0) && !cancelled()) sum += run(decA, state.params.kposA, state.params.kszA, emit);
 
 #ifdef __ANDROID__
     __android_log_print(ANDROID_LOG_INFO, "JS8Decoder",

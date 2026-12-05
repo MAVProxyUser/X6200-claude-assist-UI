@@ -1078,6 +1078,7 @@ public:
     std::condition_variable decode_cv_;
     std::deque<DecodeState> decode_queue_;
     bool decode_stop_{false};
+    std::atomic<bool> decode_cancel_{false};  // x6100 patch: ends a decode under way (legacy_decode's cancel)
     std::atomic<bool> decode_pending_{false};
 
     std::thread spectrum_thread_;
@@ -1143,6 +1144,7 @@ public:
         decode_queue_.clear();
         decode_pending_.store(false);
       }
+      decode_cancel_.store(true);  // a decode under way ends at its next candidate, not seconds later
       decode_cv_.notify_one();
       if (decode_thread_.joinable()) decode_thread_.join();
     }
@@ -1251,7 +1253,7 @@ public:
             return;
           }
           emit_event(ev);
-        });
+        }, &decode_cancel_);
         {
           std::lock_guard<std::mutex> lock(decode_mutex_);
           decode_pending_.store(!decode_queue_.empty());
