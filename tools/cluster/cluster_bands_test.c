@@ -6,15 +6,20 @@
  *  Files of before (filter_bands=40,20,6, alerts on 20,17) read as they were; 2 m and 70 cm saved as 2 and 70, the
  *  numbers the web configurator writes too. The country list is not read: the spotters filter is not tested here.
  *  The call of the spot the dial is on, for the quick QSO log (#245). A CB call logs in to no cluster, unless a login
- *  is set by hand (#286).
+ *  is set by hand (#286). A node that ends the login: its reason on the status line (12-05), an invalid call the long
+ *  wait like the other refusals.
  */
 
 #include "cluster/client.h"
 #include "cluster/spots.h"
 #include "field/flog.h"
 
+#include <netinet/in.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #define LEN(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
@@ -341,6 +346,99 @@ static void login_of_cb_call(void) {
     check(!strcmp(login, "26AT101-1"), "a CB call with a login set by hand: that login");
 }
 
+/* A fake node on 127.0.0.1: "login: ", the call read, then its words and the line closed. The client's state
+ * after it, within 5 s; "" when the call never came */
+static int node_listen(int *port) {
+    struct sockaddr_in a = {0};
+    socklen_t          n = sizeof(a);
+    int                fd = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+
+    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    a.sin_family      = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(fd, 1) != 0 ||
+        getsockname(fd, (struct sockaddr *)&a, &n) != 0) {
+        close(fd);
+        return -1;
+    }
+    *port = ntohs(a.sin_port);
+    return fd;
+}
+
+static bool node_session(int lfd, const char *says, char *call, size_t size) {
+    struct pollfd p = {lfd, POLLIN, 0};
+    char          buf[64];
+    size_t        got = 0;
+
+    call[0] = '\0';
+    if (poll(&p, 1, 8000) != 1) return false;
+    int fd = accept(lfd, NULL, NULL);
+    if (fd < 0) return false;
+    if (write(fd, "login: ", 7) != 7) {
+        close(fd);
+        return false;
+    }
+    p.fd = fd;
+    while (got + 1 < sizeof(buf) && !memchr(buf, '\n', got) && poll(&p, 1, 8000) == 1) {
+        ssize_t r = read(fd, buf + got, sizeof(buf) - 1 - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    buf[got] = '\0';
+    buf[strcspn(buf, "\r\n")] = '\0';
+    snprintf(call, size, "%s", buf);
+    if (says[0] && write(fd, says, strlen(says)) < 0) {
+        close(fd);
+        return false;
+    }
+    usleep(200000);
+    close(fd);
+    return true;
+}
+
+static void node_state(cluster_state_t want, const char *detail, char *got, size_t size) {
+    for (int i = 0; i < 50; i++) {
+        if (cluster_client_state(got, size) == want && !strcmp(got, detail)) return;
+        usleep(100000);
+    }
+}
+
+static void node_ends_the_login(void) {
+    int  port, lfd = node_listen(&port);
+    char call[32], got[64];
+
+    check(lfd >= 0, "a fake node listening on 127.0.0.1");
+    if (lfd < 0) return;
+    cluster_client_start("127.0.0.1", port, "Q1TST");
+
+    /* DXSpider's word for a call it does not take: refused, the long wait, said so */
+    check(node_session(lfd, "Sorry F/Q1TST is an invalid callsign.\r\n", call, sizeof(call)) && !strcmp(call, "Q1TST"),
+          "the node got the call Q1TST at its login prompt");
+    node_state(CLUSTER_FAILED, "refused: invalid callsign", got, sizeof(got));
+    check(!strcmp(got, "refused: invalid callsign"), "'invalid callsign': refused: invalid callsign (the long wait)");
+
+    /* A password asked (no newline after it) and the line closed: its last words */
+    cluster_client_retry();
+    check(node_session(lfd, "password: ", call, sizeof(call)), "the retry came at once");
+    node_state(CLUSTER_FAILED, "closed: password:", got, sizeof(got));
+    check(!strcmp(got, "closed: password:"), "a password asked, then closed: 'closed: password:'");
+
+    /* A line of the node's own and closed: that line, spaces folded, the bell left out */
+    cluster_client_retry();
+    check(node_session(lfd, "Hello Q1TST,   this node is\a full\r\n", call, sizeof(call)), "the retry came again");
+    node_state(CLUSTER_FAILED, "closed: Hello Q1TST, this node is full", got, sizeof(got));
+    check(!strcmp(got, "closed: Hello Q1TST, this node is full"), "the node's own line: 'closed: Hello ...'");
+
+    /* Closed with no word after the login: as before */
+    cluster_client_retry();
+    check(node_session(lfd, "", call, sizeof(call)), "the retry came a third time");
+    node_state(CLUSTER_FAILED, "connection closed", got, sizeof(got));
+    check(!strcmp(got, "connection closed"), "no word: 'connection closed'");
+
+    cluster_client_stop();
+    close(lfd);
+}
+
 int main(void) {
     bands_of_frequencies();
     modes_of_spots();
@@ -351,6 +449,7 @@ int main(void) {
     filter_saved();
     spot_on_dial();
     login_of_cb_call();
+    node_ends_the_login();
     remove(CLUSTER_CONF);
     printf("%d cases, %d wrong\n", cases, bad);
     return bad != 0;

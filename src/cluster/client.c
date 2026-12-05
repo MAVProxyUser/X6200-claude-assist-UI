@@ -966,6 +966,19 @@ static bool looks_like_login_prompt(const char *text) {
     return strcasestr(text, "login") || strcasestr(text, "call") || strcasestr(text, "enter your");
 }
 
+/* A received line kept as the node's last words: printable, spaces folded, empty lines skipped */
+static void keep_said(char *said, size_t size, const char *line) {
+    size_t n = 0;
+
+    for (const char *p = line; *p && n + 1 < size; p++) {
+        char c = (unsigned char)*p >= 32 && (unsigned char)*p < 127 ? *p : ' ';
+        if (c == ' ' && (n == 0 || said[n - 1] == ' ')) continue;
+        said[n++] = c;
+    }
+    while (n > 0 && said[n - 1] == ' ') n--;
+    if (n > 0) said[n] = '\0';
+}
+
 /* The call, at the node's prompt or after LOGIN_FALLBACK_MS; the state says so (the web page shows it, #23) */
 static void send_login(int fd, const char *call) {
     char detail[64];
@@ -988,6 +1001,8 @@ static bool session(int fd, const char *call) {
     int64_t       last_rx     = started;
     unsigned      filter_seen = in_filter_gen();
     unsigned char buf[1024];
+    char          said[48]    = ""; /* the node's last line: why it closed a short session (12-05: a node ended
+                                     * the X6100's login at once with no word the status line could show) */
 
     set_state(CLUSTER_CONNECTED, "logging in");
 
@@ -1052,8 +1067,14 @@ static bool session(int fd, const char *call) {
                     } else if (strcasestr(line, "this instance is disconnected")) {
                         refused = true;
                         set_state(CLUSTER_FAILED, "logged in elsewhere with this call");
+                    } else if (strcasestr(line, "invalid callsign")) {
+                        /* DXSpider's "Sorry CALL is an invalid callsign": the same call is refused again, so the
+                         * long wait (a new call starts again at once) */
+                        refused = true;
+                        set_state(CLUSTER_FAILED, "refused: invalid callsign");
                     }
                     cluster_client_feed_line(line);
+                    keep_said(said, sizeof(said), line);
                     len = 0;
                 }
                 continue;
@@ -1077,7 +1098,19 @@ static bool session(int fd, const char *call) {
     session_fd = -1;
     pthread_mutex_unlock(&lock);
     close(fd);
-    if (!ABORTED() && !refused) set_state(CLUSTER_FAILED, "connection closed");
+    if (!ABORTED() && !refused) {
+        /* A short session: the node's last words say why (a password asked, a call locked out); a long one ended
+         * on a spot line, no reason */
+        line[len < sizeof(line) ? len : sizeof(line) - 1] = '\0';
+        keep_said(said, sizeof(said), line);
+        if (said[0] && now_ms() - started < STABLE_MS) {
+            char detail[64];
+            snprintf(detail, sizeof(detail), "closed: %s", said);
+            set_state(CLUSTER_FAILED, detail);
+        } else {
+            set_state(CLUSTER_FAILED, "connection closed");
+        }
+    }
     return now_ms() - started > STABLE_MS && !refused;
 }
 

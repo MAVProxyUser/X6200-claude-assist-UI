@@ -7966,8 +7966,12 @@ Cluster app (APP > Cluster; pages `(CLUSTER 1:2)` and `(CLUSTER 2:2)`):
   "No network: WiFi or Ethernet", "Connecting...", "WiFi - logging in...",
   "Logged in as ON6URE-2", "Cluster link off", or the error and "retrying" or
   "retry in 30 min"). "Logged in" means the call was sent: a node that refuses
-  it says so next, and the line shows that. The web configurator's Cluster page
-  shows the same line (Link card, On the radio).
+  it says so next, and the line shows that. A node that closes the link within a
+  minute without one of the known words shows its last line ("closed: ...",
+  then "retrying"): a password asked, a call locked out. A call the node finds
+  invalid shows "refused: invalid callsign, retry in 30 min" (a new callsign
+  tries again at once). The web configurator's
+  Cluster page shows the same line (Link card, On the radio).
 
 Filters and alerts. They are saved in `/mnt/cluster.conf`, shared by the
 radio and the web configurator, and apply to the app, the column and the
