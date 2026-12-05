@@ -64,11 +64,13 @@ and `rds?` (22079ffd). Test-side, each checked on its saved pictures or by hand 
 - sy3-wifi-awake passes since the GPS's tries were spaced (dcee1557): 3000 of 3000 pings on both, no gap over
   0.1 s. sentry-b-meteor is NOT RUN, its FAIL of 04:46 was from before its gate (the recording is the owner's
   download).
-- The tally at 12-05 11:45, every test's latest result: 1441 tests, 927 PASS, 5 FAIL (the five transmit tests
-  of 11-28, held for the owner's word on the cable), 8 LOOK, 84 NOT RUN (the owner's gear or word: Bluetooth,
-  GPS, hands, the HackRF, the Meteor recording), 417 never run
-  (315 transmit or are keyed; most of the other 102 need the owner's gear or hands, arm the transmitter or
-  post to a service).
+- The tally at 12-05 11:52, every test's latest result: 1441 tests, 927 PASS, 5 FAIL (the five transmit tests
+  of 11-28, held for the owner's word on the cable), 8 LOOK, 476 NOT RUN, 25 never run. The 392 tests that had
+  never run went through the orc once (chunk G, 11:45-11:52): each stopped at its gate and says why (the cable
+  word for the transmit and keyed ones; the owner's hands, Bluetooth, GPS, HackRF, SmartCW or recording for the
+  rest), so none is left without a reason. The 25 still never run were kept out on purpose: they need gear the
+  bench lacks (Kraken, GNS, a second SDR, Zello/SVX accounts, the WR12) or would arm the transmitter, restart
+  the X6100's base, or post to an outside service (the Wavelog live link, the FreeDV Reporter).
 
 **2026-11-27: the night's runs, the owner asleep** ("start all of the tasks ... do em without stopping"). The X6100
 read control "local" from 04:29 with nobody at it, and the bench takes control from no operator, so nothing ran till
