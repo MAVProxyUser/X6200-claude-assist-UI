@@ -42,6 +42,10 @@ bool birdie_scan_start(birdie_progress_fn progress, void *arg);
 void birdie_scan_stop(void);
 bool birdie_scanning(void);
 
+/* Where the scan is, for the bench's remote ("birdie?"): the band's name and the frequency it tuned last (the
+ * dial does not show them: the scan tunes the receiver only), what it found so far. Empty and 0 before a scan */
+void birdie_scan_where(char *band, size_t size, int32_t *hz, int *found);
+
 #ifdef __cplusplus
 }
 #endif

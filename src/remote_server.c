@@ -70,7 +70,9 @@
  *  its line break a space, "" for none; m: 1 marked, 2 greyed; hid: the buttons hidden), so a test sees an
  *  app's page before it presses a key. "ghostnet?" answers the Sentry F's GHOSTNET page as drawn ('ghostnet {"open":1,
  *  "on":0,"head":..,"tune":..,"ant":..,"sched":[..],"keys":[..]}', app_sentry_ghostnet_t; "set gnp 1|0" opens it, only
- *  on F), "tribal?" F's TRIBAL KNOWLEDGE page open ('tribal {"open":1,"page":3,"pages":9,"text":..}').
+ *  on F), "tribal?" F's TRIBAL KNOWLEDGE page open ('tribal {"open":1,"page":3,"pages":9,"text":..}'). "birdie?" answers
+ *  where Birdie Cal's scan is ('birdie {"scan":1,"band":"40m","hz":7012000,"found":3}'): it tunes the receiver only,
+ *  so the dial never shows it; hz 0 when not tuning.
  *  "type TEXT" gives the text window open (a reference, a QSO line, a callsign) TEXT and its Enter, as a keyboard;
  *  "hkey VM|UP|DOWN|F1|F2|F3 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
  *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it.
@@ -175,6 +177,7 @@
 #include "tx_meters.h"
 #include "update_watch.h"   /* "cfg? upd_state" */
 #include "dialog_bands.h"   /* "bandsapp?" */
+#include "birdie.h"         /* "birdie?" */
 #include "knob_info.h"      /* "cfg? mfk_ctrl" */
 #include "waterfall_view.h" /* "cfg? wf_3d_peaks" */
 #include "wefax_window.h"
@@ -3227,6 +3230,20 @@ static void handle_text(client_t *c, char *text) {
             k += json_str(out + k, sizeof(out) - k, s.keys[i]);
         }
         snprintf(out + k, sizeof(out) - k, "]}");
+        client_text(c, out);
+        return;
+    }
+    if (!strcmp(text, "birdie?")) {         /* where Birdie Cal's scan is (the bench's): reading touches nothing */
+        char    band[16], out[128], name[40];
+        int32_t hz;
+        int     found;
+
+        if (!allowed(c, ROLE_OPERATE, false))
+            return;
+        birdie_scan_where(band, sizeof(band), &hz, &found);
+        json_str(name, sizeof(name), band);
+        snprintf(out, sizeof(out), "birdie {\"scan\":%d,\"band\":%s,\"hz\":%d,\"found\":%d}", birdie_scanning() ? 1 : 0,
+                 name, (int)hz, found);
         client_text(c, out);
         return;
     }

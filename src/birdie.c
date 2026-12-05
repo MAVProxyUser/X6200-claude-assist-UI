@@ -189,6 +189,27 @@ static void notch_cb(Subject *subj, void *user_data) {
 /* ---- the scan ------------------------------------------------------------------------ */
 
 static atomic_bool  scanning, stop_req;
+
+static pthread_mutex_t where_lock = PTHREAD_MUTEX_INITIALIZER;   /* birdie_scan_where's: the scan thread writes */
+static char            where_band[16];
+static int32_t         where_hz;
+static int             where_found;
+
+static void where_set(const char *band, int32_t hz, int found) {
+    pthread_mutex_lock(&where_lock);
+    snprintf(where_band, sizeof(where_band), "%s", band);
+    where_hz    = hz;
+    where_found = found;
+    pthread_mutex_unlock(&where_lock);
+}
+
+void birdie_scan_where(char *band, size_t size, int32_t *hz, int *found) {
+    pthread_mutex_lock(&where_lock);
+    snprintf(band, size, "%s", where_band);
+    *hz    = where_hz;
+    *found = where_found;
+    pthread_mutex_unlock(&where_lock);
+}
 static birdie_progress_fn progress_fn;
 static void        *progress_arg;
 
@@ -298,6 +319,7 @@ static void *scan_thread(void *arg) {
         for (int32_t f = start[bi] + (int32_t)span / 2; f - (int32_t)span / 2 < stop[bi] && !atomic_load(&stop_req);
              f += step) {
             progress(false, "Scanning %s at %.3f MHz, %d found so far", names[bi], f / 1e6, found);
+            where_set(names[bi], f, found);
             radio_set_freq(f);
             sleep_ms(SETTLE_MS);
             if (!spectrum_at(f, a, &span)) continue;
@@ -324,6 +346,7 @@ static void *scan_thread(void *arg) {
         if (in_band) progress(false, "%s: %d new", names[bi], in_band);
     }
     radio_set_freq_dial();     /* the dial may have moved meanwhile: there, not where the scan started (#121) */
+    where_set(where_band, 0, found);    /* the last band kept, no frequency: not tuning */
     list_save();
     atomic_store(&scanning, false);
     const char *how = atomic_load(&stop_req) ? "Stopped" : "Done";
