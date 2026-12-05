@@ -1212,14 +1212,17 @@ static void play_mode_apply(audio_play_mode_t mode);
 /* Under the lock: the record, PTT, modem, tune and split bits share one register, and the
  * library's read-modify-write of it from two threads lost a PTT or modem change */
 static _Atomic audio_play_mode_t play_mode_now = AUDIO_PLAY_OFF;
-#ifndef BOARD_X6200
 /* Xiegu's X6100 base takes no modem key with the record bit set (play mode: the Sentry's stick on the speaker, the
  * recorder, a preview): tci-row 2026-11-27, 2 of 2 TCI overs keyed in play mode never on the air (its own TX flag 0%,
  * the GUI's TCI ended each in 1.5 s), 6 of 6 out of it on; the X6200's base keys either way. So a modem over holds the
  * base out of play mode for its length and puts back the mode asked meanwhile after it (radio_set_modem); the speaker's
- * own audio reaches the codec meanwhile no more (audio_speaker_play). Under the radio lock */
-static bool play_held;
-#endif
+ * own audio reaches the codec meanwhile no more (audio_speaker_play). A PTT over too, on both: play mode has the mics
+ * at 0, and the X6100's base took no PTT in it either (orch txp-armed-ptt 2026-12-05: armed on A with B's stick on the
+ * speaker, 3.6 s of PTT never on the air; the X6200's over went out silent until the Sentry's timer took the base out
+ * of play mode, rtl_spectrum_own_tx). Each its bit; the mode asked is put back once none holds. Under the radio lock */
+#define PLAY_HELD_MODEM 1u
+#define PLAY_HELD_PTT   2u
+static unsigned play_held;
 
 static void play_hw(audio_play_mode_t mode);
 
@@ -1456,9 +1459,23 @@ bool radio_set_ptt(bool tx) {
     if (tx) {
         open_tx_key();  /* the X6200's open TX still due goes first */
     }
+    if (tx && !(play_held & PLAY_HELD_PTT) && atomic_load(&play_mode_now) == AUDIO_PLAY_ON) {
+        /* the speaker's play mode only: record mode (AUDIO_PLAY_VOICE_REC) has the hand mic at its gain */
+        if (!play_held) {
+            play_hw(AUDIO_PLAY_OFF);
+        }
+        play_held |= PLAY_HELD_PTT;
+        LV_LOG_USER("ptt: the base out of play mode for the over (its mics at 0 in it, the X6100's takes no key in it)");
+    }
     hw_set_i(HW_PTT, tx);
+    if (!tx && (play_held & PLAY_HELD_PTT)) {
+        play_held &= ~PLAY_HELD_PTT;
+        if (!play_held) {
+            play_hw(atomic_load(&play_mode_now));
+        }
+    }
+    atomic_store(&ptt_on, tx);  /* under the lock: play_mode_apply reads it there */
     radio_unlock();
-    atomic_store(&ptt_on, tx);
     if (!tx && atomic_exchange(&ptt_moved, false)) {
         /* The audio goes on, its end takes the VFO back; the SWR scan's sweep goes on, its window does. Its carrier is
          * keyed without modem_on (radio_start_swrscan) */
@@ -1517,19 +1534,23 @@ void radio_set_modem(bool tx) {
     }
     radio_lock();
 #ifndef BOARD_X6200
-    if (tx && !play_held && atomic_load(&play_mode_now) == AUDIO_PLAY_ON) {
+    if (tx && !(play_held & PLAY_HELD_MODEM) && atomic_load(&play_mode_now) == AUDIO_PLAY_ON) {
         /* the speaker's play mode only: record mode (AUDIO_PLAY_VOICE_REC) is the hand mic into Linux, which
          * FreeDV's over and the voice links take while the modem sends */
-        play_hw(AUDIO_PLAY_OFF);
-        play_held = true;
+        if (!play_held) {
+            play_hw(AUDIO_PLAY_OFF);
+        }
+        play_held |= PLAY_HELD_MODEM;
         LV_LOG_USER("modem: the base out of play mode for the over (the X6100's takes no modem key in it)");
     }
 #endif
     hw_set_i(HW_MODEM, tx);
 #ifndef BOARD_X6200
-    if (!tx && play_held) {
-        play_held = false;
-        play_hw(atomic_load(&play_mode_now));
+    if (!tx && (play_held & PLAY_HELD_MODEM)) {
+        play_held &= ~PLAY_HELD_MODEM;
+        if (!play_held) {
+            play_hw(atomic_load(&play_mode_now));
+        }
     }
 #endif
     radio_unlock();
@@ -1578,14 +1599,19 @@ const char *radio_key_state(char *buf, size_t n) {
 
 static void play_mode_apply(audio_play_mode_t mode) {
     atomic_store(&play_mode_now, mode);     /* the mode asked: radio_play_mode() says it while an over holds it */
+    if (mode == AUDIO_PLAY_ON) {            /* asked during an over (LISTEN put on the stick): kept for after it */
 #ifndef BOARD_X6200
-    if (!play_held && mode == AUDIO_PLAY_ON && atomic_load(&modem_on)) {
-        play_held = true;                   /* asked during an over (LISTEN put on the stick): kept for after it */
+        if (atomic_load(&modem_on)) {
+            play_held |= PLAY_HELD_MODEM;
+        }
+#endif
+        if (atomic_load(&ptt_on)) {
+            play_held |= PLAY_HELD_PTT;
+        }
     }
     if (play_held) {
         return;
     }
-#endif
     play_hw(mode);
 }
 

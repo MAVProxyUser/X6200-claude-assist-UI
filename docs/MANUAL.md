@@ -978,7 +978,7 @@ Its controls (GEN shows them, as does a tap on the title):
 | MFK inner ring | The screens, A to H and round again (H is AIRSPACE; its ring comes back to A or G). On an X6100: hold the MFK and turn the main dial |
 | VOL/SQL/RFG knob | Volume; push: squelch, push: RF gain, push: volume again. Left on squelch or RF gain, it is the volume again 5 s after its last turn or push, so a reach for it finds the volume. On B the squelch and RF gain are the SDR's |
 | F1-F5 | The keys along the bottom: on A and B, F1 SCAN, F2 BAND (B: PRESET), F3 VIEW, F4 LISTEN, F5 SCAN CFG |
-| A/B | On A and G: arms the X6200's transmitter for PTT (`X6200 TX ARMED` blinks in A's RECEIVER box, G's lamp says TX ARMED, ON AIR while it transmits), at the power set; the Sentry's scans and AUTO wait meanwhile, so the dial stays put. A/B again, F5 on G, or any screen but A and G locks it again. KEY and MSG stay refused. PTT is voice here, so arming in CW or a data mode puts the radio in the band's voice mode first (CW and CW-R: USB from 10 MHz up and on 60 m, LSB below; LSB-D and USB-D: LSB and USB; the screen says which), and locking puts the mode back. Up to v0.3.12.45 it stayed as it was: in CW PTT sent the key's carrier (a steady tone), in a data mode the processor's audio instead of the microphone (nothing), while G's corner called both SSB. While B plays the SDR on the speaker, the base is taken out of its play mode for your over (play mode has the microphones at 0: the over went out silent). The radio's own TX rules still apply (its bands and power). On G's SDR channels A/B arms the HackRF's or bladeRF's transmitter instead, the X6200 staying at 0 W ([G on a HackRF or bladeRF](#g-on-a-hackrf-or-bladerf)) |
+| A/B | On A and G: arms the X6200's transmitter for PTT (`X6200 TX ARMED` blinks in A's RECEIVER box, G's lamp says TX ARMED, ON AIR while it transmits), at the power set; the Sentry's scans and AUTO wait meanwhile, so the dial stays put. A/B again, F5 on G, or any screen but A and G locks it again. KEY and MSG stay refused. PTT is voice here, so arming in CW or a data mode puts the radio in the band's voice mode first (CW and CW-R: USB from 10 MHz up and on 60 m, LSB below; LSB-D and USB-D: LSB and USB; the screen says which), and locking puts the mode back. Up to v0.3.12.45 it stayed as it was: in CW PTT sent the key's carrier (a steady tone), in a data mode the processor's audio instead of the microphone (nothing), while G's corner called both SSB. While B plays the SDR on the speaker, the base is taken out of its play mode for your over, from the moment the PTT keys (play mode has the microphones at 0: the over went out silent; and the X6100's base takes no PTT in it: up to v0.3.12.49 an armed X6100 with the SDR on the speaker never went on the air). The radio's own TX rules still apply (its bands and power). On G's SDR channels A/B arms the HackRF's or bladeRF's transmitter instead, the X6200 staying at 0 W ([G on a HackRF or bladeRF](#g-on-a-hackrf-or-bladerf)) |
 | APP | F SYSTEM |
 | BAND up/down | The next band, as F2 on A (on B, the next preset) |
 | AM, CW, SSB, DFN, DFL, FST | The mode, the noise reduction and blanker, the filter, the tuning step, as on the main screen |
@@ -5801,6 +5801,10 @@ Buttons:
   clock set while FT8 is open) is not sent: the radio says "TX not sent: too
   late into the slot", and the message goes in your next slot, its retry not
   used up. FT2 starts as soon as it can (see FT2 below).
+- A slot that finds the radio on the air (a TUNE, the PTT, a TCI client,
+  another app) is not sent, not even once that ends inside the slot: the
+  radio says "TX not sent: the radio is on the air", and the message goes in
+  your next slot, its retry not used up.
 - Your grid in a CQ, an answer or a Hound call is the QTH's square in
   capitals: jo21cv goes as JO21. A QTH of 2 characters (JO) sends none.
 - Hold Freq: your TX offset does not move to the station you answer.

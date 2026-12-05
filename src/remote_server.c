@@ -74,7 +74,8 @@
  *  where Birdie Cal's scan is ('birdie {"scan":1,"band":"40m","hz":7012000,"found":3}'): it tunes the receiver only,
  *  so the dial never shows it; hz 0 when not tuning. "rds?" what RDS gave on the stick's channel ('rds {"hz":..,
  *  "pi":"54A8","ps":"NAME","seq":12}': ps "" until whole, seq one more at each news; hz 0 nothing yet).
- *  "type TEXT" gives the text window open (a reference, a QSO line, a callsign) TEXT and its Enter, as a keyboard;
+ *  "type TEXT" gives the text window open (a reference, a QSO line, a callsign) TEXT and its Enter, as a keyboard,
+ *  or the CW Keyboard's line (sent);
  *  "hkey VM|UP|DOWN|F1|F2|F3 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
  *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it.
  *  A panel thread reads the radio (the settings' getters are safe from any thread, as the TCI
@@ -141,6 +142,7 @@
 #include "cfg/settings_manager_api.h"
 #include "button_bar.h"
 #include "text_popup.h"    /* "type TEXT" */
+#include "dialog_cw_kbd.h" /* "type TEXT" there too */
 #include "mic_keys.h"      /* "hkey NAME 1|0" */
 #include "cw_messages.h"
 #include "cw_encoder.h"    /* "cwsend TEXT" */
@@ -2152,7 +2154,8 @@ typedef struct {
 
 static void type_apply(void *arg) {
     const type_put_t *q = arg;
-    textarea_window_enter(q->text);
+    if (!textarea_window_enter(q->text))
+        dialog_cw_kbd_type(q->text);    /* the CW Keyboard's own line (its on-screen keyboard is the text window) */
 }
 
 /* "hkey NAME 1|0": a hand mic key pressed or let go, as the base reports one (the bench's: V/M, UP, DOWN, F1, F2) */
@@ -3423,13 +3426,14 @@ static void handle_text(client_t *c, char *text) {
         client_text(c, out);
         return;
     }
-    if (!strncmp(text, "type ", 5)) {       /* the text window's text (the bench's): as it is, spaces too */
+    if (!strncmp(text, "type ", 5)) {       /* the text window's text, or the CW Keyboard's line (the bench's): as it
+                                             * is, spaces too, and its Enter */
         type_put_t q = {0};
 
         if (!allowed(c, ROLE_OPERATE, true))
             return;
-        if (!textarea_window_is_open()) {
-            client_text(c, "err type: no text window open");
+        if (!textarea_window_is_open() && !dialog_type_is_run(dialog_cw_kbd)) {
+            client_text(c, "err type: no text window or CW Keyboard open");
             return;
         }
         snprintf(q.text, sizeof(q.text), "%s", text + 5);

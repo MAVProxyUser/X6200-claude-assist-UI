@@ -465,6 +465,24 @@ static void key_cb(lv_event_t *e) {
     }
 }
 
+/* The remote's "type TEXT" (the bench's): the text typed and its Enter, as a keyboard types them: key_cb takes each
+ * letter (Live: keyed at once) and Enter sends the line. False with the window shut or its on-screen keyboard open
+ * (that one is the text window's). LVGL thread */
+bool dialog_cw_kbd_type(const char *text) {
+    uint32_t key;
+
+    if (!dialog.run || !dialog.obj || on_screen_kbd) {
+        return false;
+    }
+    for (; *text; text++) {
+        key = (unsigned char)*text;
+        lv_event_send(dialog.obj, LV_EVENT_KEY, &key);
+    }
+    key = LV_KEY_ENTER;
+    lv_event_send(dialog.obj, LV_EVENT_KEY, &key);
+    return true;
+}
+
 /* MFK press (the encoder sends a click): send the line, or type one on screen */
 static void click_cb(lv_event_t *e) {
     (void)e;

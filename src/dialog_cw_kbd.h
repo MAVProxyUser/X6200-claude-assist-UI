@@ -12,6 +12,9 @@ extern "C" {
 
 extern dialog_t *dialog_cw_kbd;
 
+/* The remote's "type TEXT": typed into the open CW Keyboard and sent, as a keyboard's; false with it shut */
+bool dialog_cw_kbd_type(const char *text);
+
 
 #ifdef __cplusplus
 }

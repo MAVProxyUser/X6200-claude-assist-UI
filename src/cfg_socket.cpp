@@ -11,6 +11,9 @@
  *    {"cmd":"wifi_nets"}                              -> {"t":"wifi_nets","nets":[{"uuid","name","active","dhcp","ip",..}]}
  *    {"cmd":"wifi_net_set","uuid":..,"dhcp":0|1,"ip":..,"mask":..,"gw":..,"dns":..}   a saved WiFi network's address
  *    {"cmd":"band_use","lo":hz,"hi":hz}               -> {"t":"band_use","use":0|1|2} (none, receive, transmit)
+ *    {"cmd":"tx_use","hz":hz}                         -> {"t":"tx_use","tx":0|1,"no":"..."}: whether every TX path
+ *                                                        would transmit on hz (cfg_tx_refusal_text: the TX ranges
+ *                                                        chosen, TX outside ham bands, receive only), and why not
  *    {"cmd":"band_shift","id":band,"hz":shift}        -> {"t":"ok"}: the web Bands page wrote a band's TX shift (and
  *                                                        split) in the database: the band the radio is on takes it now
  *                                                        (tx_shift_set), another at its next switch, as before
@@ -460,6 +463,35 @@ static const char *band_use_get(cJSON *req, char *out, size_t size, int *l) {
     return NULL;
 }
 
+/* Whether the radio would transmit on hz, as every TX path asks it (cfg_tx_refusal_text: the TX ranges chosen, TX
+ * outside ham bands, receive only, a transverter's range at its IF), and why not. band_use above is the hardware's
+ * reach (HF 0.1-55 MHz transmits there, 27.185 too): the orc's txp-tx-ranges read that for the ranges' choices and
+ * found CB "transmit" under Ham bands (12-05). Read only, nothing keyed; answered from this thread, as the remote's
+ * PTT asks it from its own */
+static const char *tx_use_get(cJSON *req, char *out, size_t size, int *l) {
+    cJSON      *hz = cJSON_GetObjectItemCaseSensitive(req, "hz");
+    char        no[128];
+    const char *why;
+
+    if (!cJSON_IsNumber(hz) || hz->valuedouble < 1 || hz->valuedouble > 2e9)
+        return "Invalid frequency";
+    why = cfg_tx_refusal_text((int32_t)hz->valuedouble, no, sizeof(no));
+
+    cJSON *a = cJSON_CreateObject();
+    if (!a)
+        return "Out of memory";
+    cJSON_AddStringToObject(a, "t", "tx_use");
+    cJSON_AddNumberToObject(a, "tx", why ? 0 : 1);
+    cJSON_AddStringToObject(a, "no", why ? why : "");
+    char *text = cJSON_PrintUnformatted(a);
+    cJSON_Delete(a);
+    if (!text)
+        return "Out of memory";
+    *l = snprintf(out, size, "%s\n", text);
+    free(text);
+    return NULL;
+}
+
 /* The web Bands page's TX shift for the band the radio is on: written in the database by the web server, which the
  * GUI reads at a band switch only, so up to v0.3.12.49 the shift came only once the radio left the band and came back
  * (found by the orc's txp-shift-setting, 12-04). Applied on the LVGL thread, where the band id is current */
@@ -777,6 +809,8 @@ static int handle_line(const char *line, char *out, size_t size) {
             err = "Busy, try again";
     } else if (!strcmp(name->valuestring, "band_use")) {
         err = band_use_get(req, out, size, &l);
+    } else if (!strcmp(name->valuestring, "tx_use")) {
+        err = tx_use_get(req, out, size, &l);
     } else if (!strcmp(name->valuestring, "band_shift")) {
         band_shift_t b;
         if (!(err = band_shift_set(req, &b)) && !scheduler_call(band_shift_apply, &b))

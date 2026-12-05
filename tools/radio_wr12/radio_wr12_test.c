@@ -1410,31 +1410,32 @@ int main(void) {
     settle();
     check(!base.modem && base.vfo[A] == 7100000 && base.split, "split, the scan over: A back on 7.100 MHz (%d)", (int)base.vfo[A]);
 
-    /* KEY Train: B in CW holds the power at 0 W in split, PTT or not */
+    /* KEY Train: B in CW holds the power at 0 W in split; the PTT is refused there (train_ptt_refused, 2026-12-05: it
+     * keyed the base at 0 W before, the TX lamp on and nothing sent) */
     set_i(cfg_band_vfob_mode, radio_mode_cw);
     set_i(cfg_key_train, 1);
     gui_run();
     settle();
     check(base.pwr == 0.0f, "split, KEY Train, B in CW: 0 W (%.1f W)", base.pwr);
-    check(radio_set_ptt(true) && base.pwr == 0.0f && base.pwr_at_ptt == 0.0f, "split, KEY Train, PTT: still 0 W (%.1f W)",
+    check(!radio_set_ptt(true) && !base.ptt && base.pwr == 0.0f, "split, KEY Train, PTT: refused, 0 W (%.1f W)",
           base.pwr);
     radio_set_ptt(false);
     check(base.pwr == 0.0f && base.vfo[A] == 7100000, "split, KEY Train, PTT off: 0 W, A back");
 
-    /* A voice message goes at PWR (the other VFO's CW holds nothing for it); PTT breaking in holds, nothing moved or not */
+    /* A voice message goes at PWR (the other VFO's CW holds nothing for it); a PTT under it is refused and changes
+     * nothing of it */
     radio_set_modem(true);
     check(base.modem && base.pwr == 5.0f, "split, KEY Train, the modem: at PWR (%.1f W)", base.pwr);
-    check(radio_set_ptt(true) && base.pwr == 0.0f, "split, KEY Train, PTT under the modem: 0 W (%.1f W)", base.pwr);
+    check(!radio_set_ptt(true) && !base.ptt && base.modem && base.pwr == 5.0f,
+          "split, KEY Train, PTT under the modem: refused, the modem at PWR (%.1f W)", base.pwr);
     radio_set_modem(false);
-    check(base.ptt && base.pwr == 0.0f, "split, KEY Train, the modem over under PTT: 0 W (%.1f W)", base.pwr);
-    radio_set_ptt(false);
-    check(base.pwr == 0.0f && base.vfo[A] == 7100000, "split, KEY Train, PTT off after: 0 W, A back");
+    check(!base.ptt && base.pwr == 0.0f && base.vfo[A] == 7100000, "split, KEY Train, the modem off: 0 W, A back (%.1f W)",
+          base.pwr);
 
-    /* PTT first, the audio under it, PTT lets go: the audio at PWR, as it goes by itself */
-    check(radio_set_ptt(true) && base.pwr == 0.0f, "split, KEY Train, PTT: 0 W");
+    /* A refused PTT first, then the audio: at PWR, as it goes by itself */
+    check(!radio_set_ptt(true) && !base.ptt, "split, KEY Train, PTT: refused");
     radio_set_modem(true);
-    radio_set_ptt(false);
-    check(base.modem && base.pwr == 5.0f, "split, KEY Train, PTT off under the modem: at PWR (%.1f W)", base.pwr);
+    check(base.modem && base.pwr == 5.0f, "split, KEY Train, the modem after it: at PWR (%.1f W)", base.pwr);
     radio_set_modem(false);
     check(base.pwr == 0.0f && base.vfo[A] == 7100000, "split, KEY Train, the modem off: 0 W, A back");
     set_i(cfg_key_train, 0);

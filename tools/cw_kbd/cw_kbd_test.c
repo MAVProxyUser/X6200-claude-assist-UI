@@ -556,6 +556,18 @@ static void kbd_cases(const char *name, uint8_t font, bool vision) {
     hist_add(up);
     keying_on = false;
 
+    /* The remote's type (the bench's, 12-05): the line typed and sent as a keyboard's Enter sends it; nothing with the
+     * window shut (the bench's "type TEST" had been refused: no text window open) */
+    live                = 0;
+    dialog_cw_kbd->run  = true;
+    check(dialog_cw_kbd_type("test de q1tst"), "%s: the remote's type taken by the open CW Keyboard", name);
+    dialog_cw_kbd->run  = false;
+    check(!dialog_cw_kbd_type("e"), "%s: the remote's type not taken with the window shut", name);
+    tick();
+    hist_add("TEST DE Q1TST ");
+    want_log(&want, "", 0, "");
+    log_is(name, "the remote's type: the line sent", &want);
+
     /* A word longer than a row, in Live */
     live = 1;
     memset(w90, 'w', 90);

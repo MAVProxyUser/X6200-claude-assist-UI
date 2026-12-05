@@ -2162,11 +2162,22 @@ static bool transmit(const slot_info_t *slot, float sec, bool first) {
     ui_job_t     j = {0};
     uint32_t     gen;
     bool         overran = sec >= tx_start_limit();
+    /* A slot that found the radio on the air (a TUNE, the PTT, a TCI client, another app) is not sent at all, its
+     * retry kept (2026-12-05, orch txp-tune-refused): its later looks found the player free once the TUNE ended 1.5 s
+     * into the slot and keyed it 2.2 s in, the first 1.7 s left out */
+    static bool  refused;
 
+    if (first) refused = false;
     qso_lock();
-    if (!decoder_on || (overran && (!first || is_ft2())) || !tx_msg.msg[0] || tx_odd != slot->odd ||
+    if (refused || !decoder_on || (overran && (!first || is_ft2())) || !tx_msg.msg[0] || tx_odd != slot->odd ||
         !subject_i_get(tx_enabled)) {
         qso_unlock();
+        return false;
+    }
+    if (radio_get_modem() || radio_get_state() != RADIO_RX || tx_player_busy()) {
+        refused = true;
+        qso_unlock();
+        add_info("TX not sent: the radio is on the air");
         return false;
     }
     if (hound_on) {
@@ -2208,6 +2219,9 @@ static bool transmit(const slot_info_t *slot, float sec, bool first) {
     /* It counts for the message that went out, not for one the operator chose meanwhile. One too late into its slot
      * to key (the clock stepped since the slot's tick, a long last decode) did not go: its repeat is kept */
     qso_lock();
+    /* Not stopped from here (sending still set): the player refused it (a TUNE that began in the same moment) or the
+     * radio cut it. Not again in this slot */
+    if (rc == TX_WORKER_STOPPED && sending) refused = true;
     sending = false;
     j = (ui_job_t){.tx_gen = tx_gen};
     if (tx_gen == gen && rc != TX_WORKER_LATE) {
