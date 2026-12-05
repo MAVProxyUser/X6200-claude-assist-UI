@@ -206,7 +206,7 @@ static void log_qso(bool again) {
         return;
     }
     snprintf(text, sizeof(text), "%s|%s|%s", qso_dx, rst_s_str, rst_r_str);
-    if (dialog_field_qso_log(text)) {    /* it says "QSO logged: ..." itself */
+    if (dialog_field_app_log(text)) {    /* it says "QSO logged: ..." (an activation's: "QSO N: ...") itself */
         snprintf(logged_call, sizeof(logged_call), "%s", qso_dx);
         logged_at = now;
     }

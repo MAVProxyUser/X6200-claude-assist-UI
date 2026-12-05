@@ -2319,6 +2319,31 @@ bool dialog_field_qso_log_ref(const char *text, const char *their_ref) {
     return true;
 }
 
+/* The keyboard modes' Log QSO (PSK, Olivia/Contestia, JTTY: digi_qso.c): as dialog_field_qso_log, but while an
+ * activation runs into its log, with its reference, as FT8's and JS8's QSOs go (the manual's "into an activation's
+ * log while Field Ops runs one"; it went to the day's log, 12-05). The panel's Log tab stays on the day's log */
+bool dialog_field_app_log(const char *text) {
+    if (!st.active)
+        return dialog_field_qso_log(text);
+
+    field_qso_t q   = {.t = time(NULL), .freq_hz = cparam_i_get(cfg_fg_freq)};
+    const char *rst = is_cw() ? "599" : "59";
+    char        call[32] = "", rs[8] = "", rr[8] = "";
+
+    parse_log_text(text, call, sizeof(call), rs, rr, &q);
+    if (!ref_ok(call)) {
+        msg_update_text_fmt("\"%s\" not logged: not a call sign", call);
+        return false;
+    }
+    for (char *p = call; *p; p++)
+        *p = toupper((unsigned char)*p);
+    snprintf(q.call, sizeof(q.call), "%s", call);
+    snprintf(q.mode, sizeof(q.mode), "%s", adif_mode());
+    snprintf(q.rst_s, sizeof(q.rst_s), "%s", rs[0] ? rs : rst);
+    snprintf(q.rst_r, sizeof(q.rst_r), "%s", rr[0] ? rr : rst);
+    return activation_log_add(&q, true);    /* it says "QSO N: ..." itself */
+}
+
 /* FT8, FT4, FT2 and JS8 QSOs into the day's log too, next to the phone's: the QSO as ft_log.adi has it (adif.c) */
 void dialog_field_day_log(const qso_log_record_t *r) {
     field_qso_t q = adif_field_qso(r);

@@ -26,6 +26,8 @@ bool dialog_field_qso_log(const char *text);
 /* ... with the other station's reference (a spot's park, summit, bunker...; NULL or "" none): their_ref of the QSO,
  * SIG/SIG_INFO, POTA_REF or SOTA_REF in the log, when its shape names a programme (field_ref_prog, #245) */
 bool dialog_field_qso_log_ref(const char *text, const char *their_ref);
+/* The keyboard modes' Log QSO: text as field_log, into the activation's log while one runs, else the day's */
+bool dialog_field_app_log(const char *text);
 /* A QSO of FT8, FT4 or JS8 into the day's log */
 void dialog_field_day_log(const qso_log_record_t *r);
 
