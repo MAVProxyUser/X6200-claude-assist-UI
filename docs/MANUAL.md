@@ -9021,6 +9021,14 @@ Internet radio stations, which anyone can add a station to.
   are none, or the countries when no country is chosen yet. The lists are
   ordered by how often the directory's listeners play them, 100 stations at
   most; a star (`*`) marks a station that is in your favourites.
+- **Names** are shown in the letters the window's font has: accents are
+  left off (*Radio* for *Rádio*, *Lodz* for *Łódź*, *Turkiye*), curly quotes
+  and dashes become plain ones. A name in another script (Arabic, Cyrillic,
+  Telugu, Chinese ...) is shown as its stream's host instead (*radio.example*),
+  after the Latin part of the name if it has one (*FM (radio.example)*): until
+  December 2026 such names were rows of boxes. The song titles the same way.
+  The web page and the favourites file keep the names as the directory has
+  them.
 - Above the list: the station playing, its format and bitrate, and the title
   of the programme or song when the station sends one. The header says
   Connecting, Playing, Stopped or Error, the reason under the station's name.

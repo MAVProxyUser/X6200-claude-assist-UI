@@ -30,6 +30,105 @@ static void copy_utf8(char *dst, size_t size, const char *src) {
     dst[n] = 0;
 }
 
+/* Latin-1's letters (U+00C0..U+00FF) and Latin Extended-A's (U+0100..U+017F) without their accents; U+00D7 and
+ * U+00F7 (times, divided by) as x and / */
+static const char latin1[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+static const char latin_a[] = "AaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiIiJjKkkLlLlLlLlLlNnNnNnnNnOoOoOoOoRrRrRrSsSs"
+                              "SsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzs";
+
+/* One character's plain form: "" none */
+static const char *plain_of(uint32_t c) {
+    static char one[2];
+
+    if (c >= 0x20 && c < 0x7f) {
+        one[0] = (char)c;
+        return one;
+    }
+    if (c >= 0xc0 && c <= 0xff) {
+        if (c == 0xc6) return "AE";
+        if (c == 0xe6) return "ae";
+        if (c == 0xdf) return "ss";
+        one[0] = latin1[c - 0xc0];
+        return one;
+    }
+    if (c >= 0x100 && c <= 0x17f) {
+        if (c == 0x152) return "OE";
+        if (c == 0x153) return "oe";
+        one[0] = latin_a[c - 0x100];
+        return one;
+    }
+    switch (c) {
+        case 0xa0: case 0x2002: case 0x2003: case 0x2009: case 0x3000: return " ";
+        case 0x2018: case 0x2019: case 0x201a: case 0xb4: case 0x2032: return "'";
+        case 0x201c: case 0x201d: case 0x201e: case 0xab: case 0xbb: return "\"";
+        case 0x2010: case 0x2011: case 0x2012: case 0x2013: case 0x2014: case 0x2015: case 0x2212: return "-";
+        case 0x2022: case 0xb7: return "-";
+        case 0x2026: return "...";
+        case 0xb0: return "o";
+        case 0x2122: return "TM";
+        default: return "";
+    }
+}
+
+/* The next UTF-8 character of *p (moved past it): a byte that starts none is taken alone, as U+FFFD */
+static uint32_t next_char(const unsigned char **p) {
+    const unsigned char *s = *p;
+    uint32_t             c;
+    int                  n;
+
+    if (s[0] < 0x80) { c = s[0]; n = 1; }
+    else if ((s[0] & 0xe0) == 0xc0) { c = s[0] & 0x1f; n = 2; }
+    else if ((s[0] & 0xf0) == 0xe0) { c = s[0] & 0x0f; n = 3; }
+    else if ((s[0] & 0xf8) == 0xf0) { c = s[0] & 0x07; n = 4; }
+    else { *p = s + 1; return 0xfffd; }
+    for (int i = 1; i < n; i++) {
+        if ((s[i] & 0xc0) != 0x80) { *p = s + 1; return 0xfffd; }
+        c = c << 6 | (s[i] & 0x3f);
+    }
+    *p = s + n;
+    return c;
+}
+
+void iradio_plain(char *dst, size_t size, const char *text, const char *url) {
+    const unsigned char *p = (const unsigned char *)(text ? text : "");
+    size_t               n = 0;
+    int                  kept = 0, lost = 0;
+
+    if (!size) return;
+    while (*p) {
+        uint32_t    c = next_char(&p);
+        const char *s = plain_of(c);
+
+        if (!*s) {
+            if (c != 0x200b && c != 0x200c && c != 0x200d && c != 0xfe0f && !(c >= 0x300 && c < 0x370)) lost++;
+            continue;
+        }
+        for (; *s; s++) {
+            if (*s == ' ' && (n == 0 || dst[n - 1] == ' ')) continue;     /* no space first, none twice */
+            if (isalnum((unsigned char)*s)) kept++;
+            if (n + 1 < size) dst[n++] = *s;
+        }
+    }
+    while (n && (dst[n - 1] == ' ' || dst[n - 1] == '-')) n--;
+    dst[n] = 0;
+    if (lost > kept && url && *url) {
+        const char *h = strstr(url, "://");
+        char        host[64];
+        size_t      hn;
+
+        h = h ? h + 3 : url;
+        if (!strncasecmp(h, "www.", 4)) h += 4;
+        hn = strcspn(h, ":/?#");
+        if (hn >= sizeof(host)) hn = sizeof(host) - 1;
+        memcpy(host, h, hn);
+        host[hn] = 0;
+        if (n)
+            snprintf(dst + n, size - n, " (%s)", host);
+        else
+            snprintf(dst, size, "%s", host);
+    }
+}
+
 /* The fields of a tab-separated line, the end of line taken off: how many (at most max) */
 static int split(char *line, char **f, int max) {
     int n = 0;

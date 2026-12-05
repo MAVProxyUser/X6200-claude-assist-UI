@@ -11459,6 +11459,19 @@
   "manual_ref": "### Internet radio"
  },
  {
+  "id": "iradio-plain-names",
+  "area": "app-iradio",
+  "feature": "Station names, countries and song titles in the letters the window's font has: accents left off, quotes and dashes plain; a name in another script shown as its stream's host (after its Latin part)",
+  "radios": [
+   "x6100",
+   "x6200"
+  ],
+  "needs": null,
+  "how_to_confirm": "POST /api/iradio favourites named in accented Latin, Arabic and Cyrillic: the app's rows read Radio ..., the host, 'FM (host)' (OCR); favorites.tsv keeps the names",
+  "suite_has": null,
+  "manual_ref": "### Internet radio"
+ },
+ {
   "id": "iradio-stops-on-tx",
   "area": "app-iradio",
   "feature": "Playback stops as soon as the radio transmits, whatever keys it; nothing in it keys the radio",

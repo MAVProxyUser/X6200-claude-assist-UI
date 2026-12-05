@@ -44,6 +44,13 @@ bool iradio_playable(const iradio_station_t *s, bool every);
 /* The list's second column: "MP3 128k BE"; no in the place of the country for one not played ("AAC 64k not playable") */
 void iradio_info(const iradio_station_t *s, bool every, char *buf, size_t size, const char *no);
 
+/* text as the window's font can draw it (ASCII; anything else drew a box each, 2026-12-04: a list of names in Pashto
+ * and Telugu all boxes): Latin letters without their accents (Latin-1 and Latin Extended-A: Radio for Rádio, Lodz for
+ * Łódź), typographic quotes and dashes as plain ones, anything else left out. When more was left out than kept (a name
+ * in another script: Arabic, Cyrillic, Telugu ...), url's host (www. dropped) stands in, after what was kept if
+ * anything: so each station still reads apart. url NULL or "": none (a song's title) */
+void iradio_plain(char *dst, size_t size, const char *text, const char *url);
+
 /* The favourites: at most max read; written whole and put in place by a rename, on the card before (FAT).
  * The folder is made when missing */
 int  iradio_load(const char *path, iradio_station_t *out, int max);

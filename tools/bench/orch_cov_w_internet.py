@@ -1957,6 +1957,58 @@ def t_iradio_offline(o):
         oa.home_both(o)
 
 
+# names in letters the window's font has not (iradio_plain): an accented one, one in Arabic, one in Cyrillic with
+# a Latin word; the addresses never answer (.invalid), nothing is played
+PLAIN_STATIONS = [("Rádio Bénch Ação", "http://bench-latin.invalid/s", "Radio Bench Acao"),
+                  ("راديو بنش", "http://www.bench-arabic.invalid/s",
+                   "bench-arabic.invalid"),
+                  ("Радио Бенч FM", "http://bench-cyrillic.invalid/s",
+                   "FM (bench-cyrillic.invalid)")]
+
+
+def t_iradio_plain(o):
+    """Internet radio's names in the letters its font has (both radios; 2026-12-04 the X6200 showed a list of Pashto
+    and Telugu names as rows of boxes): three favourites from the web page (an accented name, one in Arabic, one in
+    Cyrillic with a Latin word); the app opens on them: the accented one without its accents, the Arabic one as its
+    stream's host (www. dropped), the Cyrillic one as its Latin word and the host; favorites.tsv keeps the names as
+    given. Nothing played; the favourites and the country put back"""
+    res = {}
+    try:
+        with kept_each(o, FAV, CC_FILE, IR_STATUS):
+            with o.step("three favourites from the web: accented, Arabic, Cyrillic") as s:
+                def add(n, r):
+                    oa.ssh(r, f"mkdir -p /mnt/iradio; : > {FAV}")
+                    for name, url, _ in PLAIN_STATIONS:
+                        _web(r, "/api/iradio", "POST", {"name": name, "url": url})
+                    got = _web(r, "/api/iradio")[1].get("stations", [])
+                    if [(x["name"], x["url"]) for x in got] != [(a, b) for a, b, _ in PLAIN_STATIONS]:
+                        raise Refused(f"{n}: the favourites after the web's adds: {got}")
+                    return len(got)
+                res["added"] = oa.each(o, add)
+                s.confirm(str(res["added"]))
+            with o.step("the app on its favourites: plain letters, the host for the other scripts") as s:
+                oa.open_both(o, 201, "Internet radio")
+                time.sleep(1.5)
+                out = res["rows"] = {}
+                for n, r in o.r.items():
+                    txt = _text(o, r, "iradio plain names", box=oa.WINDOW_BOX)[1]
+                    out[n] = {want: oa.ocr_alike(txt, want) for _, _, want in PLAIN_STATIONS}
+                    if not all(out[n].values()):
+                        raise Refused(f"{n}: the rows {out[n]} ({' '.join(txt.split())[:200]!r})")
+                s.confirm(str(out))
+            with o.step("favorites.tsv keeps the names as given") as s:
+                kept = {n: [ln.split("\t")[0] for ln in _favs(r).splitlines() if ln] for n, r in o.r.items()}
+                if any(v != [a for a, _, _ in PLAIN_STATIONS] for v in kept.values()):
+                    raise Refused(f"favorites.tsv's names {kept}")
+                s.confirm("as given")
+            oa.close_both(o)
+        return True, f"Internet radio's names in plain letters, the host for other scripts: {res['rows']}", res
+    except Refused as e:
+        return False, str(e), res
+    finally:
+        oa.home_both(o)
+
+
 def _cache_rows(r, key):
     """A list in the helper's cache (rootfs/usr/sbin/x6100-iradio listing: country-CC, top, search-TEXT, '-mp3' on an
     image without ffmpeg): (its file, its mtime, [(name, url, codec), ...] in the list's order)"""
@@ -3045,6 +3097,7 @@ COVERS = {
     "inet-prop-fetch": ([], ["prop-conditions-fetch"]),
     "iradio-offline": (["iradio-error-reasons"], ["iradio-open-lists", "iradio-favourite",
                                                   "iradio-list-country-search"]),
+    "iradio-plain": (["iradio-plain-names"], []),
     "inet-iradio": (["iradio-open-lists", "iradio-play-stop", "iradio-favourite", "iradio-list-country-search"],
                     ["iradio-network-policy"]),
     "inet-iradio-ear": ([], ["iradio-replaces-receiver"]),
@@ -3099,6 +3152,8 @@ def tests(Test, A, B):
              "after 5 min (internet)", t_prop_fetch, 420),
         Test("iradio-offline", "both RX", "Internet radio with no internet: web favourites, open on them, the error "
              "reasons (a web page, HTTP 404), a stream address searched in and out", t_iradio_offline, 150),
+        Test("iradio-plain", "both RX", "Internet radio's names in the font's letters: accents off, the stream's host "
+             "for a name in another script (web favourites, nothing played)", t_iradio_plain, 90),
         Test("inet-iradio", "both RX", "Internet radio: the lists, Country, List, Search, Favourite, an MP3 station "
              "played and stopped, nothing while closed, the cache (internet)", t_iradio_live, 480),
         Test("inet-iradio-ear", "both RX", "a station on the speaker in place of the receiver, back at Stop: by the "

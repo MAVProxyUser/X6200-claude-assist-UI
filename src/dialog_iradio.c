@@ -667,7 +667,7 @@ static void show_row(int r) {
 
 static void table_fill(void) {
     int  n = rows_shown();
-    char info[48];
+    char info[48], name[96];    /* the name as the font draws it (iradio_plain) */
 
     lv_obj_scroll_to_y(table, 0, LV_ANIM_OFF);
     if (!n) {
@@ -688,12 +688,14 @@ static void table_fill(void) {
     lv_table_clear_cell_ctrl(table, 0, 0, LV_TABLE_CELL_CTRL_MERGE_RIGHT);
     for (int r = 0; r < n; r++) {
         if (picking) {
-            lv_table_set_cell_value_fmt(table, r, 0, "%s", countries[r].name);
+            iradio_plain(name, sizeof(name), countries[r].name, NULL);
+            lv_table_set_cell_value_fmt(table, r, 0, "%s", name);
             snprintf(info, sizeof(info), "%s  %u", countries[r].cc, countries[r].stations);
         } else {
             const iradio_station_t *s = &list[r];
 
-            lv_table_set_cell_value_fmt(table, r, 0, "%s%s", kind != L_FAV && is_fav(s->url) ? "* " : "", s->name);
+            iradio_plain(name, sizeof(name), s->name, s->url);
+            lv_table_set_cell_value_fmt(table, r, 0, "%s%s", kind != L_FAV && is_fav(s->url) ? "* " : "", name);
             iradio_info(s, every, info, sizeof(info), _("not playable"));
         }
         lv_table_set_cell_value_fmt(table, r, 1, "%s", info);
@@ -712,7 +714,7 @@ static void label_set(lv_obj_t *l, const char *text) {
 
 /* The header, the station playing and its state */
 static void show_state(void) {
-    char        line[256];
+    char        line[256], name[96], title[200];
     const char *state;
 
     switch (pstate) {
@@ -729,14 +731,18 @@ static void show_state(void) {
             state = fetching ? _("Loading") : _("Stopped");
             break;
     }
-    snprintf(line, sizeof(line), _("Internet radio - %s"), list_title());
+    iradio_plain(name, sizeof(name), list_title(), NULL);     /* a country's name: Turkiye for Türkiye */
+    snprintf(line, sizeof(line), _("Internet radio - %s"), name);
     label_set(frame.head_left, line);
     label_set(frame.head_right, state);
     lv_obj_set_style_text_color(frame.head_right, pstate == P_PLAYING ? TC(accent) : pstate == P_ERROR ? TC(err)
                                                                                  : TC(text_head), 0);
-    label_set(now_lbl, playing.url[0] ? playing.name : _("Nothing playing"));
+    if (playing.url[0])
+        iradio_plain(name, sizeof(name), playing.name, playing.url);
+    label_set(now_lbl, playing.url[0] ? name : _("Nothing playing"));
     lv_obj_set_style_text_color(info_lbl, pstate == P_ERROR ? TC(err) : TC(text_dim), 0);
-    snprintf(line, sizeof(line), "%s%s%s", pdetail, pdetail[0] && ptitle[0] ? "   " : "", ptitle);
+    iradio_plain(title, sizeof(title), ptitle, NULL);      /* the song's title: its letters as the font has them */
+    snprintf(line, sizeof(line), "%s%s%s", pdetail, pdetail[0] && title[0] ? "   " : "", title);
     label_set(info_lbl, line);
 }
 
@@ -1028,10 +1034,13 @@ static void fav_cb(button_data_t *b) {
         load_favs();
         return;
     }
+    char name[96];
+
+    iradio_plain(name, sizeof(name), s.name, s.url);
     if (i >= 0) {
-        msg_update_text_fmt("Out of the favourites: %s", s.name);
+        msg_update_text_fmt("Out of the favourites: %s", name);
     } else {
-        msg_update_text_fmt("In the favourites: %s", s.name);
+        msg_update_text_fmt("In the favourites: %s", name);
     }
     if (kind == L_FAV) {
         int keep = sel;

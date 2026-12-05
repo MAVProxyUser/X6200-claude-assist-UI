@@ -244,7 +244,38 @@ static void test_country_file(void) {
     rmdir(dir);
 }
 
+/* iradio_plain: what the window's ASCII font can draw */
+static void test_plain(void) {
+    char b[64];
+
+    iradio_plain(b, sizeof(b), "R\xc3\xa1" "dio Comercial", "http://x.example/a");
+    STREQ(b, "Radio Comercial");
+    iradio_plain(b, sizeof(b), "\xc5\x81\xc3\xb3" "d\xc5\xba \xc3\x96sterreich \xc3\x86\xc3\x9f \xc5\x92", NULL);
+    STREQ(b, "Lodz Osterreich AEss OE");
+    iradio_plain(b, sizeof(b), "Rock \xe2\x80\x93 the \xe2\x80\x9c" "80s\xe2\x80\x9d \xe2\x80\x99n\xe2\x80\xa6", NULL);
+    STREQ(b, "Rock - the \"80s\" 'n...");
+    /* another script: the host stands in, after what was kept */
+    iradio_plain(b, sizeof(b), "\xd8\xb1\xd8\xa7\xd8\xaf\xdb\x8c\xd9\x88 \xd8\xaa\xd9\x84\xd9\x88\xdb\x8c\xd8\xb2\xdb\x8c\xd9\x88\xd9\x86",
+                 "https://www.rta.example:8000/live.mp3");
+    STREQ(b, "rta.example");
+    iradio_plain(b, sizeof(b), "\xd0\xa0\xd0\xb0\xd0\xb4\xd0\xb8\xd0\xbe \xd0\xa0\xd0\xb5\xd1\x82\xd1\x80\xd0\xbe FM",
+                 "http://retro.example/fm");
+    STREQ(b, "FM (retro.example)");
+    /* a few emoji in a Latin name: kept as the name */
+    iradio_plain(b, sizeof(b), "\xf0\x9f\x8e\xb5 Jazz Radio \xf0\x9f\x8e\xb7", "http://jazz.example/");
+    STREQ(b, "Jazz Radio");
+    /* a song's title: no host */
+    iradio_plain(b, sizeof(b), "\xe0\xb0\xa4\xe0\xb1\x86\xe0\xb0\xb2\xe0\xb1\x81\xe0\xb0\x97\xe0\xb1\x81", NULL);
+    STREQ(b, "");
+    /* a broken byte, a cut character, a short buffer */
+    iradio_plain(b, sizeof(b), "A\xff B\xc3", NULL);
+    STREQ(b, "A B");
+    iradio_plain(b, 6, "Caf\xc3\xa9 Bleu", NULL);
+    STREQ(b, "Cafe");
+}
+
 int main(void) {
+    test_plain();
     test_stations();
     test_countries();
     test_file();
