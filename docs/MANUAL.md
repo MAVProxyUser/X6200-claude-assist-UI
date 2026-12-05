@@ -1043,9 +1043,12 @@ the time they show stays true (up to v0.3.12.39 they stopped while it sent).
   never stops it. SCAN CFG's F1 SCANS: THE CHANNELS and EMERGENCY's scan come first ([GMRS](#gmrs-listening-only)).
   What each does on a signal is SCAN CFG's style: BROWSE marks it (A) or moves B's channel to each picture's
   strongest and goes on; SCANNER, SAMPLER, STOP & STAY and SURVEY stop on it (A only inside the band scanned). Both
-  put what they stop on into C LOG, and B's scan goes on behind the other screens. Turning the MFK or the VFO stops
-  a scan where it is. A never stops on one of the radio's own carriers that [Birdie Cal](#birdie-cal) has kept
-  (within 300 Hz): they stay marked, as signals skipped with F3 are. A strong station near the dial can still show a
+  put what they stop on into C LOG, and B's scan goes on behind the other screens. F1 pressed with A already
+  stopped on a signal: A stays on it as the style says (SCANNER while it talks) and the scan goes on after it; a stop
+  that never ends by itself (STOP & STAY's, one chosen by hand or held by a turn of the VFO, any in BROWSE) is let go
+  and the band scanned at once. Turning the MFK or the VFO stops a scan where it is. A never stops on one of the
+  radio's own carriers that [Birdie Cal](#birdie-cal) has kept (within 300 Hz): they stay marked, as signals skipped
+  with F3 are. A strong station near the dial can still show a
   weaker copy of itself mirrored about the picture's middle on the X6100 (its receiver's image), which A may stop on.
 - **F2 BAND** (A: the next band, the BAND keys too, the scan going on there; 30 M and 19 M BC are heard on WWV at
   10 and 15 MHz, just outside them, and BAND and SCAN still count that as the band) or **PRESET** (B: NOAA weather, 2 m,
@@ -1248,7 +1251,8 @@ Then two rows for both radios:
   app and the web page's Channels keep it, /mnt/channels.json), each on the radio that takes it, as D's RX says: A's
   F1 steps the X6200 through the channels it takes (HF, 6 m) on each one's own frequency, mode, AGC, preamp and
   attenuator (as the CHANNELS app recalls them), B's F1 the SDR
-  through the VHF/UHF ones, the step time on each. One that talks goes into C LOG, and the scan stops on it as the
+  through the VHF/UHF ones, the step time on each. One that talks goes into C LOG under the channel's name (A's as
+  B's), and the scan stops on it as the
   style says (BROWSE marks it and goes on); A stops only on a signal within 5 kHz of the channel. The row says how
   many channels each radio has; A's F1 says CHANS and its BAND box the channel's name while it runs. Changing the row
   while a scan runs switches that scan over at once. D's F1 SCAN still scans the band chosen there.
@@ -6824,7 +6828,9 @@ message:
   to 60 s); the receiver is off meanwhile. Press Stop (the same button) to end
   it. **Do not press the mic's PTT while recording**: the base would send your
   voice as ordinary SSB. If the radio keys under a recording (the PTT, CAT),
-  the recording is dropped.
+  or its PTT is pressed, the recording is dropped and the window says so. The
+  X6100's base does not key at all while it records, so there it is the press
+  that drops the recording.
 - The window says "encoding" until the over is ready, then "over ready" with
   its length. Send keys the radio and plays it at **RADE's own power**: Power
   on the second page, 0.5, 1, 2 (the default) or 3 W. The radio's power

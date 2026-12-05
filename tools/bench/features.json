@@ -982,7 +982,7 @@
  {
   "id": "sentry-a-scan-lets-go-of-lock",
   "area": "sentry-A",
-  "feature": "A's F1 (or SCAN CFG's SWEEP) starting a scan lets go of a lock A was on, held ones too (a turn of the VFO holds it), and scans at once; F1 turning the scan off keeps the lock (the OSD says A stays on it)",
+  "feature": "A's F1 (or SCAN CFG's SWEEP) starting a scan lets go of a lock that never ends by itself (held: STOP & STAY's, chosen by hand, a turn of the VFO; or any outside AUTO) and scans at once; an AUTO lock stays as the style says (SCANNER: while it talks) and the scan goes on after it; F1 turning the scan off keeps the lock (the OSD says A stays on it)",
   "radios": [
    "x6100",
    "x6200"
@@ -8563,7 +8563,7 @@
  {
   "id": "rade-rec",
   "area": "app-rade",
-  "feature": "Rec from the hand mic (up to 60 s) encoded as you speak, receiver off meanwhile, 'encoding' then 'over ready'; dropped if the radio keys; built-in mic not usable",
+  "feature": "Rec from the hand mic (up to 60 s) encoded as you speak, receiver off meanwhile, 'encoding' then 'over ready'; dropped if the radio keys or its PTT is pressed (the X6100's base keys not while it records); built-in mic not usable",
   "radios": [
    "x6100",
    "x6200"

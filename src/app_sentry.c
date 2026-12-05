@@ -7332,6 +7332,14 @@ static void track_start(int32_t hz, bool auto_) {
          * 26.985 to 26.982, off the net (2026-12-05) */
         id.tune_hz = (int32_t)anchor;
         id.mode    = cparam_i_get(cfg_cur_mode);   /* the hop set the channel's */
+        /* and C LOG's row under the channel's name, as B's channel stops are: the talker's own place named it after
+         * the band ('HAM 20 M - VOICE USB' for EMERGENCY's MMSN 20 M, e-scan-stop 2026-12-05) */
+        const char *nm = a_gmrs() ? (gmrs_ch(gmrs_scan_ch(a_chan)) ? gmrs_ch(gmrs_scan_ch(a_chan))->name : "")
+                                  : a_chan >= 0 ? scan_ch_name(a_chan) : "";
+        if (nm && nm[0]) {
+            snprintf(id.name, sizeof(id.name), "%s", nm);
+            snprintf(id.label, sizeof(id.label), "%s", nm);
+        }
     }
     if (!tune(id.tune_hz, id.mode)) return;
     if (emer_scan) e_hear(HEAR_X6200);  /* EMERGENCY's scan: heard, the one that stopped (E's LISTEN AUTO) */
@@ -7745,10 +7753,14 @@ static void set_routine(routine_t r) {
     /* the dial as it is now A's own: a turn of the VFO just before F1, not yet seen by a_dial_check (no frame since),
      * was taken for a set from outside and stopped the scan F1 had just started (sentry-a-place, 2026-11-28) */
     a_dial_own = cparam_i_get(cfg_fg_freq);
-    /* A scan or the sweep started: a lock A had is let go, a held one too (a turn of the VFO holds it), or the scan
-     * waited behind it for good (sentry_step tracks a lock first). Turned off, A stays on it: SCAN CFG's F2 goes on.
-     * The priority channel's is a_prio_step's own */
-    if (r != ROUT_BAND && trk.on && !trk_prio) {
+    /* A scan or the sweep started: a lock that never ends by itself is let go, or the scan waited behind it for good
+     * (sentry_step tracks a lock first): a held one (STOP & STAY's, chosen by hand, a turn of the VFO) or any outside
+     * AUTO (BROWSE's MFK push). An AUTO lock stays and ends as SCAN CFG's style says (SCANNER: while it talks, then
+     * GO ON AFTER), the scan going on from there: let go, the signal stayed marked visited from its lock and the new
+     * scan passed it by for two minutes while it still talked (sentry-lock 2026-12-05: the X6200's 360 kHz picture
+     * had the carrier, and AUTO its lock, before F1). Turned off, A stays on it: SCAN CFG's F2 goes on. The priority
+     * channel's is a_prio_step's own (the same rule as track_step's end) */
+    if (r != ROUT_BAND && trk.on && !trk_prio && (trk.held || smode != MODE_AUTO)) {
         track_end();
         scan_a_next = sweep_next = 0;
     }

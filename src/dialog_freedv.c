@@ -262,8 +262,10 @@ static void show_tx_state(void)
     set_text(lbl_cpu, b, t.encode_ms_max > 100 ? TC(warn) : TC(text_dim));
 
     if (st == ST_REC) {
-        /* The radio keyed under the recording (the mic's PTT, CAT): it would send the voice itself, not RADE */
-        if (radio_get_state() != RADIO_RX) {
+        /* The radio keyed under the recording (the mic's PTT, CAT): it would send the voice itself, not RADE. Or its
+         * PTT pressed: the X6100's base takes no PTT while it records (the hand mic into Linux), so the press was lost
+         * and the recording went on with nothing said (rade-over 2026-12-05) */
+        if (radio_get_state() != RADIO_RX || radio_get_ptt()) {
             rec_end();
             over_drop();
             rx_resume();
