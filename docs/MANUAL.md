@@ -1454,7 +1454,8 @@ written through to the card before it replaces the last copy, so a power cut kee
   the low band, 6 m: A held there, MANUAL, till its scan is started again), B's SDR for the rest (AM on the airbands, 243.0 too, else FM), and lets go of a
   transmitter armed on A or G; OPENS IN says `RX ONLY` on each. **F1 SCAN ALL** (with EMERGENCY chosen) scans all
   of them at once: A the X6200's twelve (CB, the HF nets, the low band, Red Cross, 6 m), B the SDR's 53 in frequency
-  order (its stick moves least), each stopping on one that talks and staying as long as it talks, whatever SCAN CFG's style says; heard on
+  order (its stick moves least), each stopping on one that talks and staying as long as it talks, whatever SCAN CFG's style says
+  (A stops on the channel itself, in its mode, not on the talker's own place a few kHz off; so do A's CH and GMRS scans); heard on
   the speaker is the radio that stopped last. The list marks the row each radio is on (`A` or `B` after the
   frequency, `*B` where B has stopped) and WHAT IT IS says where both are; the finds go into C's Signal Log under the channel's name. F1 again,
   or A's or B's F1, or SCAN CFG's SCANS, ends it, the radios staying where they are. Receive only throughout.

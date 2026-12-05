@@ -6353,6 +6353,13 @@ static void osd(const char *title, const char *text, int bar) {
 
     lv_label_set_text(title_l, title);
     lv_label_set_text(text_l, text);
+    /* over whatever opened since it was made (F's SDR POOL panel, brought forward when it opens, hid its title: the
+     * pool's F4 said NO RTL FREE under it, 12-05): its parts are the root's own, each forward in its order */
+    lv_obj_move_foreground(frame);
+    lv_obj_move_foreground(title_l);
+    lv_obj_move_foreground(text_l);
+    lv_obj_move_foreground(bar_frame);
+    lv_obj_move_foreground(bar_obj);
     lv_obj_clear_flag(frame, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(title_l, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(text_l, LV_OBJ_FLAG_HIDDEN);
@@ -7319,6 +7326,13 @@ static void track_start(int32_t hz, bool auto_) {
     ident_t id;
 
     identify(hz, &id);
+    if (routine == ROUT_SCAN && scan_a_band < 0 && (scan_chans || emer_scan || a_gmrs()) && anchor) {
+        /* a channel scan's stop (CH, EMERGENCY's, GMRS's): A stays on the channel in its mode, the signal near it
+         * (A_CHAN_NEAR) only what stopped it. Tuned to the signal's own place, EMERGENCY's 7.268 went to 7.2721 and
+         * 26.985 to 26.982, off the net (2026-12-05) */
+        id.tune_hz = (int32_t)anchor;
+        id.mode    = cparam_i_get(cfg_cur_mode);   /* the hop set the channel's */
+    }
     if (!tune(id.tune_hz, id.mode)) return;
     if (emer_scan) e_hear(HEAR_X6200);  /* EMERGENCY's scan: heard, the one that stopped (E's LISTEN AUTO) */
     memset(&trk, 0, sizeof(trk));
