@@ -111,6 +111,8 @@ static const theme_set_t total_black_colors[] = {   /* over deck_colors */
 #define SY_DIM   0x674d16   /* the Sentry's dim (amber 110/255 over the black) */
 #define SY_FAINT 0x332810   /* the Sentry's faint (50/255) */
 #define SY_ROW   0x15110a   /* a row a shade off the black */
+#define SY_LED   0xffffff   /* the knob's LED on its button: white, as the amber's pale accent was the MFK's own
+                             * marks and hid it (the palettes' red would break the amber, 12-05) */
 static const theme_set_t sentry_colors[] = {
     {TC_bg, SY_INK},            {TC_panel, SY_INK},          {TC_panel_border, SY_AMB},     {TC_bar, SY_INK},
     {TC_bar_grad, SY_INK},      {TC_bar_border, SY_AMB},     {TC_strip, SY_INK},            {TC_strip_grad, SY_INK},
@@ -118,7 +120,7 @@ static const theme_set_t sentry_colors[] = {
     {TC_btn, SY_INK},           {TC_btn_grad, SY_INK},       {TC_btn_border, SY_AMB},       {TC_btn_text, SY_AMB},
     {TC_btn_active, SY_AMB},    {TC_btn_active_grad, SY_AMB}, {TC_btn_active_border, SY_AMB}, {TC_btn_active_text, SY_INK},
     {TC_btn_page, SY_INK},      {TC_btn_page_text, SY_AMB},  {TC_btn_off_text, SY_DIM},     {TC_btn_off_border, SY_FAINT},
-    {TC_btn_mark, SY_DIM},      {TC_btn_mark_assigned, SY_MID}, {TC_btn_mark_active, SY_SOFT},
+    {TC_btn_mark, SY_DIM},      {TC_btn_mark_assigned, SY_MID}, {TC_btn_mark_active, SY_LED},
     {TC_card, SY_FAINT},        {TC_focus, SY_AMB},          {TC_focus_text, SY_INK},       {TC_edited, SY_SOFT},
     {TC_list, SY_INK},          {TC_row, SY_ROW},            {TC_popup, SY_INK},            {TC_popup_border, SY_AMB},
     {TC_side, SY_INK},          {TC_chip, SY_ROW},           {TC_sel_bg, SY_AMB},           {TC_sel_text, SY_INK},

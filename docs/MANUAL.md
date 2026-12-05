@@ -10023,8 +10023,9 @@ to its button instead. A theme file sets the size and the capitals with
 `btn_text_size` and `btn_caps`.
 
 Encoder LED. The bottom buttons show which encoder their control is on. The
-control the encoder adjusts now has a red LED, which follows button presses
-and encoder changes. A theme can draw the LED with an image.
+control the encoder adjusts now has a red LED (white in the Sentry theme, which
+keeps to its amber), which follows button presses and encoder changes. A theme can
+draw the LED with an image.
 
 Fonts. Sony Sketch, Roboto and DejaVu (default) are in Settings > Display >
 INTERFACE > Font. Arial is set by a theme's `font`; its LVGL sizes are
