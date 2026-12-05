@@ -3556,22 +3556,38 @@ def _temp_c(r):
     return (round((raw + off) * scale) + 500) // 1000, "pmu"
 
 
+OPS_TEMP_BOX = (660, 4, 760, 20)            # Ops Room's clock frame: EXTERNAL, the temperature, the battery's %
+
+
 def _temps_read(text):
     """The 'NNC' figures in an OCR text (the slashed zero as 8/9/O read too)"""
     t = text.upper().replace("O", "0")
     return [int(x) for x in re.findall(r"(?<![\d.])(\d{2})\s?[C°](?![A-Z])", t)]
 
 
+_TEMP_LETTERS = str.maketrans("SBEAO", "58880")     # the pixel font's digits read as letters in 'NNC'
+
+
+def _temp_alike(v):
+    """v and what it is when a digit read 8 or 9 was the pixel font's slashed zero ('60C' read 68, 12-05)"""
+    s = f"{v:02d}"
+    out = {v}
+    for i, ch in enumerate(s):
+        if ch in "89":
+            out.add(int(s[:i] + "0" + s[i + 1:]))
+    return out
+
+
 def _temp_ok(vals, want, tol=3):
-    return want is None and bool(vals) or any(abs(v - want) <= tol for v in vals)
+    return want is None and bool(vals) or any(abs(a - want) <= tol for v in vals for a in _temp_alike(v))
 
 
 def t_temp(o):
     """On each radio, the temperature (the processor's thermal zone, read every 5 s by the GUI) in whole degrees: on
     the classic screen's top bar ('NNC'), in the Sentry's page A title, on page G (the X6200's alternating 'CPU nnC'
-    and 'PMU nnC' every 4 s: two pictures 4.5 s apart, both seen), in the Ops Room theme (its folder copied from the
-    source's themes/ to /mnt/themes when not there, removed after) and in Amber Trey's status line (cfg theme_name,
-    live). Each within 3 degrees of the zone's reading; the theme and the font put back as found"""
+    and 'PMU nnC' every 4 s: pictures timed to the clock's blocks, both seen), in the Ops Room theme (its folder
+    copied from the source's themes/ to /mnt/themes when not there, removed after) and in Amber Trey's status line
+    (cfg theme_name, live). Each within 3 degrees of the zone's reading; the theme and the font put back as found"""
     oc = _oc()
     res = {}
     try:
@@ -3589,6 +3605,10 @@ def t_temp(o):
                              [oa.ocr(p, box=(628, 34, 800, 62), psm=m, scale=3) for m in (7, 11)])
                 vals = _temps_read(t) + [int(x) for x in re.findall(r"\d%\s*(\d{2})[C0OU°]?(?=\s|$)",
                                                                     " ".join(t.upper().split()))]
+                # the X6200's '91% 1h21 58C' (the battery's time between): '58C' read 'Sec', 'Sac' (12-05)
+                vals += [int(a.translate(_TEMP_LETTERS) + b.translate(_TEMP_LETTERS)) for a, b in
+                         re.findall(r"(?:\d%|\dH\d{2})\s+([0-9SB])([0-9OSBEA])\s?[CUO0°](?=\s|\||$)",
+                                    " ".join(t.upper().split()))]
                 out["classic"] = vals
                 if not _temp_ok(vals, want):
                     raise Refused(f"{n}: the top bar reads {vals}, the zone {want} C")
@@ -3598,9 +3618,15 @@ def t_temp(o):
                 time.sleep(2)
                 # both title lines (the temperature is on the second, y 24-38: the box stopped at 30, 12-04), and
                 # the figure after the clock's zone with its C read as 0 ('22:06 EST 440 99%')
-                t = oa.ocr(oa.shot(o, r, "sentry title temperature"), box=(0, 0, 800, 44), psm=11, scale=3)
-                vals = _temps_read(t) + [int(x) for x in re.findall(r"\d{1,2}:\d{2}\s*[A-Z]{2,5}\s+(\d{2})[C°0O]?(?=\s|$)",
-                                                                    " ".join(t.upper().split()))]
+                # the second line alone too, at scale 4 and stretched, and S for 5 ('59C' read 'S9C' in the whole
+                # title, the X6200, 12-05)
+                p = oa.shot(o, r, "sentry title temperature")
+                t = "\n".join([oa.ocr(p, box=(0, 0, 800, 44), psm=11, scale=3),
+                               oa.ocr(p, box=(0, 24, 800, 44), psm=7, scale=4),
+                               oa.ocr(p, box=(0, 24, 800, 44), psm=7, scale=3, stretch=True)])
+                after = r"\d{1,2}:\d{2}\s*[A-Z]{2,5}\s+([0-9SB])([0-9OSBEA])[C°0O]?(?=\s|$)"
+                vals = _temps_read(t) + [int(a.translate(_TEMP_LETTERS) + b.translate(_TEMP_LETTERS))
+                                         for a, b in re.findall(after, " ".join(t.upper().split()))]
                 out["sentry_a"] = vals
                 if not _temp_ok(vals, want):
                     raise Refused(f"{n}: page A's title reads {vals}")
@@ -3608,15 +3634,23 @@ def t_temp(o):
             with o.step(f"{n}: page G: 'CPU nnC'" + (" and 'PMU nnC' in turn" if n == H.B else "")) as st:
                 oa.page_both(o, "G")
                 seen = {}
-                for k in range(3):
+                for k in range(4):
+                    # CPU in the clock's even 4 s blocks, PMU in the odd ones (app_sentry.c, the X6200): each picture
+                    # taken early in a block, CPU's and PMU's in turn (three 7.5 s apart all fell in CPU's, 12-05)
+                    half = k % 2
+                    end = time.time() + 9
+                    while time.time() < end and not (half * 4 + 0.4 <= time.time() % 8 < half * 4 + 1.4):
+                        time.sleep(0.1)
                     p = oa.shot(o, r, f"page G temperature {k + 1}")
                     txt = (oa.ocr(p, psm=11, scale=2, upright=True) + "\n" + oa.ocr(p, psm=11, scale=2)).upper()
                     for tag in ("CPU", "PMU"):
                         # its C read as 0 or a euro sign too ('PMU 440', 'PMU 44€': the X6100's PMU 44C, 12-04)
-                        m = re.search(tag + r"\s*(\d{2})\s?[C0€]?(?!\d)", txt.replace("O", "0"))
+                        # and S for 5 ('CPU S9C', 12-05)
+                        m = re.search(tag + r"\s*([0-9SB]\d)\s?[C0€]?(?!\d)", txt.replace("O", "0"))
                         if m:
-                            seen[tag] = int(m.group(1))
-                    time.sleep(4.5)
+                            seen[tag] = int(m.group(1).translate(_TEMP_LETTERS))
+                    if len(seen) == 2 or (seen and n != H.B):
+                        break
                 out["g"] = seen
                 if not seen or (n == H.B and len(seen) < 2):
                     raise Refused(f"{n}: page G showed {seen}")
@@ -3634,7 +3668,13 @@ def t_temp(o):
                     oc.classic(r)
                     bench.cfg_set(r, "theme_name", "Ops Room")
                     time.sleep(6)
-                    vals = _temps_read(oa.ocr(oa.shot(o, r, "ops room temperature"), psm=11, scale=2))
+                    pic = oa.shot(o, r, "ops room temperature")
+                    vals = _temps_read(oa.ocr(pic, psm=11, scale=2))
+                    # its small figure in the top right corner, before the battery's % (the whole screen's read
+                    # missed it on the X6100, 12-05): read alone, its C as 0 too
+                    for kw in (dict(scale=4), dict(scale=3), dict(stretch=True)):
+                        vals += [int(x) for x in re.findall(r"(?<![\d.])(\d{2})\s?[C0°](?![\dA-Z%])",
+                                                            oa.ocr(pic, box=OPS_TEMP_BOX, psm=7, **kw).upper())]
                     out["ops_room"] = vals
                     if not _temp_ok(vals, want):
                         raise Refused(f"{n}: Ops Room reads {vals}")

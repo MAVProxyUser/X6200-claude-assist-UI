@@ -2702,6 +2702,57 @@ def _b_plot_judge(n, p, ac, km, sel, geom):
     return {"dots": f"{found}/{len(pts)}", "ground": len(cols["ground"]), "emerg": len(cols["emerg"])}
 
 
+def _b_label_reads(p, x, y, right):
+    """The name beside a plot dot at (x, y), read alone (dialog_flights.c draws it in sony_14 from x+6, y-8; the
+    plot's right edge clips it): its lit pixels black on white and the grey inverted, each at scales 4 and 6, psm 7
+    and 8, capitals and digits only, from x+3 and x+6. The plot's names are the smallest text on the screen: the
+    whole plot's read got a six-letter name only by its first four, from the list beside it (12-05)"""
+    from PIL import Image, ImageOps
+    if not p or not os.path.exists(oa.TESSERACT):
+        return []
+    whole, out = Image.open(p).convert("L"), []
+    for dx in (3, 6):
+        box = (int(round(x)) + dx, int(round(y)) - 9, int(min(x + 97, right)), int(round(y)) + 9)
+        if box[2] - box[0] < 8:
+            continue
+        im = whole.crop(box)
+        top = max(im.getdata())
+        if top < 60:
+            continue
+        bw = im.point(lambda v, t=top // 2: 0 if v > t else 255)
+        inv = ImageOps.invert(ImageOps.autocontrast(im))
+        for pic, sc, how in ((bw, 4, Image.NEAREST), (bw, 6, Image.NEAREST), (inv, 4, Image.LANCZOS),
+                             (inv, 6, Image.LANCZOS)):
+            tmp = f"{p}.label.png"
+            ImageOps.expand(pic.resize((pic.width * sc, pic.height * sc), how), border=20, fill=255).save(tmp)
+            try:
+                for psm in (7, 8):
+                    out.append(subprocess.run([oa.TESSERACT, tmp, "-", "--psm", str(psm), "-c",
+                                               "tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"],
+                                              capture_output=True, text=True, timeout=30).stdout.strip())
+            finally:
+                with contextlib.suppress(OSError):
+                    os.remove(tmp)
+    return out
+
+
+def _b_label_named(p, a, km, geom, right):
+    """a's name read beside its dot: a read alike to 0.8 (difflib) or more (one read with a 6 before it, the dot's edge,
+    still alike)"""
+    import difflib
+    ident = _b_ident(a)
+    d, b = float(a.get("dist_km") or 0), float(a.get("brg") or 0)
+    if not ident or d > km:
+        return False
+    cx, cy, rad, _ = geom
+    x, y = cx + rad * d / km * math.sin(math.radians(b)), cy - rad * d / km * math.cos(math.radians(b))
+    # a dot near the plot's right edge has its name clipped there (drawn rightwards, the plot clips it): what fits
+    # judged, sony_14 about 6.5 px a letter (four letters of six shown, 12-05)
+    w = oa.squash(ident)[:max(3, int((right - x - 6) / 6.5))]
+    return any(difflib.SequenceMatcher(None, oa.squash(t)[:len(w) + 2], w).ratio() >= 0.8
+               for t in _b_label_reads(p, x, y, right))
+
+
 def t_b_flights_plot(o):
     """Flights (203) on both, the answer in /tmp/x6100-flights.json: the list nearest first (the answer's order, its
     distances rising) and its six rows as the code writes them (flight/registration/hex, type, 'N m'/ground,
@@ -2750,14 +2801,34 @@ def t_b_flights_plot(o):
                 if not geom:
                     raise Refused(f"{n}: the plot's cross lines not found left of the list")
                 cx, cy, rad, _ = geom
-                plot_box = (int(cx - rad - 4), max(0, int(cy - rad - 22)), int(cx + rad + 48), int(cy + rad + 4))
+                # the plot alone, the list's first letters kept out: its first four letters passed for the plot's
+                # name (12-05)
+                plot_box = (int(cx - rad - 4), max(0, int(cy - rad - 22)), min(int(cx + rad + 48), lx - 14),
+                            int(cy + rad + 4))
                 pt = oa.ocr(p, box=plot_box, psm=11, stretch=True)
+                # the N over the circle, alone: one letter in the whole plot's read went missing (12-05)
+                pt += "\n" + oa.ocr(p, box=(int(cx - 12), max(0, int(cy - rad - 22)), int(cx + 12), int(cy - rad - 1)),
+                                    psm=10, scale=4)
+                # each ring's km read alone where dialog_flights.c draws it (c.x + 3, the ring's top + 1): with one
+                # bright dot the stretched whole plot read none of them (12-05)
+                for k in (1, 2, 3):
+                    rb = (int(cx + 1), int(cy - rad * k / 3 - 1), int(cx + 46), int(cy - rad * k / 3 + 19))
+                    pt += "\n" + oa.ocr(p, box=rb, psm=7, scale=4) + "\n" + oa.ocr(p, box=rb, psm=7, scale=3,
+                                                                                   stretch=True)
                 rings = [km * k // 3 for k in (1, 2, 3)]
                 read = [v for v in rings if re.search(_b_rx(v), " ".join(pt.split()))]
                 if len(read) < 2 or not re.search(r"(?<![A-Za-z])N(?![A-Za-z])", pt):
                     raise Refused(f"{n}: the rings' {rings} km read {read}, 'N' {'read' if 'N' in pt else 'not read'}")
                 dots = _b_plot_judge(n, p, ac, km, 0, geom)
-                named = [_b_ident(a) for a in ac if _b_ident(a) and oa.ocr_has(pt, _b_ident(a))]
+                # each name read in the whole plot or alone beside its dot; a few looked at past what the rule needs
+                named, need = [], max(1, len(ac) // 3) if len(ac) <= 15 else len(ac)
+                for a in ac[:15] if len(ac) <= 15 else ac[1:9]:
+                    if len(named) >= need:
+                        break
+                    if _b_ident(a) and (oa.ocr_has(pt, _b_ident(a)) or _b_label_named(p, a, km, geom, lx - 14)):
+                        named.append(_b_ident(a))
+                if len(ac) > 15 and oa.ocr_has(pt, _b_ident(ac[0]) or "-"):
+                    named.insert(0, _b_ident(ac[0]))
                 if len(ac) <= 15 and len(named) < max(1, len(ac) // 3):
                     raise Refused(f"{n}: {len(ac)} aircraft, {len(named)} named on the plot ({named})")
                 if len(ac) > 15 and len([x for x in named if x != _b_ident(ac[0])]) > 1:
@@ -2779,8 +2850,11 @@ def t_b_flights_plot(o):
                 if not bars or not (hy + 22 * 2 - 6 <= bars[0][1] <= hy + 22 * 2 + 8):
                     raise Refused(f"{n}: MFK 1: the filled row at {bars[:1]}, not the second (y {hy + 44})")
                 a = ac[1]
-                det = oa.ocr(p, box=(lx, hy + 22 * 7, 790, min(oa.WINDOW_BOX[3], hy + 22 * 7 + 50)), psm=6,
-                             stretch=True)
+                # read four ways: stretched alone read a flight and its registration with a ¥, an i and a K in them
+                # (12-05), each scale gets another part right
+                dbox = (lx, hy + 22 * 7, 790, min(oa.WINDOW_BOX[3], hy + 22 * 7 + 50))
+                det = "\n".join(oa.ocr(p, box=dbox, psm=6, **kw)
+                                for kw in (dict(stretch=True), dict(scale=4), dict(scale=3), dict(scale=2)))
                 want = [x for x in (_b_ident(a), a.get("reg"), a.get("type")) if x]
                 alt = "ground" if a.get("ground") else f"{int(a['alt_m'])} m" if a.get("alt_m") is not None else None
                 if alt:
@@ -2872,7 +2946,8 @@ def t_b_flights_polling(o):
                 # the web page's ask right after a run: the cache's time kept (one answer for 10 s)
                 time.sleep(1.5)
                 c0 = _json(r, _B_FLIGHTS_CACHE).get("t")
-                _b_wi()._web(r, f"/api/flights?km={_b_flights_answer(r, 0).get('km') or 100}", timeout=50)
+                # the answer's range as the web's choices are (the helper writes it as a float: 100.0, refused)
+                _b_wi()._web(r, f"/api/flights?km={int(float(_b_flights_answer(r, 0).get('km') or 100))}", timeout=50)
                 c1 = _json(r, _B_FLIGHTS_CACHE).get("t")
                 if c0 != c1:
                     raise Refused(f"{n}: the web page's ask fetched again ({c0} -> {c1}) within 10 s of the app's")
@@ -5150,6 +5225,8 @@ def t_c_qrz(o):
 _C_PROG_NAME = {"S": "SOTA", "P": "POTA", "B": "WWBOTA", "H": "HOTA", "F": "WWFF", "T": "TOTA", "C": "WCA",
                 "M": "MOTA", "L": "LH", "K": "LLOTA", "X": "XOTA"}
 _C_LIST_BOX = (396, 100, 792, 418)          # a programme's list: the right side of Field Ops' reference screen
+_C_NAME_COL = (625, 95, 792, 385)           # its NAME column: the programme first in each row
+_C_HEAD_ROW = (400, 52, 792, 80)            # the list's headings over it: REF (AREA for WWFF), KM, NAME
 
 
 def _c_select_row(r, k, names=None):
@@ -5241,9 +5318,14 @@ def t_c_nota(o):
                     oa.ssh(r, f"printf '%s\\n' '{xline}' > /mnt/field/xota.tsv")
                     oa._pos(o, pos, 20)
                     oa._field_tile(o, r, "NOTA")
-                    txt = _c_until(lambda: (lambda t: t if oa.ocr_has(t, "BENCH2") else None)(
-                        oa.ocr(oa.shot(o, r, "field nota rows"), box=_C_LIST_BOX, psm=6, stretch=True)),
-                        25, f"{n}: NOTA's rows with the own place BENCH2")
+                    def rows_shot():
+                        p = oa.shot(o, r, "field nota rows")
+                        return p if oa.ocr_has(oa.ocr(p, box=_C_LIST_BOX, psm=6, stretch=True), "BENCH2") else None
+                    shot = _c_until(rows_shot, 25, f"{n}: NOTA's rows with the own place BENCH2")
+                    # the NAME column on its own, read three ways: the whole list in one read garbled its two-line
+                    # names (12-05), and XOTA reads as SOTA but at 2x
+                    txt = "\n".join(oa.ocr(shot, box=_C_NAME_COL, psm=6, **kw)
+                                    for kw in (dict(stretch=True), dict(scale=3), dict(scale=2)))
                     want = sorted({_C_PROG_NAME[t] for _, t, _, _ in rows[:5]})
                     seen = [w for w in want if oa.ocr_has(txt, w)]
                     if len(seen) < len(want):
@@ -5447,7 +5529,8 @@ def _c_site_round(o, n, r, tile, a, b, sig, key_name, path, check_body):
     names = oa.FIELD_NAMES
     oa._field_tile(o, r, tile)
     if tile == "WWFF":
-        txt = oa.ocr(oa.shot(o, r, "field wwff list"), box=_C_LIST_BOX, psm=6, stretch=True)
+        # the heading row over the list (REF there for the other programmes), above _C_LIST_BOX: read on its own
+        txt = oa.ocr(oa.shot(o, r, "field wwff list"), box=_C_HEAD_ROW, psm=7, stretch=True)
         if not oa.ocr_has(txt, "AREA"):
             raise Refused(f"{n}: WWFF's list without its AREA heading ({' '.join(txt.split())[:120]!r})")
         out["heading"] = "AREA"
