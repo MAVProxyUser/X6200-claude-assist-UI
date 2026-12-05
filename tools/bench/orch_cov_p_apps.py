@@ -346,15 +346,35 @@ def t_a_cwkbd_osk(o, s, l):
                     st.confirm("typed, nothing keyed")
                 with o.step(f"{s}: OK keys the line; {l}'s decoder prints TEST") as st:
                     L.cw = ""
+                    rec = None
+                    try:        # the listener's audio of the over (its TCI: what its decoder heard), for a replay
+                        from tones import TciRx
+                        rec = TciRx(L.host)
+                    except (Refused, OSError) as e:
+                        o.st.ev(f"{l}: its audio not recorded for the over ({e})", "info")
                     t3 = time.time()
-                    _a_osk_go(S, at, "OK")
-                    oc.press(S, "MFK", _A_CWK, rest=0.2)
-                    S.wait("the line on the air", lambda: S.tx or watch.why, 5)
-                    oc.wait_quiet(S, quiet=2.5, limit=30, watch=watch)
-                    text = oc.cw_settled(L)
-                    res.update(decoded=text, keyed=len(oc.tx_spans(S, t3)))
+                    try:
+                        _a_osk_go(S, at, "OK")
+                        oc.press(S, "MFK", _A_CWK, rest=0.2)
+                        S.wait("the line on the air", lambda: S.tx or watch.why, 5)
+                        oc.wait_quiet(S, quiet=2.5, limit=30, watch=watch)
+                        text = oc.cw_settled(L)
+                        if rec is not None:
+                            x, _ = rec.audio(t3, time.time())
+                            res["wav"] = H.save_wav(o, x, f"cwkbd_osk_{s}_to_{l}_{time.strftime('%H%M%S')}.wav") \
+                                if len(x) else None
+                    finally:
+                        if rec is not None:
+                            rec.close()
+                    res.update(decoded=text, keyed=len(oc.tx_spans(S, t3)),
+                               heard=(watch.heard_db.get(s) or [None])[-1])
                     if "TEST" not in text:
-                        raise Refused(f"{l} decoded {text!r} (wanted TEST from {_A_KBD_TEXT!r})")
+                        # a fresh decoder on the same audio (tools/cw_replay): the signal's fault, or the radio's
+                        # decoder's state before the over (12-05: the X6100 printed nothing of a 3.5 s over)
+                        res["replay"], res["replay_wpm"] = oc.replay_text(res.get("wav"))
+                        raise Refused(f"{l} decoded {text!r} (wanted TEST from {_A_KBD_TEXT!r}; heard "
+                                      f"{res['heard']} dB; a fresh decoder on its audio: {res['replay']!r} at "
+                                      f"{res['replay_wpm']} WPM)")
                     st.confirm(f"{l} decoded {text!r}")
         return True, (f"{s}'s on-screen keyboard: opened by the MFK press and by Send on an empty line, the KBD key "
                       f"closed it with nothing sent, {_A_KBD_TEXT!r} picked by the MFK keyed only at OK: {l} decoded "
