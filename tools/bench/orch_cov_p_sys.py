@@ -3612,7 +3612,8 @@ def t_temp(o):
                     p = oa.shot(o, r, f"page G temperature {k + 1}")
                     txt = (oa.ocr(p, psm=11, scale=2, upright=True) + "\n" + oa.ocr(p, psm=11, scale=2)).upper()
                     for tag in ("CPU", "PMU"):
-                        m = re.search(tag + r"\s*(\d{2})\s?C", txt.replace("O", "0"))
+                        # its C read as 0 or a euro sign too ('PMU 440', 'PMU 44€': the X6100's PMU 44C, 12-04)
+                        m = re.search(tag + r"\s*(\d{2})\s?[C0€]?(?!\d)", txt.replace("O", "0"))
                         if m:
                             seen[tag] = int(m.group(1))
                     time.sleep(4.5)

@@ -74,6 +74,12 @@ OWN_CONTENT = {103: "its own GPS (the Bluetooth GPS serves one radio)", 105: "it
                125: "its own birdies", 127: "the scan's channels as each radio's receiver finds them",
                130: "its own aircraft (each radio's own receivers)", 134: "its own direction finder's data",
                135: "its own mailbox",
+               # each radio's own reception in the app's waterfall and its decodes: a slow waterfall's rows and a
+               # list stand still across the two pictures a second apart (FT8 7.5 %, PSK31 4.8 %, 12-04)
+               101: "its own waterfall and decodes", 111: "its own waterfall and decodes",
+               119: "its own bands' spot counts", 121: "its own waterfall and decodes",
+               122: "its own waterfall and decodes", 123: "its own waterfall and decodes",
+               201: "its own place in the directory (each radio's last list)",
                "Wireless": "its own networks", "Bluetooth": "its own devices", "TX Cal": "its own calibration",
                "Info": "its own versions, base and PA bias",
                "page C": "its own log of what it heard", "page D": "its own bands' activity",
@@ -88,6 +94,9 @@ PAGE_OWN = {"page A": RX_OWN, "page B": RX_OWN}
 # the classic screen's own: its S-meter's needle and reading, its spectrum and waterfall (3D) with the knob lines over
 # them; the buttons put on GEN's VOL 1:2 on both first (each kept the page it was left on: MFK 1:4 against 2:4, 12-04)
 CLASSIC_OWN = ((365, 0, 628, 64), (0, 145, 800, 426))
+# an app's window under the classic top bar: its S-meter (each radio's own signal: PSK31's needle and level 4-5 % of
+# the still parts with nothing else apart, 12-04)
+APP_OWN = ((365, 0, 628, 64),)
 
 # files an app keeps its own place in, the X6100's made like the X6200's for the picture and put back after: Field
 # Ops opens on the tile and programme each radio last chose (XOTA and LOG: 72.8 % differing, 12-04)
@@ -856,6 +865,12 @@ def t_every_screen(o):
                 bad.append(str(e) if str(e).startswith("page ") else f"page {p}: {e}")
         _close_both(o)                          # page H is the Airspace window
         try:
+            # the buttons on GEN's VOL 1:2 on both before the apps: a window over the main screen (the Modes menu)
+            # shows the classic screen's button page, each radio's as it was left (MFK 4:4 against VOL 1:2: the
+            # menu's 6.1 %, 12-04), then back on A
+            _pl()._classic_both(o)
+            for r in o.r.values():
+                _ws()._group_page(r, "GEN", "VOL 1:2")
             o.both_page("A")
         except CATCH as e:
             bad.append(f"not back on A: {e}")
@@ -883,7 +898,7 @@ def t_every_screen(o):
                             raise Refused(f"{label}: did not open on {shut} within 25 s (the window reads "
                                           f"{[oa.win(o.r[n]) for n in shut]})")
                         time.sleep(1.5)
-                        b, lk, info = _judge_pair(o, label, own_why=OWN_CONTENT.get(i))
+                        b, lk, info = _judge_pair(o, label, own=APP_OWN, own_why=OWN_CONTENT.get(i))
                         res["screens"][label] = info
                         look += lk
                         if b:

@@ -2735,10 +2735,11 @@ def t_b_flights_plot(o):
                 lx, hy = head
                 rows = []
                 for k, a in enumerate(ac[:6]):
-                    # read twice, stretched and at scale 4: the chosen row (dark on the amber bar) read 5.3 as 3.3
-                    # stretched alone (12-04)
+                    # read three ways, stretched and at scales 4 and 2: the chosen row (dark on the amber bar) read
+                    # 5.3 as 3.3 stretched alone; 'A35K .. 70 km N' read 'AS5K .. 76 km WN' but at scale 2 (12-04)
                     box = (lx - 8, hy - 4 + 22 * (k + 1), 790, hy + 20 + 22 * (k + 1))
-                    txt = oa.ocr(p, box=box, psm=7, stretch=True) + "\n" + oa.ocr(p, box=box, psm=7, scale=4)
+                    txt = "\n".join(oa.ocr(p, box=box, psm=7, **kw)
+                                     for kw in (dict(stretch=True), dict(scale=4), dict(scale=2)))
                     got, miss = _b_row_match(txt, a)
                     rows.append(got)
                     if got < 4:
@@ -2846,12 +2847,13 @@ def t_b_flights_polling(o):
                 if len(gaps) < 2 or any(w is None or abs(g - w) > 3 for g, w in zip(gaps, wants)):
                     raise Refused(f"{n}: runs' gaps (end to start) {gaps}, their answers' next {wants} "
                                   f"(answers {sorted(said.items())})")
-                return {"next": wants, "gaps": gaps}
+                # the spacing now: the last answer's next; the waits below take the longest one said
+                return {"next": wants, "gaps": gaps, "now": wants[-1], "most": max(wants)}
             res["polls"] = oa.each(o, polls, wait=240)
             s.confirm(str(res["polls"]))
         with o.step("the MFK's press and Update: a run at once each; the web's ask within 10 s: the same answer") as s:
             def asks(n, r):
-                nxt = res["polls"][n]["next"]
+                nxt = res["polls"][n]["now"]
                 out = {}
                 for what in ("MFK", "Update"):
                     for _ in range(3):              # a press well away from the next poll, nothing running
@@ -2881,7 +2883,7 @@ def t_b_flights_polling(o):
         with o.step("closed: no run for 1.5 polls") as s:
             oa.close_both(o)
             tc = time.time()
-            time.sleep(max(45, 1.5 * max(v["next"] for v in res["polls"].values())) + 2)
+            time.sleep(max(45, 1.5 * max(v["most"] for v in res["polls"].values())) + 2)
             late = {n: [x["t0"] - tc for x in _b_runs(r, pws[n], "x6100-flights") if x["t0"] > tc + 2]
                     for n, r in o.r.items()}
             if any(late.values()):
@@ -2891,7 +2893,7 @@ def t_b_flights_polling(o):
             with _b_dark(o, list(o.r.values())):
                 td = time.time()
                 oa.open_both(o, 203, "Flights")
-                wait = 2 * max(v["next"] for v in res["polls"].values()) + 6
+                wait = 2 * max(v["most"] for v in res["polls"].values()) + 6
                 time.sleep(wait)
                 dark = {n: len([x for x in _b_runs(r, pws[n], "x6100-flights") if x["t0"] >= int(td) - 1])
                         for n, r in o.r.items()}
@@ -2900,7 +2902,7 @@ def t_b_flights_polling(o):
             tl = time.time()
 
             def lit(n, r):
-                _b_run_after(r, pws[n], "x6100-flights", tl, res["polls"][n]["next"] + 6, "lit again")
+                _b_run_after(r, pws[n], "x6100-flights", tl, res["polls"][n]["most"] + 6, "lit again")
                 return "ran"
             res["dark"] = {"dark": dark, "lit": oa.each(o, lit, wait=90)}
             s.confirm(str(res["dark"]))
