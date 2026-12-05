@@ -652,7 +652,7 @@ one second.
 | F-INP (H-22: the red F-INP/ENT) | both | the frequency box, see below | |
 | F1, F2 | both | the action set in Settings > Keys > HAND MIC KEYS: F1 steps up, F2 does nothing until it has one | F1 steps down, F2 as set |
 | F3 | H-22 | as F2, with its own action (X6200: Settings > Keys > HAND MIC KEYS) | as set |
-| UP, DOWN (H-22: the arrow keys) | both | as Settings > Keys > HAND MIC KEYS > Hand mic UP/DOWN has it. Channels (the default): the [channel](#channels) before or after the last one tuned, its name shown (not while an app holds the frequency or the mode; LOCK lets it through). Tune: the frequency one step up or down, as one click of the main knob (see below) | band up or down, with either |
+| UP, DOWN (H-22: the arrow keys) | both | as Settings > Keys > HAND MIC KEYS > Hand mic UP/DOWN has it. Channels (the default): the [channel](#channels) before (UP, up the list) or after (DOWN) the last one tuned, round the ends, its name shown (not while an app holds the frequency or the mode; LOCK lets it through). Tune: the frequency one step up or down, as one click of the main knob (see below) | band up or down, with either |
 | MODE | both | the next mode: LSB, USB, CW, CW-R, AM, NFM (and SAM, WFM on the X6200) | DIG on or off in SSB, like a long press of the front SSB key |
 | V/M | both | the [CHANNELS](#channels) window (not over an app that has the screen) | |
 | VOL+, VOL- | H-22 | the RX volume one step up or down, shown like the VOL knob's | held: on by itself from 0.4 s, before the long press, about ten steps a second until let go |
@@ -1355,8 +1355,9 @@ written through to the card before it replaces the last copy, so a power cut kee
   mixed. Each radio waits for its entry while that one is busy (on the X6200, its signal 6 dB over the noise; on
   the stick, its squelch open, with a squelch set on B), and otherwise goes on after the dwell. One frequency per
   radio: while C scans a radio's entries that radio's own scan waits; on the other screens it goes on. Off, all of
-  them stop (A's scan off, back in SCAN CFG's style) and the LISTEN of before is heard again. A pick by hand (F1, the push, a touch) stops the
-  log's scans and leaves A's and B's running.
+  them stop (A's scan off, back in SCAN CFG's style) and the LISTEN of before is heard again. A pick by hand (the
+  MFK's turn, F1, the push, a touch) stops the log's scans and leaves A's and B's running: F4 still reads On, and
+  its press turns them off.
 - **F5 DWELL** is every scan's step time: 1, 2, 4 or 8 s on each 360 kHz of A's, each picture of B's and each
   quiet entry of the log's (SCAN CFG's STEP TIME is the same one), and A's SWEEP's on each band. How long a scan
   stays on a signal is SCAN CFG's style.
@@ -3347,7 +3348,7 @@ Display page).
 |---|---|---|
 | S-meter type | Bars, Needle | Needle (the default): a wide, low dial with a needle, in the theme's colours; the dB value is under the dial. Bars: thin bars along the scale. |
 | S-meter colours | Theme, Scale, Level | Theme: as the theme draws it. Scale: green, yellow and red along the scale. Level: the lit bars (on the needle, the arc up to the signal) in the colour of the signal level. |
-| Needle lamp | on, off | An amber dial lit from behind, with dark marks and a red zone over S9 (the default). Needle only; it replaces the colours. |
+| Needle lamp | on, off | An amber dial lit from behind, with dark marks and a red zone over S9 (the default). Needle only; it replaces the colours. The Sentry theme keeps its own dial: the lamp does nothing there. |
 
 The VISION theme always uses bars.
 
@@ -3851,9 +3852,10 @@ restart.
 
 APP (page 2) > Settings. The tabs are on three button pages: General, Display,
 Audio, Wireless (page 1); Bluetooth, Keys, Cluster, TX Cal (page 2); Info,
-Walkie, Voice (page 3). The page button, or the APP key pressed again, turns the
-page and opens its first tab. The page button held goes one page back and
-opens that page's first tab.
+Walkie, Voice (page 3). The page button turns the page and opens its first
+tab; held, it goes one page back and opens that page's first tab. The APP key
+leaves Settings for the apps: their grid of tiles (Icon menus on), else the
+APP button pages (up to v0.3.12.49 this manual said APP turned the page).
 
 The MFK walks the controls and stops at the first and last one. There the
 page shows its top or its end, so status rows below the last control are
