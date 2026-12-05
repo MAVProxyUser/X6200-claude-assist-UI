@@ -7,6 +7,37 @@ radios transmit only into the bench cable (80 dB of pads, the owner's word on it
 side sessions (the Meteor/SCAN CFG one, the Kraken DF one and its kernel one) were folded into one backlog, in the
 order the owner approved that day.
 
+**2026-12-04/05: the bench runs while the owner was away** ("the test bed is yours"; TX tests left NOT RUN at the
+owner's "Not now" to the cable). Every test's latest result across the runs, 1441 tests on 12-05 05:00: 844 PASS, 5
+FAIL (all transmit, from 11-28, held for the cable word), 7 LOOK, 61 NOT RUN (the owner's gear or word), 524 never run
+(about 375 of them transmit; 84 are chunk E, next). Done:
+- **The first-start guide never came up by itself** on either radio, against the manual: the Sentry, the home screen,
+  opened at every start and the guide waited for a screen not taken. It now comes up over the main screen and the
+  Sentry follows Done (a35dae7a, orc first-start-whole-steps walked from the Sentry; its ESC by the remote's new
+  `key ESC`, a keyboard's ESC: the radios have none and VOL's press is ESC only with speech on).
+- The title's battery icon and colour bands are walked through a bench stand-in for the base's power word
+  (`batt_fake`, state `bicon`/`bcol`, 8bf1d117, orc sentry-whole-title-battery).
+- The reruns' test-side failures fixed, each on its saved pictures (fa02c7c9 and the commits above): Flights' plot
+  names read beside their dots (the old read had passed on the list's letters), an open list walked a line at a
+  time (the MFK moves an open list one line a read), page G's CPU/PMU pictures timed to their 4 s blocks, the pixel
+  font's look-alikes (slashed zero as 6/8/9, S for 5, % as 2, the charging bolt as 9%).
+- **The X6100's base keyed itself for 1.2 s** (12-04 18:57, held at 0 W, the guard unkeyed it): the 3 s register block
+  was NAKed part-way and the base took a shifted block. The TX register is now sent alone at once after a block that
+  failed (70f5349e, orc sp-block-trx).
+- **A Bluetooth GPS left at home** cost the X6200 about 4 s of WiFi every 5 minutes: once gone an hour it is tried
+  each 30 minutes; the GPS panel tries at once as it opens and says when the next try is (dcee1557, orc
+  sy3-btgps-long-wait).
+- **Internet radio's names in other scripts were rows of boxes** (Pashto, Telugu on the X6200; accents too): the
+  window's ASCII font now gets Latin letters without accents and the stream's host for other scripts (orc
+  iradio-plain).
+- **Flights**: airplanes.live refuses (403, wants a plan) since 12-04: a refusing service is left alone 6 hours, the
+  last answer kept (ee4b8c3f).
+- The LOOKs: dv-nxdn waits for an AMBE stick, cw-own-carrier (2) transmit, sy3-wifi-awake was the GPS's tries (above),
+  sy3-charger is a battery over 90 %, look3-settings-tabs' differences are each radio's own; look3-every-screen's menu
+  was test state (fixed, 29f2563e). js8-time-sync's NTP precondition holds now (both radios within 4 ms of their
+  servers); the test itself transmits, so it stays NOT RUN.
+- Open: the owner's force-push decision on fcc2f5c7 (its message quotes a DX station's call).
+
 **2026-11-27: the night's runs, the owner asleep** ("start all of the tasks ... do em without stopping"). The X6100
 read control "local" from 04:29 with nobody at it, and the bench takes control from no operator, so nothing ran till
 10:52 (the owner's "do whatever you want"); claims at the radio are now logged with what made them (2a9860dc, orch
