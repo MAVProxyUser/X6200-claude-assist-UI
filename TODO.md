@@ -61,9 +61,12 @@ and `rds?` (22079ffd). Test-side, each checked on its saved pictures or by hand 
 - Earlier the same morning: the X6200's FM chooser, RADE's listener, C LOG's put-back without the fields the radio
   updates itself, status lines read whole, popup lists walked by focus.
 - A +13 dB line 0.2-0.5 kHz above the X6200's dial seen once on 20 m did not come back on any band (160 m-6 m).
-- The tally at 12-05 11:30, every test's latest result: 1441 tests, 926 PASS, 6 FAIL (the five transmit tests
-  of 11-28, held for the owner's word on the cable, and sentry-b-meteor, which needs a Meteor pass recording
-  downloaded), 9 LOOK, 83 NOT RUN (the owner's gear or word: Bluetooth, GPS, hands, the HackRF), 417 never run
+- sy3-wifi-awake passes since the GPS's tries were spaced (dcee1557): 3000 of 3000 pings on both, no gap over
+  0.1 s. sentry-b-meteor is NOT RUN, its FAIL of 04:46 was from before its gate (the recording is the owner's
+  download).
+- The tally at 12-05 11:45, every test's latest result: 1441 tests, 927 PASS, 5 FAIL (the five transmit tests
+  of 11-28, held for the owner's word on the cable), 8 LOOK, 84 NOT RUN (the owner's gear or word: Bluetooth,
+  GPS, hands, the HackRF, the Meteor recording), 417 never run
   (315 transmit or are keyed; most of the other 102 need the owner's gear or hands, arm the transmitter or
   post to a service).
 
