@@ -377,12 +377,13 @@ def ocr_has(text, *words):
 
 
 # What the screen's font is read as by OCR, wide (its slashed zero as 4, 6, 8 or @; 9 as S; 1 as I or 7), for words
-# whose place is fixed by their neighbours (2026-11-29: the cluster list's DP9A read DPSA, the column's 14006 kHz
+# whose place is fixed by their neighbours (2026-11-29: a cluster call's 9 read S, the column's 14006 kHz
 # 14446, the flights' 'updated 10:46:57' 16:46:57: three judges failed on working screens; 12-04: Info's Baseband
 # 1.0.8 read 1.4.5)
-ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T", "2": "2Z", "3": "38", "4": "40A", "5": "5S6", "6": "6508G",
+ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T", "2": "2Z", "3": "38", "4": "40A", "5": "5S6", "6": "6508GB",
               "7": "71T", "8": "8B0365S", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
-              "G": "G6", "A": "A4"}         # A: the red status line's "not a stream" read "not 4 stream"
+              "G": "G6", "A": "A4"}         # A: the red status line's "not a stream" read "not 4 stream"; 6 as B:
+                                            # a flight's 4699 read 4B99 (12-04)
 
 
 # ---- The GUI's host tests (tools/*/), run from the bench on this computer ----

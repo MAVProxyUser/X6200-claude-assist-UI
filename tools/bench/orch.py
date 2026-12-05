@@ -1275,8 +1275,8 @@ class Orch:
 
     def ready(self):
         """Before every test: neither keyed, both transmitters locked, the two on one frequency and mode. What is not
-        is put right (both locked, both on page G on the first radio's frequency and mode); what cannot be stops the
-        run: no test goes on from radios set wrong"""
+        is put right (both locked on page G, then both on page A, on the first radio's frequency and mode); what
+        cannot be stops the run: no test goes on from radios set wrong"""
         rs = self.r.values()
         for n, r in self.r.items():         # a GUI that died (or a link that dropped): connected again first, the run
             if r.stale(STALE_S):            # goes on (the owner: "keep the tests running")
@@ -1339,9 +1339,12 @@ class Orch:
                     bench.arm(r, False)
         finally:
             self.changing -= 1
-        self.both({"freq": int(self.r[A].state.get("freq") or 14200000), "mode": int(self.r[A].state.get("mode") or 2)})
+        fm = {"freq": int(self.r[A].state.get("freq") or 14200000), "mode": int(self.r[A].state.get("mode") or 2)}
+        self.both(fm)
         if any(r.tx or r.state.get("rxo") == 0 for r in rs):
             raise Refused("the radios could not be made ready (keyed or armed): the run stops")
+        self.both_page("A")                 # an app opened from G puts a radio on A's own dial (run's start, 12-04)
+        self.both(fm)
         with self.st.lock:
             self.st.sync.update(ok=True, since=time.time())
         self.st.ev("ready after putting right: both locked, alike", "ok")
@@ -8064,8 +8067,8 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
             json.dump({"gui": gui}, fh)
         no_check = update_check_off(st, o.r)
         st.phase = "syncing both"
-        # the start: both transmitters locked, both on the Sentry's page G on one frequency and mode, confirmed, before
-        # any test (the first full run began with the X6100 armed on 14.074 USB-D and the X6200 on 29.600 NFM)
+        # the start: both transmitters locked, both on the Sentry's pages G and A on one frequency and mode, confirmed,
+        # before any test (the first full run began with the X6100 armed on 14.074 USB-D and the X6200 on 29.600 NFM)
         o.changing += 1
         try:
             for n, r in o.r.items():
@@ -8077,7 +8080,12 @@ def run(names, port, lan, linger, everything=False, soak=1, squelch_cal=False, s
             o.changing -= 1
         o.both_page("G")
         o.both({"freq": 14200000, "mode": 2})
-        st.ev("both locked, on page G, on 14.2000 MHz USB, confirmed alike", "ok")
+        # then page A on the same: G keeps a dial of its own, and an app opened from G puts a radio back on A's (12-04:
+        # sp-eth-none opened Settings on the X6100 14 s before the X6200, the X6100 on A's 14.0362 USB-D meanwhile:
+        # OUT OF SYNC in the run's first test). Every later test begins on A, where the one before left both
+        o.both_page("A")
+        o.both({"freq": 14200000, "mode": 2})
+        st.ev("both locked, on page A (G too), on 14.2000 MHz USB, confirmed alike", "ok")
         # The squelch held at SQL_HOLD and the volume 0 on both, before every test (ready()). Not calibrated: the TCI
         # audio the tests judge is taken before the squelch, which gates the speaker only (squelch_cal measured it,
         # 2026-11-23: 2..60 changed neither radio's quiet, -30/-48 dBFS); orch.py run --squelch-cal measures again

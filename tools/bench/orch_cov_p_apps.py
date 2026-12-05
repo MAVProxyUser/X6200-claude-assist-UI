@@ -2028,7 +2028,7 @@ def tests_a(Test, A, B):
 # (tesseract's tsv), the plot's geometry, a test station on the radio itself (a small HTTP server on 127.0.0.1 that
 # plays silent MP3, a tone as WAV or Ogg, playlists, HLS and a station that drops, and logs every request with its
 # User-Agent), a fake Nominatim, and the helpers run with a recording urlopen (every request they would make, none
-# made). The remote command "dark 0|1" is a GUI hook these tests want and the GUI does not have yet: the screen dark
+# made). The remote command "dark 0|1" (the GUI's from 12-04, screen_light.c backlight_bench_dark): the screen dark
 # with the bench's own connection not counted as a viewer (screen_light.c watched(): a remote viewer counts as
 # seeing the screen, so "only while lit" cannot be seen while the bench is connected).
 
@@ -2138,13 +2138,17 @@ def _b_pw_stop(r, f):
 
 
 def _b_runs(r, f, sub=None):
-    """The runs the loop saw: [{pid, t0, t1, cmd}] by their start (t1: last seen), those whose command has sub"""
+    """The runs the loop saw: [{pid, t0, t1, cmd}] by their start (t1: last seen), those whose command has sub. The
+    shell the GUI's system() starts ('sh -c HELPER ... 2>/dev/null') is not a run of its own: its child is (each run
+    was counted twice, the shell and the python under it: Flights' gaps [-1, 46, -1, 61], 12-04)"""
     out = {}
     for line in oa.ssh(r, f"cat {f} 2>/dev/null; true").splitlines():
-        p = line.split(None, 5)
-        if len(p) < 6 or not p[0].isdigit():
+        p = line.split(None, 3)             # the time, ps w's PID and USER, then the whole command
+        if len(p) < 4 or not p[0].isdigit():
             continue
-        t, pid, cmd = int(p[0]), p[1], p[5]
+        t, pid, cmd = int(p[0]), p[1], p[3].strip()
+        if re.match(r"(/bin/)?sh -c ", cmd):
+            continue
         if sub and sub not in cmd:
             continue
         x = out.setdefault(pid, {"pid": pid, "t0": t, "t1": t, "cmd": cmd})
@@ -2236,7 +2240,7 @@ def _b_head(o, r, label):
     return p, oa.ocr(p, box=_B_HEAD_BOX, psm=6, stretch=True) + "\n" + oa.ocr(p, box=_B_HEAD_BOX, psm=11)
 
 
-# ---- the screen dark (a GUI hook to come) ----
+# ---- the screen dark (the remote's dark 1|0) ----
 
 def _b_hook(r, cmd, word):
     """cmd sent; False when the remote does not know it ('err unknown command WORD')"""
@@ -2249,8 +2253,8 @@ def _b_hook(r, cmd, word):
 
 @contextlib.contextmanager
 def _b_dark(o, rs):
-    """The radios' panels dark with the bench not counted as a viewer (the remote's 'dark 1', a hook to come), lit
-    again after ('dark 0'). Refused with what the GUI needs when it has no such command"""
+    """The radios' panels dark with the bench not counted as a viewer (the remote's 'dark 1'), lit again after ('dark
+    0'). Refused with what the GUI needs when it has no such command (a GUI before 12-04)"""
     done = []
     try:
         for r in rs:
@@ -2335,9 +2339,27 @@ def _b_parse_band(txt):
     return word, counts, heard
 
 
+def _b_bands_app(r, timeout=3.0):
+    """The Bands app's rows as drawn, by the remote's 'bandsapp?' (the bench's read-only hook, 12-04): {sel, best,
+    rows: [[word, level, cluster, rbn, heard, snr]] by band}, {} while the app is closed. The pixel font's slashed 0
+    reads as 4, 8, H or @, so the counts on the screen are judged against these, look-alikes allowed"""
+    for _ in range(2):
+        t0 = time.time()
+        r.send("bandsapp?")
+        end = t0 + timeout
+        while time.time() < end:
+            with r.lock:
+                got = [x for at, x in list(r.lines) if at >= t0 - 0.05 and x.startswith("bandsapp ")]
+            if got:
+                return json.loads(got[-1][9:])
+            time.sleep(0.05)
+    raise Refused(f"{r.name}: no answer to bandsapp? (a GUI from before v0.3.12.50, or a link stalled)")
+
+
 def _b_bands_read(o, r, label):
     """Every band's row of the Bands window as read: {picture, grid, rows: [{word, counts, heard}] by band, sel (the
     filled row), framed (the cell framed, None none), bars ({band: lit px}), status (the status line's words)}"""
+    app = _b_bands_app(r)
     p = oa.shot(o, r, label)
     grid = _b_band_grid(_b_tsv(p, oa.WINDOW_BOX))
     if not grid:
@@ -2345,13 +2367,15 @@ def _b_bands_read(o, r, label):
     a = _b_rgb(p)
     lum = _b_lum(a)
     rows, bars, lit_edges = [], {}, {}
-    sel_bars = oa._bars(p, oa.WINDOW_BOX)
     sel = None
     for b in range(len(_B_BANDS)):
         x0, y0, x1, y1 = _b_cell(grid, b)
-        rows.append(dict(zip(("word", "counts", "heard"), _b_parse_band(oa.ocr(p, box=(x0, y0, x1, y1), psm=7,
-                                                                               stretch=True)))))
-        if any(by0 <= y0 + 15 <= by1 and bx0 <= x0 + _B_COL_W // 2 <= bx1 for bx0, by0, bx1, by1 in sel_bars):
+        txt = oa.ocr(p, box=(x0, y0, x1, y1), psm=7, stretch=True)
+        rows.append(dict(zip(("word", "counts", "heard"), _b_parse_band(txt)), text=txt,
+                         ctext=oa.ocr(p, box=(x0 + 230, y0 + 2, x0 + 372, y1 - 2), psm=7, scale=4)))
+        # the filled cell: lit over most of its inside (0.96 against 0.09 at most, 12-04). Not oa._bars: it takes
+        # each pixel row's middle value across the window, and a cell is half its width (two columns): never found
+        if (lum[y0 + 4:y1 - 4, x0 + 4:x1 - 4] > 110).mean() > 0.6:
             sel = b
         # the frame: the cell's top and bottom edges lit along most of their length (a 1 px border)
         edge = lambda y: max(float((lum[yy, x0 + 6:x1 - 6] > 110).mean()) for yy in range(y - 3, y + 4)
@@ -2370,10 +2394,13 @@ def _b_bands_read(o, r, label):
                     break
                 i = k
             i += 1
-        bars[b] = (x0 + 66 + start if start is not None else None, run)
+        # its start from the cell's left edge: the two columns' bars start 382 px apart, one median of absolute
+        # starts set the right column's to 0 px (17 m to 10 m at level 1, 12-04)
+        bars[b] = (66 + start if start is not None else None, run)
     framed = [b for b, (t, bt, mid) in lit_edges.items() if b != sel and t > 0.8 and bt > 0.8 and mid < 0.6]
     status = oa.ocr(p, box=oa.WINDOW_BOX, psm=6, stretch=True)
-    return {"picture": p, "grid": grid, "rows": rows, "sel": sel, "framed": framed, "bars": bars, "status": status}
+    return {"picture": p, "grid": grid, "rows": rows, "sel": sel, "framed": framed, "bars": bars, "status": status,
+            "app": app}
 
 
 def _b_bands_judge(n, got, fresh):
@@ -2381,11 +2408,22 @@ def _b_bands_judge(n, got, fresh):
     framed band the best one (when it is not the filled row), the cluster counts at least the fresh spots of the
     remote's list (its newest 80 of the app's 300), who heard you as the status line says. Returns what it found"""
     rows = got["rows"]
-    unread = [_B_BANDS[b] for b, x in enumerate(rows) if x["counts"] is None]
-    if len(unread) > 1:
-        raise Refused(f"{n}: the counts of {unread} not read")
-    spots = [x["counts"][0] if x["counts"] else 0 for x in rows]
-    rbn = [x["counts"][1] if x["counts"] else 0 for x in rows]
+    app = (got.get("app") or {}).get("rows") or []
+    if len(app) != len(_B_BANDS):
+        raise Refused(f"{n}: bandsapp? gave {len(app)} rows, not {len(_B_BANDS)} ({got.get('app')})")
+    # the counts as the app drew them (bandsapp?), each seen on its row, look-alikes allowed (the pixel font's
+    # slashed 0 reads as 4, 8, H or @: 'the counts of 160m, 80m, 60m, 6m not read', 12-04)
+    for b, x in enumerate(rows):
+        x["counts"] = (app[b][2], app[b][3])
+        x["heard"] = (app[b][4], app[b][5]) if app[b][4] else None
+    unseen = [f"{_B_BANDS[b]} {app[b][2]} / {app[b][3]}" for b, x in enumerate(rows)
+              if not any(oa.ocr_alike(t.replace("H", "0").replace("a", "0"), f"{app[b][2]}{app[b][3]}")
+                         for t in (x["ctext"], x["text"]))]
+    if len(unseen) > 1:
+        raise Refused(f"{n}: the counts {unseen} (bandsapp?) not seen on their rows "
+                      f"({[' '.join(rows[_B_BANDS.index(u.split()[0])]['ctext'].split()) for u in unseen]})")
+    spots = [x["counts"][0] for x in rows]
+    rbn = [x["counts"][1] for x in rows]
     heard = [x["heard"][0] if x["heard"] else 0 for x in rows]
     lv = _b_levels(spots, rbn)
     bad = [f"{_B_BANDS[b]} {spots[b]}/{rbn[b]} reads {x['word'] or '-'}, level {lv[b]} is {_b_word(lv[b])}"
@@ -2397,13 +2435,16 @@ def _b_bands_judge(n, got, fresh):
     if low:
         raise Refused(f"{n}: cluster counts under the remote's fresh spots: {low}")
     # the bars: the busiest band's the whole track; each other 6 + level x (track - 6) / 6 px; level 0 unlit
-    starts = [s for s, w in got["bars"].values() if s is not None and w >= 10]
+    starts = [s for b, (s, w) in got["bars"].items() if s is not None and w >= 10 and b != got["sel"]]
     x0 = statistics.median(starts) if starts else None
     width = {b: (w if s is not None and x0 is not None and abs(s - x0) <= 4 else 0) for b, (s, w) in got["bars"].items()}
-    if max(lv) > 0:
-        bw = max(width[b] for b in range(len(lv)) if lv[b] == max(lv))
+    busiest = [width[b] for b in range(len(lv)) if lv[b] == max(lv) and b != got["sel"]]
+    if max(lv) > 0 and busiest:            # (the busiest band the filled row: no track length to scale by)
+        bw = max(busiest)
+        # not the filled row: lit across, its bar is not told from the fill by brightness (20 m's read 28 px, 12-04)
         off = [f"{_B_BANDS[b]} {width[b]} px (level {lv[b]}: {6 + lv[b] * (bw - 6) / 6:.0f})" for b in range(len(lv))
-               if rows[b]["counts"] and (abs(width[b] - (6 + lv[b] * (bw - 6) / 6)) > 5 if lv[b] else width[b] > 7)]
+               if b != got["sel"] and rows[b]["counts"]
+               and (abs(width[b] - (6 + lv[b] * (bw - 6) / 6)) > 5 if lv[b] else width[b] > 7)]
         if off:
             raise Refused(f"{n}: the bars' lengths against their levels: {off}")
     best = _b_best(spots, rbn, heard)
@@ -2432,6 +2473,9 @@ def _b_bands_check(o, label):
     shows); the filled row starts on the dial's band and MFK 1 moves it to the next band. {radio: what it found}"""
     wi = _b_wi()
     names = ("Bands",)
+    # the dial on 20 m first: Bands fills the row of the dial's band as it opens (a dial on no band, 5.9 MHz left by
+    # the test before, filled 160m, 12-04), and open_both moves the dial only after
+    o.both({"freq": 14200000, "mode": 2})
     oa.open_both(o, 119, "Bands", 14200000, 2)
     time.sleep(60)
 
@@ -2575,10 +2619,25 @@ def _b_row_text(a):
     return _b_ident(a), a.get("type") or "", alt, sp, dist
 
 
+def _b_head_has(text, word):
+    """word in an app's header as read: loosely (ocr_has), its digits as look-alikes (ocr_alike), or each digit any one
+    mark, its letters as they are: the header's slashed zeros read '#f' ('Locator KK00mb' as 'Locator KK#fmb', 12-04)"""
+    if oa.ocr_has(text, word) or oa.ocr_alike(text, word):
+        return True
+    if not re.search(r"\d", word):
+        return False
+    pat = r"\s*".join(r"\S" if c.isdigit() else re.escape(c) for c in word.upper() if not c.isspace())
+    return re.search(pat, " ".join(text.upper().split())) is not None
+
+
 def _b_row_match(txt, a):
     """How many of the row's five cells the text has (loosely), and which not"""
     cells = _b_row_text(a)
-    miss = [c for c in cells if c and not oa.ocr_has(txt, c.replace(" ", ""))]
+    # each digit standing for its look-alikes too: the list's slashed zero read 8, 9 or 4 ('AAL306' as 'AAL386',
+    # '10058 m' as '19858 m', 12-04)
+    # and the pixel font's 7 read as '?' (a flight's 75 as '?S', 12-04)
+    txt = txt.replace("?", "7")
+    miss = [c for c in cells if c and not (oa.ocr_has(txt, c.replace(" ", "")) or oa.ocr_alike(txt, c))]
     return 5 - len(miss), miss
 
 
@@ -2589,8 +2648,14 @@ def _b_plot_geom(path, x0, y0, x1, y1):
     a = _b_rgb(path)[y0:y1, x0:x1]
     bg = np.median(a.reshape(-1, 3), axis=0)
     lit = np.abs(a - bg).sum(axis=2) > 30
-    yr, xc = int(np.argmax(lit.sum(axis=1))), int(np.argmax(lit.sum(axis=0)))
-    xs = np.nonzero(lit[yr])[0]
+    # not the panel's frame: its lines run the box's whole width or height unbroken, the cross lines end at the
+    # circle and the dots and names break them (12-04: the frame's row y 174 taken for the cross's, 217 px of 222)
+    rs, cs = lit.sum(axis=1), lit.sum(axis=0)
+    frame_c = cs >= 0.95 * lit.shape[0]
+    rs[rs >= 0.95 * lit.shape[1]] = 0
+    cs[frame_c] = 0
+    yr, xc = int(np.argmax(rs)), int(np.argmax(cs))
+    xs = np.nonzero(lit[yr] & ~frame_c)[0]
     if len(xs) < 40:
         return None
     cx, rad = (xs.min() + xs.max()) / 2, (xs.max() - xs.min()) / 2
@@ -2670,8 +2735,10 @@ def t_b_flights_plot(o):
                 lx, hy = head
                 rows = []
                 for k, a in enumerate(ac[:6]):
-                    txt = oa.ocr(p, box=(lx - 8, hy - 4 + 22 * (k + 1), 790, hy + 20 + 22 * (k + 1)), psm=7,
-                                 stretch=True)
+                    # read twice, stretched and at scale 4: the chosen row (dark on the amber bar) read 5.3 as 3.3
+                    # stretched alone (12-04)
+                    box = (lx - 8, hy - 4 + 22 * (k + 1), 790, hy + 20 + 22 * (k + 1))
+                    txt = oa.ocr(p, box=box, psm=7, stretch=True) + "\n" + oa.ocr(p, box=box, psm=7, scale=4)
                     got, miss = _b_row_match(txt, a)
                     rows.append(got)
                     if got < 4:
@@ -2738,7 +2805,7 @@ def t_b_flights_polling(o):
     and Update each start a run at once; the web page's ask within 10 s of a poll served from the same answer (the
     cache's time kept); closed: no run for 1.5 polls; the panel dark (with the bench no viewer): no run past the one
     at the open, and runs again once lit. Adds over inet-flights: the MFK press, the runs themselves (not only the
-    file), the dark screen's rule (a GUI hook to come: 'dark 1')"""
+    file), the dark screen's rule (the remote's 'dark 1')"""
     _net("the Flights services (airplanes.live, adsb.lol)")
     res = {}
     pws = {}
@@ -2754,13 +2821,32 @@ def t_b_flights_polling(o):
                 first = _b_run_after(r, pws[n], "x6100-flights", t0, 8, "the open")
                 if first["t0"] > t0 + 5:
                     raise Refused(f"{n}: the first run {first['t0'] - t0:.0f} s after the open")
-                nxt = int(_b_flights_answer(r, t0).get("next") or 20)
-                time.sleep(2.6 * nxt + 6)
+                # each answer's 'next' as it is written (its own t): the wait after a run is what that run said,
+                # 46 s while adsb.lol's minute runs out (the last answer served), then its 60 (12-04: [46, 61]
+                # judged against the first answer's 46 alone)
+                ans = _b_flights_answer(r, t0)
+                nxt = int(ans.get("next") or 20)
+                said = {int(ans.get("t") or 0): nxt}
+                end = time.time() + 2.6 * max(nxt, 20) + 6
+                while time.time() < end:
+                    j = _json(r, _B_FLIGHTS_JSON)
+                    if j.get("t") and j.get("next") and int(j["t"]) not in said:
+                        said[int(j["t"])] = int(j["next"])
+                        # watched till the run after the second answer: its own 'next' from now (12-04: 29 then 60,
+                        # the window's 2.6 x 29 s closed before the third run, one gap seen)
+                        if len(said) <= 2:
+                            end = max(end, time.time() + int(j["next"]) + 12)
+                    time.sleep(1.0)
                 runs = [x for x in _b_runs(r, pws[n], "x6100-flights") if x["t0"] >= int(t0) - 1]
-                gaps = [b["t0"] - a["t1"] for a, b in zip(runs, runs[1:])]
-                if len(gaps) < 2 or any(abs(g - nxt) > 3 for g in gaps):
-                    raise Refused(f"{n}: runs' gaps (end to start) {gaps}, not {nxt} s")
-                return {"next": nxt, "gaps": gaps}
+                gaps, wants = [], []
+                for a, b in zip(runs, runs[1:]):
+                    w = [v for t, v in said.items() if a["t0"] - 1 <= t <= a["t1"] + 1]
+                    gaps.append(b["t0"] - a["t1"])
+                    wants.append(w[-1] if w else None)
+                if len(gaps) < 2 or any(w is None or abs(g - w) > 3 for g, w in zip(gaps, wants)):
+                    raise Refused(f"{n}: runs' gaps (end to start) {gaps}, their answers' next {wants} "
+                                  f"(answers {sorted(said.items())})")
+                return {"next": wants, "gaps": gaps}
             res["polls"] = oa.each(o, polls, wait=240)
             s.confirm(str(res["polls"]))
         with o.step("the MFK's press and Update: a run at once each; the web's ask within 10 s: the same answer") as s:
@@ -2884,6 +2970,21 @@ def _b_cfg_back(r, name, value):
         pass
 
 
+def _b_status_seen(o, r, label, words, span=75):
+    """The status line at the window's foot read again and again for up to span seconds, till any of words is read
+    (a long one scrolls round: Weather's 'No position: plug in a GPS, or set the QTH locator or the country in
+    Settings > General' beside its last answer, with the data's credits and the warnings' note, about a minute a
+    round; four reads 1.5 s apart saw only its tail, 'eneral', 12-04): whether one was read"""
+    end, k = time.time() + span, 0
+    while time.time() < end:
+        k += 1
+        t = oa.ocr(oa.shot(o, r, f"{label} status {k}"), box=(18, 386, 790, 412), psm=7, stretch=True)
+        if any(oa.ocr_has(t, w.replace(" ", "")) for w in words):
+            return True
+        time.sleep(1.0)
+    return False
+
+
 def _b_source_walk(o, rs, pws, out, gps=None):
     """Flights and Weather on each radio of rs through every source of a position, each read in the header and in the
     helper's arguments (pws: each radio's ps loop on both helpers): [gps: the GPS's fix,] the phone (20 m), the phone
@@ -2903,13 +3004,15 @@ def _b_source_walk(o, rs, pws, out, gps=None):
                 continue
             word, pos = want
             if word == "none":
-                said = oa.ocr_has(body + head, "No position")
+                # in the body, or (Weather keeps its last answer shown) in the scrolling status line
+                said = oa.ocr_has(body + head, "No position") or _b_status_seen(
+                    o, r, f"{app.lower()} no position", ("No position", "plug in a GPS", "locator or the country"))
                 if not said or args:
                     raise Refused(f"{n}: {label}: {app} with no position: 'No position' "
                                   f"{'said' if said else 'not said'}, a run {'made' if args else 'not made'}")
                 got[app] = "none"
                 continue
-            if not oa.ocr_has(head, word):
+            if not _b_head_has(head, word):
                 raise Refused(f"{n}: {label}: {app}'s header without {word!r} ({' '.join(head.split())[:100]!r})")
             if pos and not _b_near(args, pos, 0.05):
                 raise Refused(f"{n}: {label}: {app} asked for {args} not {pos}")
@@ -2986,6 +3089,13 @@ def _b_source_kept(o, rs):
                 try:
                     bench.close_apps(r)
                 except Refused:
+                    pass
+                # the answers for the test's places taken away: the next test's Weather read the test grid's (27.7 C,
+                # clear) while its own screen showed the radio's place (12-04); the next open asks for its own
+                try:
+                    bench.ssh(r.host, "rm -f /tmp/x6100-meteo.json /tmp/x6100-meteo-alerts.json /tmp/x6100-flights.json "
+                                      "/tmp/x6100-flights-cache.json", timeout=15)
+                except (Refused, OSError, subprocess.SubprocessError):
                     pass
 
 
@@ -3123,6 +3233,29 @@ def _b_now_want(j):
     return out
 
 
+def _b_wide_rx(said):
+    """A value as Now's text says it ('07:38 to 17:06', '94 %', '14.0 C') as a regex whose digits take every look-alike
+    of the pixel font (oa.ALIKE_WIDE and OCR_DIGITS together: its slashed 0 read 4, its 8 read 6; '1013 hPa' as
+    '1413 hPa', 'Sun 07:38' as '47:36', 12-04)"""
+    look, out = _b_wi().OCR_DIGITS, []
+    for ch in said:
+        if ch.isdigit():
+            out.append("[" + re.escape("".join(sorted(set(oa.ALIKE_WIDE.get(ch, ch)) | set(look.get(ch, ch))))) + "]")
+        elif ch in ".,":
+            out.append("[.,]")
+        elif ch == ":":
+            out.append("[:.]")
+        elif ch == " ":
+            out.append(r"\s*")
+        elif ch == "%":
+            out.append("[%&]")
+        elif ch == "C":
+            out.append(r"°?\s*C")
+        else:
+            out.append(re.escape(ch))
+    return r"(?<![\w@])" + "".join(out)
+
+
 def t_b_weather_now(o):
     """Weather (200) on both in metric units (Weather units put back as found): Now read box by box (the body found
     from its 'Wind' tile): the temperature, the sky's words, Feels like, Low and high, Sun rise to set, the wind's
@@ -3151,15 +3284,20 @@ def t_b_weather_now(o):
                     if not body:
                         raise Refused(f"{n}: the Wind tile not read")
                     bx, by = body
-                    left = oa.ocr(p, box=(max(0, bx + 8), by, bx + 246, by + 150), psm=6, stretch=True)
-                    tiles = oa.ocr(p, box=(bx + 246, max(0, by - 2), min(799, bx + 250 + 3 * 172), by + 134), psm=6,
-                                   stretch=True)
+                    # each box read four ways (stretched; scale 4 as a block and sparse; scale 2): the pixel font's
+                    # digits come out differently each time (12-04)
+                    lbox = (max(0, bx + 8), by, bx + 246, by + 150)
+                    tbox = (bx + 246, max(0, by - 2), min(799, bx + 250 + 3 * 172), by + 134)
+                    ways = (dict(psm=6, stretch=True), dict(psm=6, scale=4), dict(psm=11, scale=4), dict(psm=6, scale=2))
+                    left = "\n".join(oa.ocr(p, box=lbox, **kw) for kw in ways)
+                    tiles = "\n".join(oa.ocr(p, box=tbox, **kw) for kw in ways)
                     flat = " ".join((left + " " + tiles).split())
                     labels = ["Feels like", "Low", "Wind", "Gusts", "Humidity", "Pressure", "Rain today", "Clouds",
                               "Dew point", "Visibility", "UV index"]
                     nolab = [x for x in labels if not oa.ocr_has(flat, x)]
                     want = _b_now_want(j)
-                    miss = [said for lab, rx, said in want if not re.search(rx, flat, re.I)]
+                    miss = [said for lab, rx, said in want if not (re.search(rx, flat, re.I) or
+                                                                   re.search(_b_wide_rx(said), flat, re.I))]
                     sky = (j["now"].get("text") or "").split()
                     if sky and not oa.ocr_has(left, sky[0]):
                         miss.append(f"sky {' '.join(sky)}")
@@ -3187,7 +3325,9 @@ def t_b_weather_now(o):
                         raise Refused(f"{n}: no warning of the place's, the strip says {' '.join(stext.split())[:100]!r}")
                     head = oa.ocr(p, box=_B_HEAD_BOX, psm=6, stretch=True)
                     tz, upd = j.get("tz_abbr") or "", (j.get("updated") or "")[:5]
-                    if (tz and not oa.ocr_has(head, tz)) or (upd and not re.search(_b_digits_rx(upd), head)):
+                    # the time's digits with the wide look-alikes too: '00:17' read '46:17' (12-04)
+                    if (tz and not _b_head_has(head, tz)) or (upd and not re.search(_b_digits_rx(upd), head)
+                                                              and not re.search(_b_wide_rx(upd), head)):
                         raise Refused(f"{n}: the header without the time {upd!r} and zone {tz!r} "
                                       f"({' '.join(head.split())[:100]!r})")
                     return {"values": len(want) - len(miss), "of": len(want), "missed": miss, "warning": lv,
@@ -3207,7 +3347,7 @@ def t_b_weather_polling(o):
     --asked at once (past the 2 minutes the answer fetched again); 15 minutes after the last run ended, a run of its
     own (no --asked) and a new answer; closed: no run for 16 minutes; the panel dark (with the bench no viewer): no
     run of its own, a run once lit. Adds over inet-weather: the runs themselves and --asked, the MFK press, the 15
-    minutes while open, the 16 minutes closed, the dark screen's rule (a GUI hook to come)"""
+    minutes while open, the 16 minutes closed, the dark screen's rule (the remote's dark 1)"""
     _net("the Weather services (Open-Meteo, the warning services)")
     res = {}
     pws = {}
@@ -3546,7 +3686,7 @@ def t_b_weather_privacy(o):
                     j = _b_wi()._meteo_wait(r, t1 - 1, 90)
                     loc = (j.get("pos") or {}).get("loc", "")
                     head = _b_head(o, r, "weather nominatim off")[1]
-                    if not loc or not oa.ocr_has(head, loc[:4]):
+                    if not loc or not _b_head_has(head, loc[:6]):     # its digits misread (12-04)
                         raise Refused(f"{n}: the header without the locator ({' '.join(head.split())[:100]!r})")
                     if _b_log(r, "/tmp/bench_nom.log"):
                         raise Refused(f"{n}: a Nominatim asked with nominatim.url off")
@@ -3626,7 +3766,7 @@ def t_b_weather_notices(o):
     warning worth a notice (service yellow and up, worked out orange and up) shown once in the message box ('Weather
     warning.', up about 10 s, gone after) and kept in /mnt/meteo/seen, the others neither; Notices off and on: the next
     check 2 minutes on shows none again; the check after it 30 minutes later; off: no check; with the panel dark (the
-    bench no viewer, a hook to come) a new warning waits and shows once lit. Settings and files put back. Adds over
+    bench no viewer: the remote's dark 1) a new warning waits and shows once lit. Settings and files put back. Adds over
     inet-weather-notices: a warning made to be in force, none while the app is open, never Nominatim, once each, the
     10 s, every 30 minutes, the dark screen's rule. The notice held during TX: weather-whole-notice-tx"""
     _net("the Weather warnings of a place with one in force (Open-Meteo, the services)")
@@ -4058,11 +4198,27 @@ def _b_ir_server_stop(r):
         pass
 
 
-def _b_ir_row(r, i):
-    """The favourites' row i chosen (the MFK to the top, then down i)"""
-    oa.turn(r, "mfk", -200, _B_IR, rest=0.6)
-    if i:
-        oa.turn(r, "mfk", i, _B_IR, rest=0.6)
+def _b_ir_row(r, i, fresh=False):
+    """The list's row i chosen. The list goes round (the MFK past its end comes back at its top: move_sel), so no
+    turn finds its top (12-04: 'the MFK to the top' by -200 left the favourites on row 0 or anywhere, BENCH WAV
+    played BENCH MP3 again): the favourites' window opened again (nothing playing, it opens on row 0), or with fresh
+    a list just shown (a search's, on row 0), then i detents down 40 ms apart, ten at a time (detents back to back
+    overflow the knob's input buffer: some are lost)"""
+    if not fresh:
+        r.take_control()
+        if not bench.close_apps(r):
+            raise Refused(f"{r.name}: Internet radio did not close (its row {i} to be chosen from the top)")
+        if (r.state.get("pg") or "A") != "A":
+            bench.open_page(r, "A")
+        r.send("open 201")
+        r.wait("the Internet radio window", lambda: oa.win(r).startswith("Internet radio"), 12)
+        bench.settled(r, still=1.0, timeout=5.0)
+    left = i
+    while left > 0:
+        k = min(left, 10)
+        oa.turn(r, "mfk", f"{k} 40", _B_IR, rest=k * 0.04 + 0.3)
+        left -= k
+    time.sleep(0.4)
 
 
 def _b_ir_play(o, r, i, secs=25):
@@ -4185,7 +4341,7 @@ def t_b_iradio_formats(o):
                             break
                     else:
                         raise Refused(f"{n}: no AAC station found by three searches")
-                    _b_ir_row(r, i)
+                    _b_ir_row(r, i, fresh=True)
                     oa.press_label(r, r"^Play$", _B_IR, rest=0.5)
                     st_ = wi._ir_wait(r, r"^playing", 30, f"{rows[i][0]} played")
                     procs = wi._procs(r, wi.PLAYER)
@@ -4412,7 +4568,7 @@ def t_b_iradio_network(o):
                     i = next((k for k, x in enumerate(rows) if x[2].upper() == "MP3" and len(x[5]) == 36), None)
                     if i is None:
                         raise Refused(f"{n}: no MP3 station with a uuid in the search")
-                    _b_ir_row(r, i)
+                    _b_ir_row(r, i, fresh=True)
                     oa.press_label(r, r"^Play$", _B_IR, rest=1.0)
                     procs = wi._procs(r, r"[x]6100-iradio play")
                     _b_ir_stop(r)
@@ -5049,6 +5205,7 @@ def t_c_nota(o):
                 qth0 = {n: oa.cfg(r, "qth") for n, r in o.r.items()}
 
                 def nopos(n, r):
+                    r.send("pos 0 0 100000")                # the phone's forgotten (oa._pos_forget, this radio)
                     r.send("cfg qth ")
                     try:
                         oa.wait_cfg(r, "the locator blank", lambda v: not v.strip(), "qth", 6)
@@ -5388,13 +5545,14 @@ def t_c_spot_sites(o):
             def lists(n, r):
                 st, d = oa.http_json(r, "/api/field")
                 c = (d or {}).get("refs") or {}
-                if st != 200 or not all(int(c.get(k, 0) or 0) > 0 for k in ("B", "H", "F")):
+                key = {"B": "bunkers", "H": "hota", "F": "wwff"}      # the web names its counts
+                if st != 200 or not all(int(c.get(key[k], 0) or 0) > 0 for k in key):
                     raise Refused(f"{n}: the web's reference counts {c} (Update list first)")
                 srcs = oa.ssh(r, "grep -E '^(WWBOTA|HOTA|WWFF)_API' /usr/sbin/x6100-field; true")
                 bad = [k for k, host in _C_SITE_DEFAULT.items() if host not in srcs]
                 if bad:
                     raise Refused(f"{n}: the helper's sites {srcs!r}: not {[_C_SITE_DEFAULT[k] for k in bad]}")
-                return {k: c.get(k) for k in ("B", "H", "F")}
+                return {k: c.get(key[k]) for k in key}
             res["lists"] = oa.each(o, lists)
             s.confirm(str(res["lists"]))
         with o.step("a sink on each radio; its cluster at the sink; each GUI restarted with the helper's sites at the "
@@ -5852,8 +6010,11 @@ def _c_zone_pick(r, zones, label):
 
 
 def _c_shot_text(o, r, label):
+    """The guide's picture and its text: the window, its controls' side stretched, and the rows' names alone (drawn
+    dim, text_dim: 'From the callsign' was not read in the window nor beside the controls, 12-04)"""
     p, txt = oa.popup_text(o, r, label, box=oa.WINDOW_BOX)
-    return p, txt + "\n" + oa.ocr(p, box=(200, 110, 795, 420), psm=6, stretch=True)
+    return p, (txt + "\n" + oa.ocr(p, box=(200, 110, 795, 420), psm=6, stretch=True) + "\n" +
+               oa.ocr(p, box=(0, 110, 215, 420), psm=6, stretch=True))
 
 
 def _c_utc_log(o, r):
@@ -6012,8 +6173,13 @@ def t_c_first_start(o):
                                10, "'From the callsign: Use ...'")
             out["suggest"] = d["text"]
             txt = _c_shot_text(o, r, "first start country")[1]
-            if d["text"] != "Use France" or not oa.ocr_has(txt, "From the callsign"):
-                raise Refused(f"{n}: the callsign {call}'s offer {d['text']!r} ({' '.join(txt.split())[:120]!r})")
+            # the button's own words on the screen too: up to v0.3.12.49 the focused button's label stayed amber on
+            # the amber focus, unseen (focus? read 'Use France' all the same, 12-04)
+            if d["text"] != "Use France" or not oa.ocr_has(txt, "From the callsign") or not oa.ocr_has(txt, "Use France"):
+                raise Refused(f"{n}: the callsign {call}'s offer {d['text']!r}, the screen "
+                              f"{'with' if oa.ocr_has(txt, 'From the callsign') else 'without'} 'From the callsign', "
+                              f"{'with' if oa.ocr_has(txt, 'Use France') else 'without'} 'Use France' "
+                              f"({' '.join(txt.split())[:120]!r})")
             region = str(oa.cfg(r, "band_region"))
             if not re.search(r"Band\s*plan", txt, re.I) or not re.search(r"Region\s*[1-3]", txt) or \
                     (region == "0" and not (oa.ocr_has(txt, "Auto") and oa.ocr_has(txt, "locator", qth[:4]))):
@@ -8051,7 +8217,12 @@ def t_e_df_daemon(o):
                                 (1, 1, 0, 1, 0):
                             raise Refused(f"{n}: page I's /api/df {out['page']} (run 1, page 1, web 0, connected 1, "
                                           f"lent 0 wanted)")
-                        b1 = _e_b_daemon(r)[0]
+                        # the process itself: page I is a window of its own, the Sentry's state (its sdr flag,
+                        # _e_b_daemon's gate) reads 0 while it shows (12-04: '17579 -> None', 17579 running on)
+                        try:
+                            b1 = _e_og()._daemon_args(r.host, wait=4)[0] if out["b0"] else None
+                        except Refused:
+                            b1 = None
                         if out["b0"] and b1 != out["b0"]:
                             raise Refused(f"{n}: B's SDR daemon {out['b0']} -> {b1} with the test source (no stick "
                                           f"of its taken)")
@@ -8957,7 +9128,8 @@ def _e_head_read(o, r, label):
 def _e_pct_c(t):
     """(%, C) from the head's text as the partial test reads them (the pixel font's lookalikes)"""
     u = " ".join(t.upper().split())
-    m = re.search(r"(\d{1,3})\s*%", u)
+    m = re.search(r"(\d{1,3})\s*%", u) or \
+        re.search(r"\b[0-9OI]{2}\s?C\s+(100|\d{1,2})[2Z](?=\s|$)", u)   # the pixel font's % read as 2: '45C 992'
     pct = int(m.group(1)) if m else None
     m = re.search(r"\d{1,2}:\d{2}\s*[A-Z]{2,4}\s+([0-9OIS]{2})\s?[C0O]?(?=\s|$)", u) or \
         re.search(r"\b([0-9OI]{2,3})\s?C\b", u)
@@ -9127,14 +9299,32 @@ def _e_names(n, rtl_tag, stick):
     return "RTL" if stick else n.upper()
 
 
+def _e_g_said(text):
+    """(radio named, VOL) on page G: G has no legend at its foot (its layout fills the screen) but names the radio
+    it listens through on its VIA line ('VIA X6100', 'VIA RTL0' with the SDR tuning it) and the X6x00's VOL on its
+    knob line ('SQL 0  VOL 0'); the pixel font's lookalikes as _vol_said's ('VIA K61@A', 'SQL @ VOL @', 12-04)"""
+    u = " ".join(text.upper().split())
+    who = None
+    for m in re.finditer(r"VIA\s*(RTL\S*|\S{0,2}6\s?[12I]\S{0,3})", u):
+        name = m.group(1)
+        who = name if name.startswith("RTL") else "X6200" if "62" in name.replace(" ", "") else \
+            "X6100" if re.search(r"6\s?[1I]", name) else name
+        if who in ("X6100", "X6200") or who.startswith("RTL"):
+            break
+    v = re.search(r"SQL\s*[0-9OIL@]+\s*V[O0]L\s*([0-9OIL@]+)", u)
+    return who, (int(v.group(1).replace("O", "0").replace("@", "0").replace("I", "1").replace("L", "1")) if v else
+                 None)
+
+
 def _e_named_ok(said, want):
     who = said[0] or ""
     return who.startswith("RTL") if want == "RTL" else who == want
 
 
 def t_e_vol_line(o):
-    """Each radio with an SDR (else its own pages only), the legend at the foot read on every landscape screen: A and
-    G (G read upright) name the X6x00 ('VOL: X6200 VOLUME n'); B names the SDR ('VOL: RTL0 VOLUME n'); C, D, E and F
+    """Each radio with an SDR (else its own pages only), the legend at the foot read on every landscape screen: A
+    names the X6x00 ('VOL: X6200 VOLUME n'), G (read upright; no legend: its VIA and knob lines) 'VIA X6200' and
+    'SQL n  VOL n'; B names the SDR ('VOL: RTL0 VOLUME n'); C, D, E and F
     the radio heard last: the X6x00 with the X6x00 heard (set heard 0), the SDR with it heard (set heard 1). On A, VOL
     1 changes the remote's vol and the legend's pixels, back at 0; on B, VOL 1 changes rtl_vol (cfg) and the legend,
     put back. The speaker's choice and rtl_vol as found"""
@@ -9157,7 +9347,7 @@ def t_e_vol_line(o):
                                 p = oa.shot(o, r, f"{n} legend G")
                                 t = oa.ocr(p, upright=True, psm=11) + "\n" + oa.ocr(p, upright=True, psm=6,
                                                                                      stretch=True) if p else ""
-                                said = oa._vol_said(t)
+                                said = _e_g_said(t)
                             else:
                                 _, t, said = _e_legend(o, r, f"{n} legend {pg}")
                             out[pg] = said

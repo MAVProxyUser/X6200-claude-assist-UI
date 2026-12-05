@@ -86,6 +86,8 @@ it is restarted (kill it, `nohup python3 -B orch.py console --lan &`).
    before a run stayed over its tests 3 h, 2026-11-26). `update-check-off` checks both, with `cfg? upd_state`.
 2. Before every test (`Orch.ready`): neither keyed, both transmitters locked (the Sentry's A/B), the two on one
    frequency and mode, the squelch at 0 and the volume at 0 on both; anything else is put right first, or the run stops.
+   The run starts (and a put-right ends) with both on the Sentry's page A on one dial: page G keeps a dial of its own,
+   and an app opened from G puts a radio back on A's, so radios left on G part as each opens its app (2026-12-04).
 3. Runs the test: its steps, each confirmed; an over goes through `over()`: both set alike (page G, the receiver
    profile, the power), the bench's gates (`chain_gate`, `radio_tx_gate`, `listener_gate`), the sender armed, the
    Watch (`bench.Watch`: too long keyed, too much power over the pad's rating, a listener hearing nothing), then

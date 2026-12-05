@@ -35,7 +35,9 @@ TOP = os.path.dirname(os.path.dirname(HERE))
 SET = ("Settings",)
 BK = "/mnt/bench_backups"
 PAGE_BOX = (160, 118, 798, 422)         # a Settings tab's page right of the rail, above the buttons (landscape px)
-TOP_BAR = (0, 0, 800, 46)               # the top bar: the clock, the battery, the temperature
+REACH_BOX = (160, 395, 798, 422)        # Wireless's 'Reachable as' row at the page's foot, scrolled to NETWORK NAME
+TOP_BAR = (0, 0, 800, 62)               # the top bar: the clock, the battery, the temperature (its second row's
+                                        # figures reach y 55: 46 cut the X6100's '44C' in half, 12-04)
 CATCH = (Refused, OSError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError)
 
 
@@ -195,13 +197,15 @@ def _ftext(f):
 
 def _fwalk(o, r, pred, what, steps=90):
     """The MFK turned a detent at a time until focus? satisfies pred: that focus ({kind, edit, text}). Down the page
-    first (the focus may be there already), then, at its end (three alike: the MFK stops there), up it"""
+    first (the focus may be there already), then, at its end (three alike, the same object: the MFK stops there), up
+    it. The object's id counts: three blank rows one after another are no end (the X6200's WR12 RECEIVER card, just
+    before TCI SERVER: the walk turned back a row short of TCI's Clients, 12-04)"""
     seen, last, same, way = [], None, 0, 1
     for k in range(steps + 1):
         f = oa.focus(r)
         if pred(f):
             return f
-        key = (f.get("kind"), _ftext(f))
+        key = (f.get("kind"), _ftext(f), f.get("id"))
         if not seen or seen[-1] != key[1][:30]:
             seen.append(key[1][:30])
         same = same + 1 if key == last else 0
@@ -216,11 +220,12 @@ def _fwalk(o, r, pred, what, steps=90):
 
 
 def _fwalk_all(o, r, steps=90):
-    """Every focus on the page in order: up to its top first, then down to its end: [(kind, text)]"""
+    """Every focus on the page in order: up to its top first, then down to its end: [(kind, text)] (the end: three
+    looks at the same object, its id: blank rows one after another are no end, _fwalk)"""
     last, same = None, 0
     for _ in range(steps):
         f = oa.focus(r)
-        key = (f.get("kind"), _ftext(f))
+        key = (f.get("kind"), _ftext(f), f.get("id"))
         same = same + 1 if key == last else 0
         last = key
         if same >= 2:
@@ -229,9 +234,9 @@ def _fwalk_all(o, r, steps=90):
     out, last, same = [], None, 0
     for _ in range(steps):
         f = oa.focus(r)
-        key = (f.get("kind"), _ftext(f))
+        key = (f.get("kind"), _ftext(f), f.get("id"))
         if key != last:
-            out.append(key)
+            out.append(key[:2])
         same = same + 1 if key == last else 0
         last = key
         if same >= 2:
@@ -1479,10 +1484,15 @@ def t_network_name(o):
                 try:
                     _settings(o, r, "Wireless")
                     _fwalk(o, r, lambda f: f.get("kind") == "button" and _ftext(f) == name0, f"the button {name0!r}")
-                    txt = _page_text(o, r, "network name card")
+                    p = oa.shot(o, r, "network name card")
+                    txt = oa.ocr(p, box=PAGE_BOX, psm=6, scale=2)
+                    # its row read on its own too: the page's last row, left out of the page's read (12-04: 'Reachable
+                    # as' and no more), the slashed 0 read 4 or 8 ('x6184. local'): the font's look-alikes
+                    row = oa.ocr(p, box=REACH_BOX, psm=7, scale=3)
                 finally:
                     _close_settings(r)
-                out["reachable"] = oa.squash(f"{name0}.local") in oa.squash(txt)
+                out["reachable"] = oa.squash(f"{name0}.local") in oa.squash(txt) or oa.ocr_alike(row, f"{name0}.local")
+                txt += " | " + row
                 if not out["reachable"]:
                     raise Refused(f"{n}: 'Reachable as' not read as {name0}.local ({' '.join(txt.split())[:100]!r})")
                 st.confirm("named")
@@ -2009,14 +2019,16 @@ print("RESULT " + json.dumps({"model": model, "stamp": stamp, "boot": boot, "hav
 '''
 
 IMG_ROUTE = r'''
-import importlib.machinery, importlib.util, json, os, tempfile
+import importlib.machinery, importlib.util, json, os, re, tempfile
 spec = importlib.util.spec_from_loader("upd", importlib.machinery.SourceFileLoader("upd", "/usr/sbin/x6100-update"))
 u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
 T = tempfile.mkdtemp(prefix="bench_img_", dir="/tmp")
 u.BOOT_LEVEL = os.path.join(T, "boot-level")
 u.IMAGE_REQUIRED = "/tmp/bench_imgreq_boot"
 out = {"route": u.image_state()}
-u.set_boot_level(u.stamp_level() + 1)
+# the level the fake's '-boot ... kernel' line asks for: one over the higher of the stamp and the radio's boot-level
+# (12-04: the X6100's boot-level 3 over its stamp 2; the stamp's + 1 reached 3, short of the 4 asked)
+u.set_boot_level(max(int(x) for x in re.findall(r"^\S+-boot (\d+) kernel", open(u.IMAGE_REQUIRED).read(), re.M)))
 out["reached"] = u.image_state()
 print("RESULT " + json.dumps(out))
 '''
@@ -2158,7 +2170,7 @@ def t_upd_check(o):
 def t_upd_daily(o):
     """S99updatecheck's daily look on both radios at once (its loop started again: what a start runs, no restart of the
     radio), on the owner's internet word. With /mnt/update/no-check there (the run's own, kept): no check in 37 min
-    (check.json untouched). Without it: check.json written 5 to 35 min after the loop's start, for the running version
+    (check.json untouched). Without it (and without announced, the once-only mark): check.json written 5 to 35 min after the loop's start, for the running version
     and this model's bundle. With a newer release out the GUI fetches it and asks once (cfg? upd_state 'asking', the
     question photographed), No (the MFK's press: No is chosen as it opens) installs nothing (status: the same version,
     nothing pending), and its next looks (10 min) do not ask again. Put back: no-check, check.json, announced, the
@@ -2184,7 +2196,9 @@ def t_upd_daily(o):
             with o.step("no-check gone, the loop started again: check.json 5-35 min after") as st:
                 v = {}
                 for n, r in _both(o):
-                    _ssh(r, "rm -f /mnt/update/no-check && /etc/init.d/S99updatecheck restart")
+                    # the release already said on this radio (announced: its own once-only mark, kept) would not be
+                    # asked again (12-04: both had the newest announced, the question never came): taken away here
+                    _ssh(r, "rm -f /mnt/update/no-check /mnt/update/announced && /etc/init.d/S99updatecheck restart")
                     v[n] = _ssh(r, "cat /usr/share/x6100/app-version").strip()
                 t1 = time.time()
                 got = {}
@@ -2781,13 +2795,13 @@ def t_date_zone(o):
 # ==== settings-general-freq-acceleration: None, Lite, Strong, the onset, 10 kHz steps never grow ====
 
 def _knob_run(r, n=20, gap=0.02):
-    """n 'knob main 1' sent gap s apart on r: the dial's move (Hz) once it settles"""
+    """n detents gap s apart on r, paced by the radio ('knob main N GAP_MS'): the dial's move (Hz) once it settles.
+    Not n 'knob main 1' sent from here: the network's jitter bunched and spread them (12-04: 16 of 20 on None)"""
     oc = _oc()
     f0 = int(r.state.get("freq", 0))
     r.take_control()
-    for _ in range(n):
-        r.send("knob main 1")
-        time.sleep(gap)
+    r.send(f"knob main {n} {round(gap * 1000)}")
+    time.sleep(n * gap + 0.2)
     oc.settled(r, quiet=1.5, limit=8)
     return int(r.state.get("freq", 0)) - f0
 
@@ -2825,17 +2839,21 @@ def t_freq_accel(o):
                 with oa.cfg_kept(r, {"spot_snap_hold": 0, "freq_accel_onset": 5}), \
                         bench.apart({"freq": bench.STEPPED}, f"freq-accel on {n}: its knob runs, the other radio waits"):
                     bench.ensure(r, {"step": 10})
-                    for choice, onset, step in (("None", 5, 10), ("Lite", 5, 10), ("Strong", 5, 10), ("Strong", 1, 10),
-                                                ("Strong", 5, 10000)):
-                        with o.step(f"{n}: {choice}, onset {onset}, step {step} Hz: 20 detents 20 ms apart") as st:
-                            if out.get("_choice") != choice:
-                                _accel_choose(o, r, choice)
-                                out["_choice"] = choice
-                            bench.cfg_set(r, "freq_accel_onset", onset)
-                            bench.ensure(r, {"step": step, "freq": 14100000})
-                            moved = _knob_run(r) // step
-                            out[f"{choice} {onset} {step}"] = moved
-                            st.confirm(f"{moved} steps")
+                    try:
+                        for choice, onset, step in (("None", 5, 10), ("Lite", 5, 10), ("Strong", 5, 10),
+                                                    ("Strong", 1, 10), ("Strong", 5, 10000)):
+                            with o.step(f"{n}: {choice}, onset {onset}, step {step} Hz: 20 detents 20 ms apart") as st:
+                                if out.get("_choice") != choice:
+                                    _accel_choose(o, r, choice)
+                                    out["_choice"] = choice
+                                bench.cfg_set(r, "freq_accel_onset", onset)
+                                bench.ensure(r, {"step": step, "freq": 14100000})
+                                moved = _knob_run(r) // step
+                                out[f"{choice} {onset} {step}"] = moved
+                                st.confirm(f"{moved} steps")
+                    finally:
+                        # its dial back while still declared apart: put back after, the guard saw them apart (12-04)
+                        bench.ensure(r, {"step": 10, "freq": 14100000})
                     a = out
                     bad = []
                     if a["None 5 10"] != 20:
@@ -3263,7 +3281,8 @@ def t_transverters(o):
 def t_wr12_switch(o):
     """The X6200's WR12 RECEIVER > WR12 on HOST (web Display: POST /api/display wr12): off by default (params.db has no
     row, or 0, unless the owner turned it on: said); on: the band list gains 4 m, 2 m and 70 cm (54 MHz-1 GHz) and
-    'set freq 145500000' is taken in NFM (the state's mode 7); switched off while on 2 m: the dial goes to the band
+    'set freq 145500000' is taken in 2 m's own mode: the one saved there, else NFM (the state's mode 7) its first
+    time; switched off while on 2 m: the dial goes to the band
     below (under 144 MHz). The X6200 set apart from the X6100 for it (declared), the setting put back, both alike"""
     r = o.r[H.B]
     res = {}
@@ -3278,7 +3297,7 @@ def t_wr12_switch(o):
             st.confirm(f"{'on (the owner turned it on)' if v0 else 'off'}; params.db {res['row']}")
         with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED}, "wr12-switch: the X6200 on VHF, the X6100 "
                                                                          "waits on HF"):
-            with o.step("x6200: on: 4 m, 2 m, 70 cm listed; 145.500 taken in NFM") as st:
+            with o.step("x6200: on: 4 m, 2 m, 70 cm listed; 145.500 taken in 2 m's mode") as st:
                 t0 = time.time()
                 code, ans = _web(r, "/api/display", "POST", {"name": "wr12", "val": 1})
                 if code != 200:
@@ -3289,14 +3308,21 @@ def t_wr12_switch(o):
                                                                                ("70cm", 430000000, 440000000))}
                 if not res["listed"]["2m"] or not res["listed"]["70cm"]:
                     raise Refused(f"x6200: the band list with the WR12: {res['listed']}")
+                # the mode 2 m keeps (VFO A's, saved when it was last there), else NFM, its first time (12-04: the
+                # X6200's 2 m had USB saved from an earlier visit, and came back in it, as every band does)
+                saved = _ssh(r, "sqlite3 -readonly -cmd '.timeout 3000' /mnt/params.db \"select p.val from band_params p "
+                                "join bands b on b.id = p.bands_id where p.name = 'vfoa_mode' and 145500000 between "
+                                "b.start_freq and b.stop_freq\"; true").strip()
+                want = int(saved) if saved.isdigit() else 7
+                res["mode_2m_saved"] = saved or "(none: NFM, its first time)"
                 with bench.transition():
                     r.send("set freq 145500000")
                     r.wait("145.500", lambda: int(r.state.get("freq", 0)) == 145500000, 6)
                 time.sleep(1.0)
                 res["mode_2m"] = int(r.state.get("mode", -1))
-                if res["mode_2m"] != 7:
-                    raise Refused(f"x6200: on 2 m in mode {res['mode_2m']}, not NFM")
-                st.confirm(f"{res['listed']}, NFM")
+                if res["mode_2m"] != want:
+                    raise Refused(f"x6200: on 2 m in mode {res['mode_2m']}, not {want} ({res['mode_2m_saved']})")
+                st.confirm(f"{res['listed']}, mode {want} ({res['mode_2m_saved']})")
             with o.step("x6200: off while on 2 m: the band below") as st:
                 with bench.transition():
                     _web(r, "/api/display", "POST", {"name": "wr12", "val": 0})
@@ -3409,8 +3435,16 @@ def t_broadcast_list(o):
                             oc.classic(r)
                             time.sleep(2)
                             p = oa.shot(o, r, "broadcast name in the strip")
-                            txt = oa.ocr(p, box=(0, 40, 800, 120), psm=11, scale=3)
-                            out["strip"] = oa.squash(name.split()[0]) in oa.squash(txt)
+                            # the strip's row as one line too: its framed name tag was not read sparse ('BC Radio
+                            # Casa AM (P)' on both, 12-04: the frame's lines around it)
+                            txt = oa.ocr(p, box=(0, 40, 800, 120), psm=11, scale=3) + "\n" + \
+                                oa.ocr(p, box=(0, 70, 800, 112), psm=7, scale=3)
+                            # accents folded: the strip's font has none ('Rádio Casa AM' shows as 'Radio Casa
+                            # AM', 12-04)
+                            import unicodedata
+                            fold = "".join(c for c in unicodedata.normalize("NFKD", name.split()[0])
+                                           if not unicodedata.combining(c))
+                            out["strip"] = oa.squash(fold) in oa.squash(txt)
                             st.confirm(f"{khz} kHz: {'named' if out['strip'] else 'name not read'}")
                     with o.step(f"{n}: Update offline: 'No internet connection', the list unchanged") as st:
                         i2 = _ssh(r, "cat /mnt/broadcast.info; md5sum /mnt/broadcast.csv").split()
@@ -3459,7 +3493,15 @@ def _temp_c(r):
     t = _ssh(r, "cat /sys/class/thermal/thermal_zone0/temp 2>/dev/null; true").strip()
     if t.lstrip("-").isdigit() and int(t) > -100000:
         return (int(t) + 500) // 1000, "cpu"
-    return None, "pmu"
+    # the power chip's, as clock.c's pmic_temp: the axp IIO device's (raw + offset) * scale, in m°C (the X6100's)
+    p = _ssh(r, "for d in /sys/bus/iio/devices/iio:device*; do case $(readlink -f $d) in *axp*) [ -r $d/in_temp_raw ] "
+                "&& { cat $d/in_temp_raw; cat $d/in_temp_offset 2>/dev/null || echo 0; cat $d/in_temp_scale; break; };; "
+                "esac; done; true").split()
+    try:
+        raw, off, scale = int(p[0]), int(p[1]), float(p[2])
+    except (IndexError, ValueError):
+        return None, "pmu"
+    return (round((raw + off) * scale) + 500) // 1000, "pmu"
 
 
 def _temps_read(text):
@@ -3488,7 +3530,13 @@ def t_temp(o):
             with o.step(f"{n}: the classic screen's top bar") as st:
                 oc.classic(r)
                 time.sleep(6)
-                vals = _temps_read(oa.ocr(oa.shot(o, r, "top bar temperature"), box=TOP_BAR, psm=11, scale=3))
+                # read several ways, and the figure after the battery's % with its C read as 0 or U ('§99% 420',
+                # '99% 42U', 'g2C': the X6100's 42C, 12-04)
+                p = oa.shot(o, r, "top bar temperature")
+                t = " ".join([oa.ocr(p, box=TOP_BAR, psm=11, scale=k) for k in (3, 2)] +
+                             [oa.ocr(p, box=(628, 34, 800, 62), psm=m, scale=3) for m in (7, 11)])
+                vals = _temps_read(t) + [int(x) for x in re.findall(r"\d%\s*(\d{2})[C0OU°]?(?=\s|$)",
+                                                                    " ".join(t.upper().split()))]
                 out["classic"] = vals
                 if not _temp_ok(vals, want):
                     raise Refused(f"{n}: the top bar reads {vals}, the zone {want} C")
@@ -3496,7 +3544,11 @@ def t_temp(o):
             with o.step(f"{n}: the Sentry's page A title") as st:
                 bench.open_page(r, "A")
                 time.sleep(2)
-                vals = _temps_read(oa.ocr(oa.shot(o, r, "sentry title temperature"), box=(0, 0, 800, 30), psm=11, scale=3))
+                # both title lines (the temperature is on the second, y 24-38: the box stopped at 30, 12-04), and
+                # the figure after the clock's zone with its C read as 0 ('22:06 EST 440 99%')
+                t = oa.ocr(oa.shot(o, r, "sentry title temperature"), box=(0, 0, 800, 44), psm=11, scale=3)
+                vals = _temps_read(t) + [int(x) for x in re.findall(r"\d{1,2}:\d{2}\s*[A-Z]{2,5}\s+(\d{2})[C°0O]?(?=\s|$)",
+                                                                    " ".join(t.upper().split()))]
                 out["sentry_a"] = vals
                 if not _temp_ok(vals, want):
                     raise Refused(f"{n}: page A's title reads {vals}")
@@ -3678,8 +3730,8 @@ def tests(Test, A, B):
              "another port; put back", t_tci_server, 240),
         Test("sp-transverters", "both RX", "transverters off by default, 2 m and 70 cm with their shifts taken and "
              "listed, rigctl, off again", t_transverters, 200),
-        Test("sp-wr12-switch", "X6200", "WR12 on HOST: off by default, on lists 4 m/2 m/70 cm and takes 145.500 in NFM, "
-             "off goes to the band below", t_wr12_switch, 120),
+        Test("sp-wr12-switch", "X6200", "WR12 on HOST: off by default, on lists 4 m/2 m/70 cm and takes 145.500 in "
+             "2 m's mode (NFM its first time), off goes to the band below", t_wr12_switch, 120),
         Test("sp-broadcast-list", "both, one at a time", "the broadcast list's Update whole: progress, updated, in "
              "use, a station's name, offline said and the list kept (internet)", t_broadcast_list, 1200),
         Test("sp-temp", "both RX", "the temperature on the classic screen, page A, page G (CPU/PMU), Ops Room and "
