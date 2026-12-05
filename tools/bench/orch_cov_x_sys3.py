@@ -3855,6 +3855,112 @@ def t_btgps_backoff(o):
         oa.home_both(o)
 
 
+def _waits_judged(ws, gone):
+    """btgps-ctl waits' list for a GPS gone `gone` s (each try taken as 5 s): None when right, else what is wrong.
+    Right: from 10 s each wait twice the last at most, never shorter; none over 5 minutes before the hour; over
+    the hour they grow to 30 minutes, never beyond"""
+    if not ws or ws[0] != 10:
+        return f"starts at {ws[:1]} (10 s wanted)"
+    t = 0
+    for a, b in zip(ws, ws[1:]):
+        t += a + 5
+        if b < a or b > 2 * a:
+            return f"{a} s then {b} s (each wait at most twice the last, never shorter)"
+        if b > 300 and t < 3600:
+            return f"{b} s after {t} s gone (5 minutes at most before the hour)"
+        if b > 1800:
+            return f"{b} s (30 minutes at most)"
+    if gone >= 7200 and ws[-1] != 1800:
+        return f"the last wait {ws[-1]} s two hours gone (30 minutes wanted)"
+    return None
+
+
+def t_btgps_long_wait(o):
+    """btgps-ctl's waits at a Bluetooth GPS not there (December 2026: each 5-minute try cost the X6200 about 4 s of
+    WiFi): on each radio 'btgps-ctl waits' doubles from 10 s to 5 minutes and holds there for the first hour, then
+    grows to 30 minutes (two hours gone) and no further. On a radio with a GPS chosen and not there (status says
+    NEXT_TRY_S): 'btgps-ctl now' tries it within 10 s ('a try now, as asked', the bridge's failure after it) and
+    waits again; F SYSTEM > GPS, opening, does the same, and its LINK line says NOT FOUND, AGAIN IN ... once the
+    try is over. A radio whose GPS is connected or none chosen: 'now' does nothing (no /tmp/btgps.now). Read only
+    but for the tries: each pages the GPS about 5 s"""
+    wb = _m("orch_cov_w_btinput")
+    ws = _m("orch_cov_w_sentry")
+    import suite_cover_b as cb
+    res = {}
+    try:
+        for n, r in _both(o):
+            with o.step(f"{n}: btgps-ctl waits: twice the last to 5 min; gone an hour, to 30 min") as s:
+                w2 = [int(x) for x in _ssh(r, "/usr/sbin/btgps-ctl waits 7200").split()]
+                w1 = [int(x) for x in _ssh(r, "/usr/sbin/btgps-ctl waits 3000").split()]
+                bad = _waits_judged(w2, 7200) or _waits_judged(w1, 3000)
+                res[n] = {"waits_2h": w2}
+                if bad:
+                    raise Refused(f"{n}: btgps-ctl waits: {bad} ({w2})")
+                if max(w1) != 300:
+                    raise Refused(f"{n}: the waits in the first 50 min {w1} (held at 300 s wanted)")
+                s.confirm(f"{w2}")
+        for n, r in _both(o):
+            d = wb._btgps(r)
+            out = res[n]
+            out["chosen"] = bool(d.get("BTGPS_MAC"))
+            out["state"] = d.get("STATE")
+            if "NEXT_TRY_S" not in d:
+                with o.step(f"{n}: not waiting ({d.get('STATE')}): 'now' does nothing") as s:
+                    left = _ssh(r, "/usr/sbin/btgps-ctl now > /dev/null; ls /tmp/btgps.now 2> /dev/null; true").strip()
+                    if left:
+                        raise Refused(f"{n}: 'btgps-ctl now' left /tmp/btgps.now while {d.get('STATE')}")
+                    s.confirm(f"state {d.get('STATE')}, nothing asked")
+                continue
+            with o.step(f"{n}: waiting {d['NEXT_TRY_S']} s: 'now' tries within 10 s and waits again") as s:
+                nxt = _int(d["NEXT_TRY_S"])
+                if not 0 <= nxt <= 1800:
+                    raise Refused(f"{n}: NEXT_TRY_S {nxt} (0-1800 wanted)")
+                n0 = _int(_ssh(r, "wc -l < /tmp/btgps.log").strip(), 0)
+                t0 = time.time()
+                _ssh(r, "/usr/sbin/btgps-ctl now")
+                tried = _until(lambda: "a try now, as asked" in _ssh(r, f"tail -n +{n0 + 1} /tmp/btgps.log"), 15, 1.0)
+                took = round(time.time() - t0, 1)
+                if not tried:
+                    raise Refused(f"{n}: no 'a try now, as asked' in btgps.log 15 s after 'btgps-ctl now'")
+                again = _until(lambda: "NEXT_TRY_S" in wb._btgps(r) or wb._btgps(r).get("STATE") == "connected",
+                               60, 2.0)
+                d2 = wb._btgps(r)
+                out["now"] = {"tried_s": took, "after": d2.get("STATE"), "next_s": d2.get("NEXT_TRY_S")}
+                if not again:
+                    raise Refused(f"{n}: 60 s after the try, neither waiting nor connected ({d2})")
+                s.confirm(str(out["now"]))
+            if d2.get("STATE") == "connected":
+                continue
+            i0 = cb.gstate(r.host).get("s.sys")
+            try:
+                with o.step(f"{n}: F > GPS opening tries at once; LINK says NOT FOUND, AGAIN IN once it is over") as s:
+                    n0 = _int(_ssh(r, "wc -l < /tmp/btgps.log").strip(), 0)
+                    cb.sys_open(r, r.host, "GPS")
+                    tried = _until(lambda: "a try now, as asked" in _ssh(r, f"tail -n +{n0 + 1} /tmp/btgps.log"), 15,
+                                   1.0)
+                    if not tried:
+                        raise Refused(f"{n}: the GPS panel opened, no try asked in 15 s (btgps.log)")
+                    _until(lambda: "NEXT_TRY_S" in wb._btgps(r), 60, 2.0)
+                    time.sleep(1.5)
+                    _, t = ws._read(o, r, f"{n} gps panel waiting")
+                    line = " ".join(t.split())
+                    m = re.search(r"NOT\s*F[O0]UND,?\s*AGAIN\s*IN\s*(\d+)\s*(MIN|S)", line)
+                    out["panel"] = m.group(0) if m else line[:120]
+                    bench.tap(r, "F5")
+                    if not m:
+                        raise Refused(f"{n}: the GPS panel's LINK line {line[:160]!r} (NOT FOUND, AGAIN IN wanted)")
+                    s.confirm(out["panel"])
+            finally:
+                cb.sys_back(r, r.host, i0)
+        return True, f"btgps-ctl's waits grow to 30 min after an hour; a try at once when asked: {res}", res
+    except CATCH as e:
+        return False, _err(e), res
+    finally:
+        for r in o.r.values():
+            _ssh_q(r, "rm -f /tmp/btgps.now; true")
+        oa.home_both(o)
+
+
 # ======== What each test covers, its rows ========
 
 COVERS = {
@@ -3907,6 +4013,7 @@ COVERS = {
     "sy3-bt-pc x6200>x6100": (["bt-pc-speaker-dropped", "bt-pc-no-input"], []),
     "sy3-btgps-bridge": (["btgps-gpsd-bridge"], []),
     "sy3-btgps-backoff": (["btgps-reconnect-backoff"], []),
+    "sy3-btgps-long-wait": (["btgps-long-wait"], []),
 }
 
 ROWS = [
@@ -3991,6 +4098,8 @@ ROWS = [
      "daemon and the bearing log (gps)"),
     ("sy3-btgps-backoff", "both RX", t_btgps_backoff, 2100, "the GLO 2 off: tries doubling to 5 minutes, a new "
      "choice at once, on: connected (gps, owner)"),
+    ("sy3-btgps-long-wait", "both RX", t_btgps_long_wait, 150, "btgps-ctl's waits at a GPS not there: to 5 min, "
+     "then 30 min once gone an hour; 'now' and the GPS panel's opening try at once; the panel says when next"),
 ]
 
 PAIRS = [

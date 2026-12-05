@@ -5109,9 +5109,16 @@ static void gp_fill(void) {
     bt = mac[0] && (!h.path[0] || !strncmp(h.path, "/dev/pts/", 9));
     for (int r = 0; r < GP_INFO; r++) t[r][0] = 0;
 
-    if (mac[0])
-        snprintf(t[0], sizeof(t[0]), "LINK  BLUETOOTH, %s", !strcmp(st, "TRYING") ? "TRYING (OFF OR OUT OF RANGE?)" :
-                 st[0] ? st : "NOT STARTED");
+    if (mac[0]) {
+        int next = gps_bt_next_s();     /* waiting between tries: when the next is */
+
+        if (!strcmp(st, "TRYING") && next >= 0)
+            snprintf(t[0], sizeof(t[0]), "LINK  BLUETOOTH, NOT FOUND, AGAIN IN %d %s", next >= 120 ? next / 60 : next,
+                     next >= 120 ? "MIN" : "S");
+        else
+            snprintf(t[0], sizeof(t[0]), "LINK  BLUETOOTH, %s", !strcmp(st, "TRYING") ? "TRYING (OFF OR OUT OF RANGE?)" :
+                     st[0] ? st : "NOT STARTED");
+    }
     else if (h.reporting)
         snprintf(t[0], sizeof(t[0]), "LINK  USB");
     else
@@ -5202,6 +5209,7 @@ static void gp_open(void) {
     }
     if (sp_on) sp_hide();
     if (pp_on) pp_close();
+    gps_bt_try_now();                   /* a Bluetooth GPS not there: tried now, not at the end of a wait (up to 30 min) */
     gp_on = true;
     gp_fill();
     lv_obj_clear_flag(gp_box, LV_OBJ_FLAG_HIDDEN);

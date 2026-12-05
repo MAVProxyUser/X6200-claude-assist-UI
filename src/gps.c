@@ -516,6 +516,25 @@ void gps_bt_link(char *mac, size_t mac_n, char *name, size_t name_n, char *state
     }
 }
 
+int gps_bt_next_s(void) {
+    char   n[32], u[64];
+    double next;
+
+    first_line("/tmp/btgps.next", n, sizeof(n));
+    first_line("/proc/uptime", u, sizeof(u));    /* btgps-ctl's clock: the same seconds */
+    if (!n[0] || !u[0]) return -1;
+    next = atof(n) - atof(u);
+    return next < 0 ? 0 : (int)(next + 0.5);
+}
+
+void gps_bt_try_now(void) {
+    FILE *f;
+
+    if (access("/tmp/btgps.next", F_OK) != 0) return;
+    f = fopen("/tmp/btgps.now", "w");
+    if (f) fclose(f);
+}
+
 void gps_phone_set(double lat, double lon, int acc) {
     pthread_mutex_lock(&pos_lock);
     phone_lat  = lat;

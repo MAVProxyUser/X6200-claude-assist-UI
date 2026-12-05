@@ -12317,6 +12317,19 @@
   "manual_ref": "### A Bluetooth GPS"
  },
  {
+  "id": "btgps-long-wait",
+  "area": "bluetooth",
+  "feature": "btgps-ctl's waits at a GPS not there grow to 30 minutes once it has been gone an hour (5 before); 'btgps-ctl now' and F SYSTEM > GPS opening try at once; the panel's LINK line says NOT FOUND, AGAIN IN N MIN while it waits",
+  "radios": [
+   "x6100",
+   "x6200"
+  ],
+  "needs": null,
+  "how_to_confirm": "btgps-ctl waits 7200 doubles to 300, holds to the hour, then grows to 1800; with a GPS chosen and absent: btgps-ctl now, or the GPS panel opening, logs 'a try now, as asked' within 10 s; the panel says NOT FOUND, AGAIN IN",
+  "suite_has": null,
+  "manual_ref": "### A Bluetooth GPS"
+ },
+ {
   "id": "btgps-off-no-tries",
   "area": "bluetooth",
   "feature": "GPS for gpsd Off: no connection tries at all (they stalled the X6200's WiFi)",

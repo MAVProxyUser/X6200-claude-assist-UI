@@ -64,3 +64,11 @@ void gps_health(gps_health_t *h);
 /* The Bluetooth GPS gpsd is given (btgps-ctl): its address and name ("" for none chosen) and its link as
  * /tmp/btgps.state says ("connected", "trying", "off"). Reads files: the LVGL thread, a few times a second at most */
 void gps_bt_link(char *mac, size_t mac_n, char *name, size_t name_n, char *state, size_t state_n);
+
+/* While btgps-ctl waits between tries at a GPS not there: the seconds to its next try (/tmp/btgps.next, a second of
+ * uptime), -1 while it tries, is connected or has none chosen */
+int gps_bt_next_s(void);
+
+/* The wait ended: btgps-ctl tries the GPS within 5 s (/tmp/btgps.now; the GPS panel, opening). Nothing while it is not
+ * waiting. Gone an hour it waits up to 30 minutes: what the panel's opening is for */
+void gps_bt_try_now(void);
