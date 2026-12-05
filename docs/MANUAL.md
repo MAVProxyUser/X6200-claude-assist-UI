@@ -4081,7 +4081,8 @@ minutes, the screen dark after 30).
 
 - What counts as use: a key or a knob of the radio, a hand mic key, a
   keyboard, tuning from the browser panel, the remote screen's keys and
-  knobs, a new frequency from a TCI client or from Pat (Winlink), and in the
+  knobs, a new frequency from a TCI client or a rigctl program such as Pat (Winlink) (the frequency it is on
+  set again is no use), and in the
   [CW Trainer](#cw-trainer) each group or call it plays and each character
   of your keying it hears. Each starts the minutes again, the screensaver's
   and Screen off's.

@@ -96,8 +96,13 @@ static void set_cb(void *arg) {
         if (main_screen_freq_locked() || !cfg_is_valid_hw_freq(s->a)) {
             r = -9;
         } else {
-            backlight_tick();                       /* tuned from a program: the screen wakes as for a key */
-            if (s->a != cparam_i_get(cfg_fg_freq)) main_screen_set_freq((uint64_t)s->a);
+            if (s->a != cparam_i_get(cfg_fg_freq)) {
+                backlight_tick();                   /* tuned from a program: the screen wakes as for a key. A new
+                                                     * frequency only, as TCI's (MANUAL's "what counts as use"): a
+                                                     * program setting the dial where it is (Pat at each connect)
+                                                     * kept an unattended screen lit */
+                main_screen_set_freq((uint64_t)s->a);
+            }
             r = cparam_i_get(cfg_fg_freq) == s->a ? 0 : -9;
         }
     } else if (s->what == SET_MODE) {

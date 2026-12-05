@@ -58,7 +58,11 @@ bool        main_screen_freq_locked(void) { return freq_lock; }
 bool        main_screen_mode_locked(void) { return mode_lock; }
 void        main_screen_set_freq(uint64_t f) { c_freq.v = (int32_t)f; }
 const char *main_screen_digital_app(void) { return app; }
-bool        backlight_tick(void) { return true; }
+static int  ticks;                  /* uses counted (the screensaver's minutes start again) */
+bool        backlight_tick(void) {
+    ticks++;
+    return true;
+}
 int16_t     meter_get_raw_db(void) { return raw_db; }
 bool        tci_server_get_enabled(void) { return true; }
 bool        tci_server_get_trust_operate(void) { return trust; }
@@ -135,9 +139,12 @@ int main(void) {
     is("l NOTCHF", "RPRT -11\n", "a level it has not");
 
     /* sets */
+    ticks = 0;
     is("F 7074000", "RPRT 0\n", "set_freq");
     ok(c_freq.v == 7074000, "set_freq made");
+    ok(ticks == 1, "a new frequency is a use (the screensaver's minutes again)");
     is("F 7074000.000000", "RPRT 0\n", "set_freq as Hamlib writes it");
+    ok(ticks == 1, "the frequency it is on: answered, no use (a program at each connect kept the screen lit)");
     is("M PKTUSB 3000", "RPRT 0\n", "set_mode PKTUSB 3000");
     ok(c_mode.v == radio_mode_usb_dig && c_hi.v - c_lo.v == 3000, "PKTUSB is USB-D, 3000 Hz from the low edge");
     is("M CW 500", "RPRT 0\n", "set_mode CW 500");
