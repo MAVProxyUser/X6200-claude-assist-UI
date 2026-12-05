@@ -345,6 +345,10 @@ bool hw_resend_all(void) {
     return true;
 }
 
+bool hw_resend_trx(void) {
+    return true;
+}
+
 bool hw_tx_keyed_by_gui(void) {
     bool keyed;
 

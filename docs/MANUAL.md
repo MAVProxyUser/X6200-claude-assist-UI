@@ -4644,9 +4644,16 @@ keyed. The radio watches for it; there is nothing to set.
   the 10 s before, the radio sets the TX power to 0. Your power comes back as
   soon as the base is back in RX.
 - A PTT held on the hand mic and VOX are never cut: the base keys them itself.
+- When the whole block of commands the radio sends every few seconds does not
+  get through, the base may have taken only part of it, and taken that part
+  wrongly: once (December 2026) an X6100's base went into TX by itself that
+  way, held at 0 W, for 1.2 s. The radio now sends the TX command alone at
+  once (PTT off unless you transmit), then the whole block again 0.2 s later.
 - Each case goes into the base log:
   - "write to register N failed: N resent OK, N lost; resending all
     registers"
+  - "register block not sent, again in 200 ms; the TX register alone sent"
+    (or "not sent either")
   - "base still in TX 1000 ms after an un-key or write error, nothing keying it
     from the GUI: PTT off resent"
   - "base still in TX 2000 ms after PTT off and a write error: TX power set to

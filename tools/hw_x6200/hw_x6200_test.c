@@ -6,21 +6,21 @@
  *  (hw_control_init): the library's whole block with 0 there, then register 32 alone at 0x0a, once, after the base's
  *  host commands and the block, the library's copy of it at 0x0a and the line in the log; the keepalive's block
  *  (hw_resend_all) with 0x0a; the CW keyer's and the QSK time's registers after it (33, 34) set, and the block after
- *  that still with 0x0a; the library's init failing (the base's info not read), nothing written, and the next init
- *  writing it again after its own block. Then the base's TX outside its band table (HW_OPEN_TX, #134, #176), byte 280
- *  of the calibration block, which the base keeps in its memory and copies register 41 into once radio.c has sent it
- *  (not the library's 0): the shut before radio.c's bias (the block's as read at the start; read twice, written back
- *  whole at 0xf000 with only byte 280 changed, read back), asked again (read, nothing written); the bias sent, and the
- *  block following it; open, and shut with the start's bias still in the block; left alone with a bias neither sent
- *  nor the start's, two reads that differ, byte 280 at 2, the reads failing on every try; a read that fails once; a
- *  read-back that comes back different once (read again); a byte the base takes wrongly once (written again); a write
- *  the base does not take (twice, then in doubt), sent again; a byte taken wrongly at both writes, then put back as at
- *  the start when asked again (not "shut already"); a write taken wrongly and answered with an I2C error (in doubt,
- *  put back); a byte taken wrongly at every write (put back twice, then left alone either way), put right; a byte the
- *  base changed by itself (left alone once, taken the second time), one that changes again meanwhile; the read-back
- *  failing, then open already; byte 0 changed by the base, and byte 0 and the bias changed right after a write
- *  (neither written again); the keepalive putting the bias back. Every time the rest of the block as it was, and one
- *  line logged.
+ *  that still with 0x0a; the TX register alone after a block cut short (hw_resend_trx); the library's init failing (the
+ *  base's info not read), nothing written, and the next init writing it again after its own block. Then the base's TX
+ *  outside its band table (HW_OPEN_TX, #134, #176), byte 280 of the calibration block, which the base keeps in its
+ *  memory and copies register 41 into once radio.c has sent it (not the library's 0): the shut before radio.c's bias
+ *  (the block's as read at the start; read twice, written back whole at 0xf000 with only byte 280 changed, read back),
+ *  asked again (read, nothing written); the bias sent, and the block following it; open, and shut with the start's bias
+ *  still in the block; left alone with a bias neither sent nor the start's, two reads that differ, byte 280 at 2, the
+ *  reads failing on every try; a read that fails once; a read-back that comes back different once (read again); a byte
+ *  the base takes wrongly once (written again); a write the base does not take (twice, then in doubt), sent again; a
+ *  byte taken wrongly at both writes, then put back as at the start when asked again (not "shut already"); a write
+ *  taken wrongly and answered with an I2C error (in doubt, put back); a byte taken wrongly at every write (put back
+ *  twice, then left alone either way), put right; a byte the base changed by itself (left alone once, taken the second
+ *  time), one that changes again meanwhile; the read-back failing, then open already; byte 0 changed by the base, and
+ *  byte 0 and the bias changed right after a write (neither written again); the keepalive putting the bias back. Every
+ *  time the rest of the block as it was, and one line logged.
  *
  *  Copyright (c) 2026 RF.Guru
  */
@@ -494,6 +494,19 @@ int main(void) {
               && (reg_sent(x6200_qsktime_kr * 4) & 0xffff) == 50,
           "the settings: the keyer's tone %u Hz and the QSK time %u ms in the block (700, 50)",
           reg_sent(x6200_ks_km_kimb_cwtone_cwvol_cwtrain * 4) >> 12 & 0x7ff, reg_sent(x6200_qsktime_kr * 4) & 0xffff);
+
+    /* A block cut short (radio.c, 2026-12-04): the TX register alone right after, with the library's own value (no
+     * TX bit here), the base's copy that a shifted block left with every bit set put right in one transfer */
+    {
+        unsigned trx = x6200_sple_atue_trx * 4;
+        int      n = xfers;
+
+        memset(sent + trx, 0xff, 4);
+        check(hw_resend_trx(), "the TX register alone: hw_resend_trx failed");
+        check(xfers == n + 1 && reg_sent(trx) == x6200_control_get(x6200_sple_atue_trx) && !hw_tx_keyed_by_gui(),
+              "the TX register alone: %d transfers, 0x%x at the base, the library's 0x%x (1, alike, no TX bit)",
+              xfers - n, reg_sent(trx), x6200_control_get(x6200_sple_atue_trx));
+    }
 
     /* The library's init failing (radio.c tries again): nothing written; the next one writes it after its block */
     info_fails = 1;

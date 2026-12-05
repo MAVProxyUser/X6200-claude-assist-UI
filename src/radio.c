@@ -3743,7 +3743,12 @@ static void * radio_thread(void *arg) {
             resync_time = now_time;
             resync_due = !resend_all();
             if (resync_due) {
-                base_guard_log("register block not sent, again in %u ms", RESYNC_RETRY_MS);
+                /* the TX register at once, alone (hw_resend_trx): a block cut short may have left the base keyed */
+                bool trx;
+
+                WITH_RADIO_LOCK(trx = hw_resend_trx());
+                base_guard_log("register block not sent, again in %u ms; the TX register alone %s", RESYNC_RETRY_MS,
+                               trx ? "sent" : "not sent either");
                 tx_watch_error(&tx_watch, now_time);
             }
             idle_time = now_time;

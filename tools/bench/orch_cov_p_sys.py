@@ -3486,6 +3486,58 @@ def t_broadcast_list(o):
         oa.home_both(o)
 
 
+# ==== block-trx: the TX register alone after a register block that did not get through ====
+
+_BLOCK_FAIL = "register block not sent"
+_TRX_LINE = "the TX register alone"
+
+
+def _log_utc(line):
+    """The UTC seconds of a base_i2c.log line ('2026-12-04 23:57:12 UTC ...') or a start_trace line ('2026-12-04
+    19:11:21Z, up ...'); None for another"""
+    import calendar
+    m = re.match(r"(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)(?: UTC|Z)", line)
+    return calendar.timegm(tuple(int(x) for x in m.groups()) + (0, 0, 0)) if m else None
+
+
+def t_block_trx(o):
+    """On each radio, read from its own logs, nothing sent to its base: the running GUI has the rule (its binary says
+    'the TX register alone'); every 'register block not sent' in /mnt/base_i2c.log since this GUI started says the TX
+    register was sent alone right after it (radio.c, hw_resend_trx: a block the base took only part of keyed the
+    X6100's base by itself for 1.2 s, 2026-12-04), and when it got through, no 'base still in TX ... nothing keying it
+    from the GUI' within 3 s after. None since the start: the rule is there, nothing to judge yet (said so)"""
+    res = {}
+    try:
+        for n, r in _both(o):
+            out = res[n] = {}
+            with o.step(f"{n}: the GUI has the rule; each failed block since its start sent the TX register alone") as st:
+                has = _ssh(r, f"grep -c '{_TRX_LINE}' /usr/sbin/x6100_gui 2>/dev/null; true").strip()
+                if not has.isdigit() or int(has) == 0:
+                    raise Refused(f"{n}: the running GUI has no '{_TRX_LINE}' (a GUI from before the rule)")
+                start = _ssh(r, "grep 'GUI start,' /mnt/app_logs/start_trace.txt 2>/dev/null | tail -1; true").strip()
+                t0 = _log_utc(start)
+                if t0 is None:
+                    raise Refused(f"{n}: the GUI's start not read in start_trace.txt ({start[:60]!r})")
+                lines = [(t, ln) for ln in _ssh(r, "cat /mnt/base_i2c.log.1 /mnt/base_i2c.log 2>/dev/null; true")
+                         .splitlines() for t in [_log_utc(ln)] if t is not None and t >= t0]
+                fails = [(t, ln) for t, ln in lines if _BLOCK_FAIL in ln]
+                bare = [ln for t, ln in fails if _TRX_LINE not in ln]
+                if bare:
+                    raise Refused(f"{n}: a failed block without the TX register sent alone: {bare[-1]!r}")
+                stuck = [ln for t, ln in fails if f"{_TRX_LINE} sent" in ln
+                         for t2, l2 in lines if "nothing keying it from the GUI" in l2 and 0 <= t2 - t <= 3]
+                if stuck:
+                    raise Refused(f"{n}: the base still in TX after the TX register went alone: {stuck[-1]!r}")
+                out.update(since=start[:20], failed=len(fails),
+                           alone_sent=len([1 for t, ln in fails if f"{_TRX_LINE} sent" in ln]))
+                st.confirm(f"{len(fails)} failed blocks since the start, each with the TX register sent alone")
+        quiet = [n for n, v in res.items() if not v.get("failed")]
+        return True, (f"the TX register alone after a failed block on both: {res}" +
+                      (f" ({', '.join(quiet)}: no failed block since its start, the rule in its GUI)" if quiet else "")), res
+    except CATCH as e:
+        return False, _err(e), res
+
+
 # ==== temp-on-screen: the temperature on the main screen, the Sentry's titles, Ops Room, Amber Trey ====
 
 def _temp_c(r):
@@ -3736,4 +3788,6 @@ def tests(Test, A, B):
              "use, a station's name, offline said and the list kept (internet)", t_broadcast_list, 1200),
         Test("sp-temp", "both RX", "the temperature on the classic screen, page A, page G (CPU/PMU), Ops Room and "
              "Amber Trey", t_temp, 300),
+        Test("sp-block-trx", "both RX", "a register block that did not get through: the TX register sent alone at "
+             "once, the base not left keyed (the base's logs since the GUI's start)", t_block_trx, 30),
     ]

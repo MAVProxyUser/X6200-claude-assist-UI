@@ -840,6 +840,12 @@ bool hw_resend_all(void) {
     return ok;
 }
 
+/* Through x6200_control_cmd above: tried three times, none while the base is lent. The library sends a value even
+ * when unchanged (its x6200_control_cmd has no compare: 0.15.3) */
+bool hw_resend_trx(void) {
+    return x6200_control_cmd(x6200_sple_atue_trx, x6200_control_get(x6200_sple_atue_trx));
+}
+
 bool hw_tx_keyed_by_gui(void) {
     return (x6200_control_get(x6200_sple_atue_trx) & TX_BITS) != 0;
 }

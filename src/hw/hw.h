@@ -187,6 +187,12 @@ void hw_vfo_set_pre(radio_vfo_t vfo, bool on);
 void hw_poweroff(void);
 /* The whole settings block to the base again; false: it did not get through */
 bool hw_resend_all(void);
+/* The TX register alone (PTT, modem, tune, SWR scan, calibration) as the GUI holds it: a short write, right after a
+ * block that did not get through. A block cut short by a NAK may leave the base's registers shifted, its TX bits
+ * among them (2026-12-04: the X6100's base keyed itself as a block failed, and PTT off reached it 1.2 s later, when
+ * tx_watch resent). The GUI's own bits: what the base keys by itself (a hand mic, the KEY jack) it cannot unkey.
+ * False: it did not get through either */
+bool hw_resend_trx(void);
 /* A TX bit the GUI set (PTT, modem, tune, SWR scan, calibration) is on in the settings block */
 bool hw_tx_keyed_by_gui(void);
 /* Settings held back while the radio transmitted (the X6100's test base, test_base.h); hw_send_held, under the radio

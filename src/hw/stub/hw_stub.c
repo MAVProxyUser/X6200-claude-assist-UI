@@ -222,6 +222,10 @@ bool hw_resend_all(void) {
     return true;
 }
 
+bool hw_resend_trx(void) {
+    return true;
+}
+
 bool hw_tx_keyed_by_gui(void) {
     return reg_i[HW_PTT] || reg_i[HW_MODEM] || reg_i[HW_ATU_TUNE] || reg_i[HW_SWRSCAN];
 }

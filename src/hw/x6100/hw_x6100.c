@@ -533,6 +533,11 @@ bool hw_resend_all(void) {
     return block_send(NULL);
 }
 
+/* Through x6100_control_cmd above: tried three times. The library sends a value even when unchanged */
+bool hw_resend_trx(void) {
+    return x6100_control_cmd(x6100_sple_atue_trx, x6100_control_get(x6100_sple_atue_trx));
+}
+
 bool hw_tx_keyed_by_gui(void) {
     return (x6100_control_get(x6100_sple_atue_trx) & TX_BITS) != 0;
 }
