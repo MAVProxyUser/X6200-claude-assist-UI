@@ -40,8 +40,8 @@ void digi_qso_set_dx(const char *call) {
 void digi_qso_clear(void) {
     qso_dx[0] = '\0';
     rst_s = rst_r = 9;
-    snprintf(rst_s_str, sizeof(rst_s_str), "59%u", rst_s);
-    snprintf(rst_r_str, sizeof(rst_r_str), "59%u", rst_r);
+    snprintf(rst_s_str, sizeof(rst_s_str), "5%u9", rst_s);
+    snprintf(rst_r_str, sizeof(rst_r_str), "5%u9", rst_r);
 }
 
 const char *digi_qso_rst_sent(void) { return rst_s_str; }
@@ -54,7 +54,8 @@ static uint8_t rst_change(uint8_t *v, char *str, size_t sz, int16_t df) {
         if (n < 1) n = 9;
         if (n > 9) n = 1;
         *v = (uint8_t)n;
-        snprintf(str, sz, "59%u", *v);
+        snprintf(str, sz, "5%u9", *v);     /* the strength digit (599, 519, 529 ...): the tone digit of a digital
+                                            * mode's report is 9, the manual's "steps the strength" (12-05) */
     }
     return *v;
 }
