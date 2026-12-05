@@ -2344,13 +2344,19 @@ def _log_fixed(ln):
 
 
 def _log_same(after, keep, said):
-    if [_log_fixed(x) for x in after] != [_log_fixed(x) for x in keep]:     # what differs said
+    """after as keep, entry by entry (what the radio updates by itself left out); their order not judged, only said:
+    an entry heard again goes to the top (the X6100's, during sentry-lock x6200->x6100 2026-12-05), and the test's
+    put-back only takes entries out"""
+    if sorted(_log_fixed(x) for x in after) != sorted(_log_fixed(x) for x in keep):     # what differs said
         ka, kk = {ln.split("\t")[0]: ln for ln in after}, {ln.split("\t")[0]: ln for ln in keep}
         changed = [k for k in ka if k in kk and _log_fixed(ka[k]) != _log_fixed(kk[k])]
         both = [k for k in ka if k in kk]
         said.append(f"C LOG not as found: missing {sorted(set(kk) - set(ka))}, extra {sorted(set(ka) - set(kk))}, "
                     f"changed {[(kk[k], ka[k]) for k in changed][:4]}, order kept {both == [k for k in kk if k in ka]}")
         return False
+    ka, kk = [ln.split("\t")[0] for ln in after], [ln.split("\t")[0] for ln in keep]
+    if ka != kk:
+        said.append(f"C LOG as found, entries heard again on top: {[k for k in ka[:5] if k not in kk[:5]]}")
     return True
 
 
@@ -2406,32 +2412,22 @@ def b_sentry(P):
     # A's view either side of its place (app_sentry.c view_hz): the X6100's middle 50 kHz, the X6200's 360
     view_half = 25000 if model(P.run, L.name) == "x6100" else 180000
 
-    def a_let_go():
-        """A's lock let go, with or without one: SCAN CFG's F2 twice (a lock held, then gone on from; a held one gone
-        on from, then nothing to hold; none, nothing twice). A lock is in no state the bench reads"""
-        cb.cfg_open(L, "A")
-        for _ in range(2):
-            bench.tap(L, "F2")
-            time.sleep(0.6)
-        cb.cfg_close(L)
-
-    def a_first_view():
-        """A's place made the band's first view: F1 on (the scan's first hop: the band's lowest view, 20 m's 14.000
-        to 14.050 on the X6100), F1 off there within the scan's 2 s step (A's place set where the dial is). A's dial
-        then, or None when the scan did not go on or off"""
-        bench.open_page(L, "A")
-        if cb.gstate(h).get("s.rout", 0) != 0:
-            a_scan(False)
-        f0 = L.state.get("freq")
-        bench.tap(L, "F1")
-        until(L, lambda: L.state.get("freq") != f0, 1.2)     # none when the dial was there already
-        time.sleep(0.7)                                       # the frames of the new dial: A's centre follows them
-        bench.tap(L, "F1")
-        if cb.gwait(h, lambda g: g.get("s.rout", 0) == 0, 6).get("s.rout", 0) != 0:
-            a_scan(False)
-            return None
-        time.sleep(1.5)                                       # no lock with no carrier: the dial stays
-        return L.state.get("freq")
+    def a_onto(f):
+        """A locked on the carrier at f (on the air): AUTO locks the strongest in its picture as soon as it shows, so
+        the dial is set beside it only when A is not on it after the picture's frames. Set 2 kHz under it at once, the
+        X6100 had locked it 0.1 s before (its place 14.025 had 14.024 in view) and the set, 1.2 kHz off its own dial,
+        under A_DIAL_OUTSIDE_HZ, moved the dial alone, the lock kept, 2 kHz off the carrier (12-05). A dial set from
+        outside lets go of another lock (a station on the air) and moves A's place there; from 5 kHz under the
+        second time (3 kHz off the first: a set from outside again). The remote's alock says A's lock"""
+        def on_it():
+            return near(int(L.state.get("alock") or 0), f, 2500)
+        until(L, on_it, 2.0)
+        for off_hz in (2000, 5000):
+            if on_it():
+                break
+            bench.ensure(L, {"freq": f - off_hz, "mode": 2})
+            until(L, on_it, 4.0)
+        time.sleep(0.5)
 
     visited = []        # the dials A was on while lock_at waited (the HOLD step says them)
 
@@ -2476,12 +2472,14 @@ def b_sentry(P):
         if (x["dwell"], x["stay"], x["quiet"]) != cb.STYLES[1]:
             raise bench.Refused(f"SCAN CFG's style did not go to SCANNER ({x})")
         # 2: SCANNER: A's scan of 20 m stops on the carrier while it talks, goes on about 3 s after it
-        # A's dial by the carrier first (its scan begins where it is: from f1 it took 9 s to come round, round 1),
-        # then a carrier long enough to be heard talking after the lock (14 s; the watch's limit is 16)
-        bench.ensure(L, {"freq": f2 - 2000, "mode": 2})
+        # A carrier long enough to be heard talking after the lock (14 s; the watch's limit is 16), then A's dial set
+        # beside it (its scan begins where it is: from f1 it took 9 s to come round, round 1): a dial set from outside
+        # lets go of any lock and moves A's place there (931086e8), and AUTO locks the strongest in the new picture,
+        # the carrier. Dial first and carrier after, a station on the air in the X6200's 360 kHz picture took the lock
+        # in between, and since F1 keeps an AUTO lock (2026-12-05) A would stay on that station while it talked
         bg = carrier(f2, 14.0)
         until(S, lambda: S.tx, 6)
-        time.sleep(1.0)
+        a_onto(f2)
         t_s = time.time()
         a_scan(True)
         t_l = lock_at(f2, 8.0)
@@ -2491,6 +2489,10 @@ def b_sentry(P):
             time.sleep(0.1)
         (on, off), _ = bg.join()
         stop = P.watch_off()
+        # the sender's dial off the carrier's place at once: its own receiver's line 1 kHz under its dial stays on
+        # the air at the listener (+13 dB on the X6200, 14.010 for the carrier at 14.012, 12-05) and kept A's lock
+        # 'still talking' for good; on F it is 190 kHz off (the scans may stop on it there: 'went on' all the same)
+        bench.ensure(S, {"freq": F})
         stayed = bool(t_l) and len(track[5:]) >= 20 and all(near(v, f2) for v in track[5:])
         t_go = None
         t_e = time.time()
@@ -2527,27 +2529,19 @@ def b_sentry(P):
                     f"{fmt((t_l - t_s) if t_l else None)} s after F1, stayed while it talked {stayed}, went on "
                     f"{fmt(gone_s)} s after it stopped (GO ON AFTER 3 s); {w2}")
         # 3: SCAN CFG's F2 HOLD keeps it past GO ON AFTER; F2 again (GO ON) moves on at once
-        # A made ready with no carrier on (2026-11-28). F1 off leaves A in SCANNER's AUTO round its place as the scan
-        # left it (anchor: the remote's dial does not move it) and with any lock it had (a lock outlives F1 off), and a
-        # lock keeps the scan from its first hop. So A stopped round its old place, on what the carrier brings 55-76
-        # kHz over itself (orch rx-image) or near it, and each lock's end tuned it back there (14.0903; 14.0485,
-        # 14.0514, 14.1081: "locked on 14.036 False", 11-27 and 11-28; the dial set 10 kHz under the carrier never
-        # counted). Now: the lock let go, then A's place made the band's first view (the scan's first hop, F1 off
-        # there), which holds the carrier and none of its far peaks; then the carrier, then the scan
-        place3, why3 = None, ""
-        for _ in range(2):
-            a_let_go()
-            place3 = a_first_view()
-            why3 = "" if place3 is not None and abs(place3 - f3) < view_half - 3000 else (
-                f"A's place {fmt(place3 and place3 / 1e6, '{:.4f}')} has no view of {f3 / 1e6:.3f}")
-            if not why3:
-                break
-        if why3:
-            said.append(why3)
+        # A made ready as for SCANNER: the carrier first, then A's dial set beside it (a dial set from outside lets go
+        # of any lock and moves A's place there, 931086e8; AUTO then locks the strongest in the new picture, the
+        # carrier, and F1 keeps that lock, 2026-12-05). Before: A's lock let go with F2 twice and its place made the
+        # band's first view with F1 on and off, all with no carrier on; AUTO then locked a station on the air in the
+        # X6200's 360 kHz picture (14.2844, 12-05) and that lock kept A from the carrier. The X6100's place 2 kHz under
+        # the carrier keeps what it brings 55-76 kHz over itself (orch rx-image) out of its 50 kHz picture
         bench.ensure(L, {"mode": 2})
-        bg = carrier(f3, 13.0)
+        bg = carrier(f3, 15.0)
         keyed3 = until(S, lambda: S.tx, 6)
-        time.sleep(1.0)
+        a_onto(f3)
+        place3 = L.state.get("freq")
+        if place3 is None or abs(place3 - f3) >= view_half - 3000:
+            said.append(f"A's place {fmt(place3 and place3 / 1e6, '{:.4f}')} has no view of {f3 / 1e6:.3f}")
         a_scan(True)
         t_l3 = lock_at(f3, 10.0)
         seen3 = [round(v / 1e6, 4) for v in visited]
@@ -2569,7 +2563,7 @@ def b_sentry(P):
         a_scan(False)
         res["F2 HOLD keeps it, GO ON moves on"] = not stop3 and bool(t_l3) and held and moved is not None
         said.append(f"HOLD's carrier on the air {bool(keyed3)}, A's place {fmt(place3 and place3 / 1e6, '{:.4f}')} "
-                    f"(its lock let go, the band's first view), its dials: {seen3[:8]}")
+                    f"(its dial set 2 kHz under the carrier), its dials: {seen3[:8]}")
         said.append(f"locked on {f3 / 1e6:.3f} {bool(t_l3)}, F2 HOLD in SCAN CFG: still there 7 s after the carrier "
                     f"ended {held}; F2 GO ON: moved on in {fmt(moved)} s")
         # BROWSE again (F1 round the styles, the dial where little is heard: SAMPLER, STAY and SURVEY stop on signals)
@@ -2599,29 +2593,34 @@ def b_sentry(P):
         said.append(f"A's KNOB STEP {st / 1000:g} kHz: one MFK click {f0 / 1e6:.4f} -> {fp / 1e6:.4f}, back "
                     f"{int(L.state.get('freq', 0)) / 1e6:.4f}")
         res["the MFK pans by A's KNOB STEP, its push locks on the carrier"] = pan and push_on(f1, "push")
+
+        def push_count():
+            """The push's C LOG entry's times once the file caught up with what came before (the list in its file a
+            minute at most behind: read only once it was written after now), None when it has none"""
+            log_saved(h, radio_now(h), 75.0)
+            rows_ = log_rows(h)
+            return rows_, next((n for hz, n, _ in rows_ if near(hz, f1, 2000) and all(abs(hz - o) > 2500 for o in old)),
+                               None)
+        # the first push's count as the file has it: a stop A's scan made within 2 kHz of f1 earlier in the test shares
+        # the entry (C LOG takes hits 2 kHz apart as one: the X6100's scan stopped on a station at 14.2135 and the
+        # pushes made it 3, 2026-12-05), so the second push is judged by one more than this, not by 2
+        _, c1 = push_count()
         # 4: the same signal again: its C LOG entry counted up and brought to the top
         again = push_on(f1, "the same carrier pushed again")
-        # the list in its file, a minute at most behind: read till it has the push counted twice (75 s). A file
-        # written after the time taken before the push but before its lock read as caught up and said it once
-        # (2026-11-27 and 11-28, 3 runs in 4: "(14215000, 1)")
-        end, saved = time.time() + 75.0, False
-        while True:
-            rows = log_rows(h)
-            saved = any(near(hz, f1, 2000) and n >= 2 for hz, n, _ in rows if all(abs(hz - o) > 2500 for o in old))
-            if saved or time.time() > end:
-                break
-            time.sleep(3.0)
+        rows, c2 = push_count()
+        saved = c1 is not None and c2 == c1 + 1
         new = [(hz, n) for hz, n, _ in rows if all(abs(hz - o) > 2500 for o in old)]
-        top = [hz for hz, _, _ in rows[:len(new)]]
         # the test's three, in the order they came, newest first; others A's scan stopped on as it went (the
-        # X6100's own birdies, round 1: 14.074, 14.0959, 14.0513, 14.1923) said, not judged, and taken out too
+        # X6100's own birdies, round 1: 14.074, 14.0959, 14.0513, 14.1923; an off-air 14.176 and B's 41.750 between
+        # them, 2026-12-05) said, not judged, and taken out too. Not judged either: that they are the list's top rows
+        # (an old entry heard again goes over them)
         mine = [(hz, n) for hz, n in new if any(near(hz, f, 2000) for f in (f1, f2, f3))]
-        order = (saved and len(mine) == 3 and near(mine[0][0], f1, 2000) and mine[0][1] == 2 and
-                 near(mine[1][0], f3, 2000) and mine[1][1] == 1 and near(mine[2][0], f2, 2000) and mine[2][1] == 1 and
-                 [hz for hz, _ in new] == top)
+        order = (saved and len(mine) == 3 and near(mine[0][0], f1, 2000) and mine[0][1] == c2 and
+                 near(mine[1][0], f3, 2000) and mine[1][1] == 1 and near(mine[2][0], f2, 2000) and mine[2][1] == 1)
         res["C LOG: each lock, newest first, the same signal counted"] = again and order
-        said.append(f"C LOG's new entries (hz, times), newest first: {new} (the file has the push twice {saved}; "
-                    f"the test's: the push's twice, then the HOLD's, then SCANNER's: {order}"
+        said.append(f"C LOG's new entries (hz, times), newest first: {new} (the push's entry {c1} times after the "
+                    f"first push, {c2} after the second: one more {saved}; "
+                    f"the test's: the push's, then the HOLD's, then SCANNER's: {order}"
                     + (f"; others A stopped on: {[x for x in new if x not in mine]}" if len(mine) != len(new) else "")
                     + ")")
     except bench.Refused as e:              # said, and the Sentry still put back and checked below

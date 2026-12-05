@@ -1217,25 +1217,70 @@ def t_tci_wakes_screen(o):
         oa.home_both(o)
 
 
-def _admin(r):
-    """An admin session of r's remote (tokens.json's 'admin': the radio's first paired browser), or Refused"""
+def _admin(r, tok=None):
+    """An admin session of r's remote (tok, else tokens.json's 'admin': the radio's first paired browser), or Refused"""
     from remote_ws import Remote
-    tok = bench.load_json(os.path.join(bench.STATE, "tokens.json"), {}).get(r.name, {}).get("admin")
+    tok = tok or bench.load_json(os.path.join(bench.STATE, "tokens.json"), {}).get(r.name, {}).get("admin")
     if not tok:
         raise Refused(f"{r.name}: no admin session's key in tokens.json ('admin': the radio's first paired browser, "
                       f"the only admin: 'revoke tci ADDR' is the admin's)")
     a = Remote(r.host, 50002, timeout=5)
     a.send(f"auth {tok}")
-    end = time.time() + 6
+    # the greeting's own 'role view 0 -' comes first (client_greet, before the auth is read): it is not the answer
+    # (tci-ask-forget took it for one, 2026-12-05); the auth's is 'role admin ...' or 'err unknown session'
+    end, last = time.time() + 6, None
     while time.time() < end:
         m = a.recv(timeout=0.5)
-        if m and m.startswith("role "):
-            if not m.startswith("role admin"):
-                a.close()
-                raise Refused(f"{r.name}: tokens.json's admin key gives {m!r}")
+        if m and m.startswith("role admin"):
             return a
+        if m and m.startswith("role "):
+            last = m
+        elif m and m.startswith("err unknown session"):
+            a.close()
+            raise Refused(f"{r.name}: the admin key is no session of its remote ({m!r})")
     a.close()
-    raise Refused(f"{r.name}: the admin key got no role")
+    raise Refused(f"{r.name}: the admin key got no admin's role (last {last!r})")
+
+
+BENCH_ADMIN = "bench-admin-ask"
+
+
+def bench_admin_line(tok):
+    """The paired browsers' file line of a test admin (role 2, as sessions-admin writes it): a printf for the shell"""
+    now = int(time.time())
+    return f"printf '%s\\t%s\\t2\\t0\\t%s\\t%s\\t-\\t0\\n' {tok} {BENCH_ADMIN} {now} {now} >> /mnt/remote_sessions.conf"
+
+
+@contextlib.contextmanager
+def _bench_admin(o, n):
+    """An admin's key for n's remote: tokens.json's (the owner's first paired browser) when there is one, else a test
+    admin of the bench's own, its line added to the paired browsers' file in a planned GUI restart and taken out after
+    by its own 'unpair' (a restart deleting the line only if it stayed). tokens.json has no admin key: tci-ask-forget
+    failed for want of one (2026-12-05)"""
+    import secrets
+    import orch_cov_w_network as nw
+    r = o.r[n]
+    own = bench.load_json(os.path.join(bench.STATE, "tokens.json"), {}).get(n, {}).get("admin")
+    if own:
+        yield own
+        return
+    tok = secrets.token_hex(16)
+    oa.gui_restart(o, n, "a test admin added for the admin's commands", bench_admin_line(tok))
+    try:
+        yield tok
+    finally:
+        try:
+            a = _admin(r, tok)
+            a.send("unpair")
+            nw._closed(a, 5)
+            a.close()
+        except (Refused, ConnectionError, OSError):
+            pass
+        if oa.ssh(r, f"grep -c {BENCH_ADMIN} /mnt/remote_sessions.conf; true").strip() not in ("0", ""):
+            oa.gui_restart(o, n, "the test admin taken out", f"sed -i '/{BENCH_ADMIN}/d' /mnt/remote_sessions.conf")
+        # and from the copy the GUI falls back on (written beside the file at each save: it kept the line, 12-05)
+        oa.ssh(r, f"grep -q {BENCH_ADMIN} /mnt/remote_sessions.conf.bak 2>/dev/null && "
+                  f"sed -i '/{BENCH_ADMIN}/d' /mnt/remote_sessions.conf.bak; true")
 
 
 def _sessions(a, cmd):
@@ -1258,8 +1303,9 @@ def t_tci_ask_forget(o, tgt):
     R = o.r[tgt]
     res = {}
     c = adm = None
+    keep = contextlib.ExitStack()
     try:
-        adm = _admin(R)
+        adm = _admin(R, keep.enter_context(_bench_admin(o, tgt)))
         conf = _tci_conf(R)
         me = oa.ssh(R, "echo ${SSH_CLIENT%% *}").strip()
         with oa.file_kept(R, "/mnt/tci.conf", "/mnt/tci_allowed.conf"):
@@ -1272,6 +1318,9 @@ def t_tci_ask_forget(o, tgt):
                     c = ocrad._tci_client(R, int(conf.get("port", 50001)))
                     c.send("trx:0,true;")
                     R.wait("the question", lambda: R.state.get("ask") == 1, 5)
+                    # the client's start took control: the remote's keys were refused ('controlled by a TCI client:
+                    # take control first', 12-05), so the bench takes it back to answer as the operator would
+                    R.take_control()
                     R.send("knob mfk -1")
                     time.sleep(0.4)
                     bench.tap(R, "MFK")
@@ -1292,6 +1341,7 @@ def t_tci_ask_forget(o, tgt):
                     R.wait("the question again", lambda: R.state.get("ask") == 1 or R.tx, 5)
                     ans = ocrad._tci_answer(c)
                     keyed = _keyed_since(R, t0)
+                    R.take_control()
                     bench.tap(R, "MFK")
                     R.wait("the question closed", lambda: R.state.get("ask") == 0, 5)
                     res.update(answer=ans, keyed=keyed)
@@ -1312,6 +1362,7 @@ def t_tci_ask_forget(o, tgt):
                 except OSError:
                     pass
         R.send("key PTT 0")
+        keep.close()
         oa.home_both(o)
 
 

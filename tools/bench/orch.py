@@ -5801,6 +5801,39 @@ FT8_COPY_TRIES = 3          # overs of each, the next only when the last read ov
 
 
 SKIRT_BURST_DBC = -45       # skirt_bursts: a quarter second whose skirt reads over this is a burst
+# The bases' own skirts (orch_skirt's whose tests, 2026-11-25 to 12-05, over the 80 dB cable): an over over
+# SKIRT_MAX_DBC but within its sender's figure here passes, said as the base's; over the figure it fails (the base, or
+# our audio, got worse). (sender, what: 'tone' TCI's / 'carrier' the base's own CW key, power 0.1 or 1 W): (dBc, why)
+BASE_SKIRT = {
+    ("x6100", "tone", 0.1): (-28, "the X6100 base's power loop under 1 W: one sideband +61 Hz off that grows as the "
+                                  "output drops (0.3 of full scale -34 to -36, 0.1 of it -30 to -31; at 1 W -40 to "
+                                  "-42), its own CW carrier clean at 0.1 W"),
+    ("x6100", "tone", 1.0): (-38, "the X6100 base's power loop: its +61 Hz sideband at 1 W, -40 to -42"),
+    ("x6200", "carrier", 0.1): (-19, "the X6200 base keys CW itself, none of our audio in it: phase modulation at 77 "
+                                     "Hz and its harmonics, -21 to -26"),
+    ("x6200", "carrier", 1.0): (-35, "the X6200 base keys CW itself, none of our audio in it: 4.5 deg rms of phase "
+                                     "wander and a pair 204 Hz off, -38 to -41"),
+}
+SKIRT_BURST_BASE_DBC = -28  # the X6200 base's phase-wander bursts: a quarter of the overs at any power or level, -31 to
+SKIRT_BURST_DEG = 1.0       # -46, the tone wandering 1.7-5 deg rms in them against 0.2 outside, as its own CW carrier
+                            # wanders with none of our audio: an over whose bursts wander at least this, and 4 times
+                            # its calm, passes up to SKIRT_BURST_BASE_DBC
+
+
+def base_skirt(sender, what, w, dbc, row=None):
+    """None when dbc is within SKIRT_MAX_DBC; else the base's reason when within its figure (BASE_SKIRT, or the X6200's
+    phase-wander bursts in row: skirt_bursts' burst_phase_deg at least SKIRT_BURST_DEG and 4 times calm_phase_deg);
+    else False"""
+    if dbc <= SKIRT_MAX_DBC:
+        return None
+    lim, why = BASE_SKIRT.get((sender, what, 1.0 if (w or W) >= 0.5 else 0.1), (None, ""))
+    if lim is not None and dbc <= lim:
+        return f"within {lim} dBc, {why}"
+    if row and sender == "x6200" and dbc <= SKIRT_BURST_BASE_DBC and (row.get("burst_phase_deg") or 0) >= \
+            max(SKIRT_BURST_DEG, 4 * (row.get("calm_phase_deg") or 0)):
+        return (f"within {SKIRT_BURST_BASE_DBC} dBc, the X6200 base's phase-wander burst "
+                f"({row['burst_phase_deg']} deg rms in it: its own CW carrier wanders so)")
+    return False
 
 
 def skirt_bursts(seg, fw, fs=24000):
@@ -5855,7 +5888,7 @@ def _supply_said(sup):
 
 
 def spur_test(o, sender, listener, f=14074000, tone=1500, secs=6.0, runs=((3, 0.3), (0, 0.3), (3, 0.9)),
-              judge=True, skirt_max=None):
+              judge=True, skirt_max=None, w=None):
     """What else comes with a clean tone near it: the sender's TCI tone at `tone` Hz in USB-D at 0.1 W on the FT8
     dial, the listener's TCI audio recorded with its AGC on (3, as the FT8 tests listen) and off (0); the components
     SPUR_HZ either side of the tone and the strongest one within 400 Hz (not within 20 Hz of the tone), in dB under it,
@@ -5863,12 +5896,15 @@ def spur_test(o, sender, listener, f=14074000, tone=1500, secs=6.0, runs=((3, 0.
     learned up to the top, where a base that sets the power itself may hunt). Whether a copy 156 Hz off is the sender's
     transmitter or the listener's receiver: present with the AGC off too and in one direction only says the sender;
     gone with the listener's AGC off says its AGC. skirt_max (dBc): each over judged on its skirt instead, the higher side
-    100-155 Hz off per 55 Hz at most that; a FAIL names the over"""
+    100-155 Hz off per 55 Hz at most that (SKIRT_MAX_DBC: or its sender's base's own figure, base_skirt, said as the
+    base's); a FAIL names the over. w: the power (W, the bench's 0.1 W when None; at most
+    1 W on the radios' cable)"""
     import subprocess
     import numpy as np
     import image as im
     from tones import TciRx, peak, FS as TFS
     S, L = o.r[sender], o.r[listener]
+    W = w or globals()["W"]
     plan = [[0, 0.5], [tone, secs], [0, 0.3]]
     key_s = sum(x for _, x in plan) + 1.0
     run_ok(["scp", "-4", "-q", "-o", "BatchMode=yes", os.path.join(HERE, "tci_tone_tx.py"),
@@ -5974,15 +6010,28 @@ def spur_test(o, sender, listener, f=14074000, tone=1500, secs=6.0, runs=((3, 0.
     bad = [r for r in rows if max(r["below_dbc"], r["above_dbc"]) > SPUR_MAX_DBC]
     if skirt_max is not None:
         skirt = [(r["over"], max(r["skirt_100_dbc"])) for r in rows]
-        over_max = [(n, v) for n, v in skirt if v > skirt_max]
+        # over skirt_max: the base's own skirt when within its figure (BASE_SKIRT, the X6200's bursts), else a FAIL
+        # (W the power: w is the Hanning window by now)
+        judged = [(n, v, base_skirt(sender, "tone", W, v, r) if skirt_max == SKIRT_MAX_DBC else
+                   (None if v <= skirt_max else False)) for (n, v), r in zip(skirt, rows)]
+        over_max = [(n, v) for n, v, b in judged if b is False]
+        base = [(n, b) for n, _, b in judged if b]
         said = (f"{sender}'s {tone} Hz tone in {listener}'s audio over {len(rows)} overs alike, the skirt 100-155 Hz off "
                 f"per 55 Hz (dBc, the higher side): {', '.join(f'{v}' for _, v in skirt)}; quarter seconds over "
                 f"{SKIRT_BURST_DBC} dBc: {', '.join(str(r.get('burst_share')) for r in rows)}; the tone's phase wander in them / out of them "
                 f"(deg rms): {', '.join(str(r.get('burst_phase_deg')) + '/' + str(r.get('calm_phase_deg')) for r in rows)}; phase "
                 f"slips a second: {', '.join(str(r.get('slips_per_s')) for r in rows)}; {sender}'s supply (DC in, "
                 f"battery V, charging): {', '.join(_supply_said(r.get('sender_supply')) for r in rows)}")
+        why = {}                                        # the overs of one reason together
+        for n, b in base:
+            why.setdefault(b, []).append(str(n))
+        bases = "".join(f"; over {', '.join(ns)} {b}" for b, ns in why.items())
         if over_max:
-            return False, said + f": over {skirt_max} dBc in over {', '.join(str(n) for n, _ in over_max)}", {"rows": rows}
+            return False, said + f": over {skirt_max} dBc in over {', '.join(str(n) for n, _ in over_max)}" + \
+                (", past its base's own figure (BASE_SKIRT)" if skirt_max == SKIRT_MAX_DBC else "") + bases, \
+                {"rows": rows}
+        if base:
+            return True, said + f": the rest within {skirt_max} dBc{bases}", {"rows": rows}
         return True, said + f": every over within {skirt_max} dBc", {"rows": rows}
     if not judge:
         skirt = "; ".join(f"{r['amp']}: {max(r['skirt_100_dbc'])}" for r in rows)
@@ -7621,12 +7670,12 @@ TESTS = [
          "FT8 app decoded the X6200's answers 156 Hz off, 11-23 to 11-25)", lambda o: spur_test(o, B, A), 90),
     Test("skirt x6200 levels", "X6200 TX, X6100 RX", "the X6200's skirt at 0.1 W over SKIRT_OVERS alike TCI overs (a tone "
          "at 0.3 of full scale; the levels' sweep could not reach the base, its TCI holding the drive): each over's "
-         "power 100-155 Hz off the tone per 55 Hz at most SKIRT_MAX_DBC (11-25/26: now and then an early over -31 to "
-         "-35 dBc, the rest -55)",
+         "power 100-155 Hz off the tone per 55 Hz at most SKIRT_MAX_DBC, or within the base's own phase-wander bursts "
+         "(BASE_SKIRT: now and then an over -31 to -46 dBc, the rest -55, 11-25 to 12-05)",
          lambda o: spur_test(o, B, A, runs=((3, 0.3),) * SKIRT_OVERS, skirt_max=SKIRT_MAX_DBC), 200),
     Test("skirt x6100 levels", "X6100 TX, X6200 RX", "the same the other way: the X6100's tone in the X6200's audio "
-         "over SKIRT_OVERS alike overs, each over's skirt and its bursts (whether the X6200's skirt bursts are its "
-         "transmitter's or the listening X6100's: 2026-11-26)",
+         "over SKIRT_OVERS alike overs, each over's skirt and its bursts at most SKIRT_MAX_DBC or the X6100 base's own "
+         "(BASE_SKIRT: its power loop's +61 Hz sideband under 1 W, -34 to -36 dBc)",
          lambda o: spur_test(o, A, B, runs=((3, 0.3),) * SKIRT_OVERS, skirt_max=SKIRT_MAX_DBC), 200),
     Test("spurs x6100", "X6100 TX, X6200 RX", "the same the other way: the X6100's tone in the X6200's audio",
          lambda o: spur_test(o, A, B), 90),

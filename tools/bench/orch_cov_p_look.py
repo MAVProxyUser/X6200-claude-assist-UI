@@ -2328,9 +2328,15 @@ def t_wf_line_zoom(o):
 # plook-saver-tx: the screensaver and the screen's dark around a transmission (display-screensaver-tx)
 # =====================================================================================================================
 
-def _dump_kept(h, mask, pre):
+def _dump_kept(h, mask, pre, save=None):
+    """(the share of the GUI's still parts kept, the dump), the dump kept as save (a path) to be judged after"""
     ca = _ca()
     im = ca.dump(None, h)
+    if im is not None and save:
+        try:
+            im.save(save)
+        except OSError:
+            pass
     return None if im is None else (round(ca.kept(mask, pre, im), 2), im)
 
 
@@ -2342,13 +2348,20 @@ def _tci_over(S, secs, watch):
     return th
 
 
+SAVER_TX_BOX = (145, 120, 655, 322)      # the classic screen's TX window (x0, y0, x1, y1), both radios
+SAVER_METER_BOX = (362, 0, 630, 66)      # the S-meter, red and 'TX' on the air
+
+
 def t_saver_tx(o, s, l):
     """The screensaver around TX, on s (no remote client: the bench's link to s closed, as screensaver-tx does), its
     minute set with Screen off at 3 min (the settings' change is the minutes' start, t0): (1) no rain by t0+48 s; an
     over from t0+52 s for 12 s past the minute: at t0+62 s still no rain on the air; 45 s after the key-up no rain
     (the minutes ran from the key-up, not t0), rain 55-80 s after it; (2) under the rain a TCI over: the GUI back 1 s
     after l hears it; (3) an over at t0+165 s for 10 s: the screen dark by t0+190 s all the same (Screen off counts
-    from the last use, not from TX). l listens through the pads, 0.1 W. Settings and the link put back"""
+    from the last use, not from TX). l listens through the pads, 0.1 W. s on the classic screen for it (the Sentry's
+    page G changes too much between dumps), each dump kept with the run; on the air the TX window and the S-meter are
+    left out of the parts kept (they hid 40 % of them: 0.57 kept with no rain, 2026-12-05). Settings and the link put
+    back"""
     ca = _ca()
     oc = _oc()
     S, L = o.r[s], o.r[l]
@@ -2363,11 +2376,24 @@ def t_saver_tx(o, s, l):
         bench.listener_gate(L)
         o.changing += 1
         try:
-            bench.arm(S, True, mode=2)
+            # the classic screen: still between dumps, and it transmits (the Sentry holds the radio receive only
+            # until its A/B arms it; there A/B is the VFO key). Back to the Sentry after, which holds it again
+            _ws()._classic(S)
         finally:
             o.changing -= 1
         o.roles = {s: "TX", l: "RX"}
+        def at(label, tx=False):
+            """the GUI kept at label, its dump saved; tx: the TX window and the S-meter left out (on the air they
+            cover 40 % of the still parts: 0.57 kept with no rain, 1.0 without them, 2026-12-05)"""
+            m = mask
+            if tx and mask is not None:
+                m = mask.copy()
+                m[SAVER_TX_BOX[1]:SAVER_TX_BOX[3], SAVER_TX_BOX[0]:SAVER_TX_BOX[2]] = False
+                m[SAVER_METER_BOX[1]:SAVER_METER_BOX[3], SAVER_METER_BOX[0]:SAVER_METER_BOX[2]] = False
+            return _dump_kept(S.host, m, pre, os.path.join(o.st.run_dir, f"saver_tx_{s}_{label}.png"))
+
         try:
+            time.sleep(2.0)
             mask, pre = _ws()._mask(S.host)
             ca.disp_set(S.host, "screen_saver_min", 1)
             ca.disp_set(S.host, "screen_saver", 1)
@@ -2383,7 +2409,7 @@ def t_saver_tx(o, s, l):
                 if res["peers"]:
                     raise Refused(f"{res['peers']} other remote connections to {s}: a client keeps the saver away")
                 time.sleep(max(0.0, t0 + 46 - time.time()))
-                k = _dump_kept(S.host, mask, pre)
+                k = at("t48")
                 res["at_48"] = k[0] if k else None
                 if not k or k[0] < 0.6:
                     raise Refused(f"rain on {s} before the minute ({res['at_48']} of the GUI kept at t0+48 s)")
@@ -2391,7 +2417,7 @@ def t_saver_tx(o, s, l):
                 time.sleep(max(0.0, t0 + 52 - time.time()))
                 th = _tci_over(S, 12.0, watch)
                 time.sleep(max(0.0, t0 + 62 - time.time()))
-                k = _dump_kept(S.host, mask, pre)
+                k = at("air62", tx=True)
                 res["on_air_62"] = k[0] if k else None
                 th.join(30)
                 t_up = time.time()
@@ -2400,7 +2426,7 @@ def t_saver_tx(o, s, l):
                 if not k or k[0] < 0.6:
                     raise Refused(f"rain on {s} on the air past the minute ({res['on_air_62']} kept at t0+62 s)")
                 time.sleep(max(0.0, t_up + 45 - time.time()))
-                k = _dump_kept(S.host, mask, pre)
+                k = at("up45")
                 res["up_45"] = k[0] if k else None
                 if not k or k[0] < 0.6:
                     raise Refused(f"rain on {s} 45 s after the key-up ({res['up_45']} kept): its minute from t0, "
@@ -2418,7 +2444,7 @@ def t_saver_tx(o, s, l):
                 th = _tci_over(S, 4.0, watch)
                 L.wait(f"{s}'s over heard", lambda: (L.meter is not None and L.meter > H.RF_ALARM_DBM) or watch.why, 10)
                 time.sleep(1.0)
-                k = _dump_kept(S.host, mask, pre)
+                k = at("rain_tx", tx=True)
                 res["under_rain_tx"] = k[0] if k else None
                 th.join(20)
                 if not k or k[0] < 0.6:
@@ -2456,7 +2482,8 @@ def t_saver_tx(o, s, l):
             except CATCH:
                 pass
             try:
-                bench.arm(S, False)
+                oa.home_both(o)             # the Sentry again: receive only while it is open
+                S.wait("receive only again", lambda: S.state.get("rxo") == 1, 6)
             except CATCH as e:
                 o.st.ev(f"{s}: TX not locked again: {e}", "bad")
             o.roles = {H.A: "RX", H.B: "RX"}

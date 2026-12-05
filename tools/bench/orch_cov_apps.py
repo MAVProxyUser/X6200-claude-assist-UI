@@ -380,10 +380,11 @@ def ocr_has(text, *words):
 # whose place is fixed by their neighbours (2026-11-29: a cluster call's 9 read S, the column's 14006 kHz
 # 14446, the flights' 'updated 10:46:57' 16:46:57: three judges failed on working screens; 12-04: Info's Baseband
 # 1.0.8 read 1.4.5)
-ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T", "2": "2Z", "3": "385", "4": "40A", "5": "5S6", "6": "6508GB",
+ALIKE_WIDE = {"0": "04689ODQG", "1": "1IL7T4", "2": "2Z", "3": "385", "4": "40A", "5": "5S6", "6": "6508GB",
               "7": "71T", "8": "8B0365S", "9": "9GSO", "O": "O04DQ", "I": "I1L", "S": "S5", "B": "B8", "Z": "Z2",
-              "G": "G6", "A": "A4"}         # A: the red status line's "not a stream" read "not 4 stream"; 6 as B:
-                                            # a flight's 4699 read 4B99 (12-04)
+              "G": "G6", "A": "A4", "T": "T71"}     # A: the red status line's "not a stream" read "not 4 stream"; 6
+                                            # as B: a flight's 4699 read 4B99 (12-04); RADE's 'last over: Q1TST' read
+                                            # Q47ST, 1 as 4 and T as 7 (12-05)
 
 
 # ---- The GUI's host tests (tools/*/), run from the bench on this computer ----

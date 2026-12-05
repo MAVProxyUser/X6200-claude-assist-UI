@@ -292,15 +292,15 @@ JS8_SAID = r"JS8 time|Time Sync needs|Drift reset|No drift|Not while sending"
 
 
 def _js8_heard_whole(L, t0, needle, fr, secs=20):
-    """A complete message (not partial, not low confidence: what Time Sync counts) from fr with needle in its text,
-    shown by L since t0: (when, message)"""
+    """A complete message (not partial, not low confidence: what Time Sync counts) from fr with needle in its text
+    (None: a heartbeat, the line's hb flag: its text need not say HEARTBEAT), shown by L since t0: (when, message)"""
     end = time.time() + secs
     while True:
         with L.lock:
             got = [(at, m) for at, m in L.js8_hist if at >= t0]
         for at, m in got:
             if str(m.get("fr", "")).upper() == fr.upper() and not m.get("part") and not m.get("lc") and \
-                    needle.upper() in (m.get("x") or "").upper():
+                    (m.get("hb") if needle is None else needle.upper() in (m.get("x") or "").upper()):
                 return at, m
         if time.time() >= end:
             return None, None
@@ -322,6 +322,26 @@ def _js8_round(o, S, L, watch, call_s, call_l, tag, need=JS8_MSGS, tries=JS8_MSG
     if len(heard) < need:
         raise Refused(f"{L.name} showed {len(heard)} of {S.name}'s messages whole ({need} wanted for Time Sync)")
     return heard
+
+
+def _js8_hb_fill(o, S, L, watch, call_s, heard, margin_s=30.0, most=6):
+    """Heartbeats from S (one frame each, 'js8 hbnow') till JS8_MSGS of L's whole messages from S (heard, their times)
+    are inside Time Sync's two minutes with margin_s to spare for the press: a two-frame message takes 45-60 s with
+    its slots, so three of them never fit the window for sure ('needs 3 decodes ... (have 2)' twice, 2026-12-05)"""
+    from orch_cov_w_btinput import _js8_over
+    t_first = time.time()
+    for _ in range(most):
+        if sum(1 for t in heard if time.time() - t < JS8_WINDOW_S - margin_s) >= JS8_MSGS:
+            return heard
+        t0, _ = _js8_over(o, S, "js8 hbnow", watch)
+        at, _ = _js8_heard_whole(L, t0, None, call_s, 30)  # its slot (up to 15 s), the frame, the decode
+        if at is not None:
+            heard.append(at)
+    with L.lock:                                        # what L did show from S meanwhile: why none counted
+        got = [(round(at - t_first), m.get("fr"), m.get("hb"), m.get("part"), m.get("lc"), (m.get("x") or "")[:40])
+               for at, m in L.js8_hist if at >= t_first and not m.get("tx")]
+    raise Refused(f"{L.name}: {S.name}'s heartbeats not heard whole often enough for Time Sync's two minutes (its "
+                  f"JS8 list meanwhile, s/from/hb/part/lc/text: {got[-8:]})")
 
 
 def _ts_press(L, hold=False):
@@ -350,8 +370,9 @@ def _clock_set(r, step):
 def t_js8_time_sync(o, s, l):
     """Time Sync needs l's clock 1 s off with NTP stopped (then put back): the owner's word first (the radios' clock
     and NTP; gpsd is fed from them). Refused without ~/.config/x6x00-bench/owner_ok_clock.
-    With it: JS8 on both (14.078, test calls); l's Time Sync held first (no drift from before). Baseline: s sends three
-    messages, l on its own clock under NTP, Time Sync: the pair's own drift d0 ('is on', or moved), held again. Then
+    With it: JS8 on both (14.078, test calls, s's locator a test one); l's Time Sync held first (no drift from before).
+    Baseline: s sends three messages (heartbeats after them till three are inside Time Sync's two minutes), l on its
+    own clock under NTP, Time Sync: the pair's own drift d0 ('is on', or moved), held again. Then
     l's NTP stopped and its clock put 1 s ahead (read against this computer's); s sends three more, the baseline's
     decodes out of Time Sync's 2 minutes; Time Sync: 'JS8 time moved ...; drift now D' with D - d0 within 0.3 s of
     -1 s (JS8's time back on the band's), the top line's drift on a picture; held: 'Drift reset'. Whatever happens,
@@ -381,7 +402,8 @@ def t_js8_time_sync(o, s, l):
             o.st.ev(f"{l}: its clock not put back: {e}", "bad")
 
     try:
-        with oc.js8_pair(o, "js8-time-sync") as watch:
+        # the heartbeats carry the sender's locator: a test one (put back)
+        with oa.cfg_kept(S, {"qth": "AA00aa"}), oc.js8_pair(o, "js8-time-sync") as watch:
             oc.role(o, s)
             call_s, call_l = H.TEST_CALLS[s], H.TEST_CALLS[l]
             try:
@@ -396,10 +418,10 @@ def t_js8_time_sync(o, s, l):
                     st.confirm(f"{said!r}; clock {off0:+.3f} s")
                 with o.step(f"{s} sends {JS8_MSGS} messages, {l} on its own clock: Time Sync's baseline") as st:
                     heard_a = _js8_round(o, S, L, watch, call_s, call_l, "A")
+                    # Time Sync counts the whole messages of its last two minutes: heartbeats (one frame) till three
+                    # are inside them with time to press
+                    heard_a = _js8_hb_fill(o, S, L, watch, call_s, heard_a)
                     said = _ts_press(L)
-                    if "needs" in said:
-                        heard_a += _js8_round(o, S, L, watch, call_s, call_l, "A", need=1, tries=2)
-                        said = _ts_press(L)
                     d0 = _drift_of(said, 0.0)
                     if d0 is None:
                         raise Refused(f"{l}: Time Sync on its own clock said {said!r}")
@@ -424,8 +446,7 @@ def t_js8_time_sync(o, s, l):
                     heard_b = _js8_round(o, S, L, watch, call_s, call_l, "B")
                     # the baseline's decodes out of Time Sync's two minutes, this round's still in them
                     time.sleep(max(0.0, heard_a[-1] + JS8_WINDOW_S + 5 - time.time()))
-                    while sum(1 for t in heard_b if time.time() - t < JS8_WINDOW_S - 5) < JS8_MSGS:
-                        heard_b += _js8_round(o, S, L, watch, call_s, call_l, "C", need=1, tries=2)
+                    heard_b = _js8_hb_fill(o, S, L, watch, call_s, heard_b)
                     said = _ts_press(L)
                     d = _drift_of(said, 0.0)
                     state["drift"] = bool(d)
@@ -798,7 +819,12 @@ RADE_FLAT_MAX = 0.25        # the speech's spectral flatness 300-3000 Hz at most
 RADE_QUIET_DB = 15          # the TCI audio before the over at least this under the speech (silence between overs)
 RADE_SKIP_S = 0.6           # the speech compared from this far in: the receiver's acquisition takes its first words
                             # (offline, src/freedv_rx.c on this over: 0.84 whole, 0.97 from 0.6 s; hiss 0.13)
-RADE_RATE_TOL = 0.02        # the speech heard at most 2 % off what was sent in pitch (the 11-17 cable capture: 0.6 %)
+RADE_W = {"x6100": 1.0}     # rade-rx's power by sender (H.W otherwise): the X6100 base's power loop under 1 W puts a
+                            # +61 Hz sideband and 3-5 deg of phase wander on all it sends (-30 dBc, orch_skirt): its
+                            # RADE over at 0.1 W read SNR 7-13 dB at the X6200 and never gave its call, where the
+                            # X6200's at 0.1 W read 21-29 (12-05). RADE sends at its own 0.5-3 W anyway
+RADE_RATE_TOL = 0.02        # the speech heard at most 2 % longer or shorter than the sent (_time_scale; in pitch the
+                            # 11-17 cable capture was 0.6 % off, RADE's vocoder 1-7 % on 12-05 with the timing exact)
 RADE_SLIP_S = 0.15          # a jump of the heard speech against the sent this big between 1 s windows: time lost or
                             # put in mid-over (11-28: 0.44 s put in 2.5-3.5 s into the X6100's over, each side of it
                             # matching at 0.97-0.98, the receiver counting no losses)
@@ -911,6 +937,32 @@ def _env_match(ref, ref_fs, got, got_fs):
     return round(best[0], 3), best[1] / 100.0
 
 
+def _time_scale(ref, ref_fs, got, got_fs, lo=0.90, hi=1.10, step=0.01):
+    """(the heard speech's time scale against the sent, the correlation there): ref's envelope stretched by each factor
+    lo..hi and matched as _env_match does. A sample rate off on the way out stretches the speech as it shifts its pitch;
+    RADE's vocoder makes its own pitch (0.93-0.99 of the sent's, the timing exact: 2026-12-05), so the time tells"""
+    a, b = _env_db(ref, ref_fs), _env_db(got, got_fs)
+    if len(a) < 50:
+        return None, None
+    best = (-1.0, None)
+    for r in np.arange(lo, hi + step / 2, step):
+        n = int(round(len(a) * r))
+        if n < 50 or n > len(b):
+            continue
+        aa = np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a)
+        aa = aa - aa.mean()
+        na = float(np.linalg.norm(aa))
+        for lag in range(0, len(b) - n + 1):
+            bb = b[lag:lag + n]
+            bb = bb - bb.mean()
+            den = na * float(np.linalg.norm(bb))
+            if den > 0:
+                c = float(np.dot(aa, bb)) / den
+                if c > best[0]:
+                    best = (c, float(r))
+    return (round(best[1], 2), round(best[0], 3)) if best[1] is not None else (None, None)
+
+
 def _sounding(x, fs, floor=1e-4):
     """The part of x from its first sample over floor to its last (the TCI audio is digital silence outside an over's
     speech): (start s, the samples)"""
@@ -973,11 +1025,14 @@ def _rms_db(x):
 def t_rade_rx(o, s, l):
     """RADE V1 received: an over made here with the RADE app's own encoder (src/freedv_tx.c and the real RADE library,
     tools/freedv_tx_test.c as tools/freedv_tx_test.sh builds it) from this computer's speech, a test call in its
-    End-of-Over, played into s's transmitter through its TCI at 0.1 W (no hand mic needed: the app's Rec keeps its over
-    in memory only, the stub's file never existed). l's RADE open (a TCI client on it, as RADE wants) on 14.236 USB,
+    End-of-Over, played into s's transmitter through its TCI at 0.1 W (the X6100 at 1 W, RADE_W, l's ATT on for it;
+    no hand mic needed: the app's Rec keeps its over in memory only, the stub's file never existed). l's RADE open (a TCI client on it, as RADE wants) on 14.236 USB,
     s following its dial and receiver: mid-over its screen reads SYNC with an SNR in dB, the lost and CPU rows (OCR);
     after it 'last over: <the call>' (a call not shown before the over); l's TCI audio is speech, not hiss: silent
-    before the over, the speech's envelope matching what was said, its spectrum not flat"""
+    before the over, the speech's envelope matching what was said, its spectrum not flat, its timing the sent's (the
+    envelope's best stretch within 2 %: RADE's vocoder makes its own pitch). No call decoded: the over again with l's
+    ATT on, as its operator would on a strong signal (the X6100 read 97 %, SNR 2.6 dB and no call where the X6200
+    read 23 % and 8.5 dB of a like signal, 2026-12-05); its ATT put back"""
     S, L = o.r[s], o.r[l]
     res = {}
     rec = None
@@ -1025,6 +1080,7 @@ def t_rade_rx(o, s, l):
         subprocess.run(["scp", "-4", "-q", "-o", "BatchMode=yes", raw, f"root@{S.host}:/tmp/bench_rade.raw"],
                        check=True, timeout=60)
         got = {}
+        att0 = L.state.get("att")
 
         def body(watch):
             with o.step(f"{s} plays the RADE over through its TCI ({secs:.1f} s, its call {call})") as st:
@@ -1039,9 +1095,35 @@ def t_rade_rx(o, s, l):
                 if watch.why:
                     raise Refused(watch.why)
                 st.confirm(f"keyed {t1 - t0:.1f} s")
-        H.over(o, s, l, f, md, "rade-rx", body, pages=False)
+        w = RADE_W.get(s, H.W)
+        res["w"] = w
+        with contextlib.ExitStack() as hot:
+            if w >= 0.5 and not int(att0 or 0):     # 10 dB more than the 0.1 W that read 87 %: ATT on from the start
+                hot.enter_context(bench.apart({"att": (0, 1)}, f"rade-rx: {l}'s ATT on for {s}'s {w:g} W"))
+                hot.callback(lambda: bench.ensure(L, {"att": 0}))
+                bench.ensure(L, {"att": 1})
+            H.over(o, s, l, f, md, "rade-rx", body, w=w, pages=False)
         time.sleep(2.5)
         after = oa.ocr(oa.shot(o, L, "rade after the over"))
+        lv = re.search(r"level\s*(\d+)\s*%", oa.ocr(got.get("mid")), re.I)
+        res["level_pct"] = int(lv.group(1)) if lv else None
+        # no call after the over: again with l's ATT on, as its operator would on a strong signal. The level's digits
+        # read badly ('B 4' for 84, 12-05), so any miss tries it; the sender's own faults (time put in mid-over) stay
+        if not oa.ocr_has(after, "last over", call) and not int(att0 or 0) and w < 0.5:
+            res["first_after"] = " ".join(after.split())[:120]
+            with bench.apart({"att": (int(att0 or 0), 1)}, f"rade-rx: {l}'s ATT on for the over again, no call "
+                                                           f"decoded (its RADE input {res['level_pct']} %)"):
+                try:
+                    with o.step(f"no call decoded (input {res['level_pct']} %): {l}'s ATT on, the over again") as st:
+                        bench.ensure(L, {"att": 1})
+                        st.confirm("ATT on")
+                    H.over(o, s, l, f, md, "rade-rx att", body, w=w, pages=False)
+                    time.sleep(2.5)
+                    after = oa.ocr(oa.shot(o, L, "rade after the over att"))
+                    lv = re.search(r"level\s*(\d+)\s*%", oa.ocr(got.get("mid")), re.I)
+                    res["level_pct_att"] = int(lv.group(1)) if lv else None
+                finally:
+                    bench.ensure(L, {"att": int(att0 or 0)})
         t0, t1 = got["t"]
         x, _ = rec.audio(t0 - 3.0, t1 + 4.0)
         pre, _ = rec.audio(t0 - 2.8, t0 - 0.3)
@@ -1052,6 +1134,7 @@ def t_rade_rx(o, s, l):
         t_on, seg = _sounding(x, TCI_FS)                # the speech heard (digital silence round it)
         f0_sent, f0_heard = _f0(ref, ref_fs), _f0(seg, TCI_FS)
         rate = round(f0_heard / f0_sent, 3) if f0_sent and f0_heard else None
+        scale, scale_r = _time_scale(ref, ref_fs, x, TCI_FS)
         last = re.search(r"last\s*over:?\s*([A-Z0-9/]{3,10})", after)
         slips = _slips(ref, ref_fs, seg, TCI_FS)
         try:                                            # the sender's own count of the over's TCI audio
@@ -1064,13 +1147,14 @@ def t_rade_rx(o, s, l):
         res.update(env_r=r_env, lag_s=lag, flat=_flatness(seg, TCI_FS), speech_dbfs=_rms_db(seg),
                    speech_on_s=round(t_on, 2) if t_on is not None else None,
                    speech_s=round(len(seg) / TCI_FS, 2), sent_s=round(len(ref) / ref_fs + RADE_SKIP_S, 2),
-                   f0_sent=f0_sent, f0_heard=f0_heard, pitch_ratio=rate, last_read=last.group(1) if last else None,
+                   f0_sent=f0_sent, f0_heard=f0_heard, pitch_ratio=rate, time_scale=scale, time_scale_r=scale_r,
+                   last_read=last.group(1) if last else None,
                    slips=slips, sender_tci=sent_log,
                    before_dbfs=_rms_db(pre), mid_sync=bool(re.search(r"\bSYNC\b", mid_txt)),
                    mid_searching=bool(re.search(r"searching", mid_txt, re.I)),
                    snr=snr.group(1) if snr else None,
                    rows=[w for w in ("input", "speech", "gaps", "decode", "synth") if oa.ocr_has(mid_txt, w)],
-                   last_over=oa.ocr_has(after, "last over", call))
+                   last_over=oa.ocr_has(after, "last over", call) or oa.ocr_alike(after, f"last over {call}"))
         bad = []
         if not res["mid_sync"] or res["mid_searching"]:
             bad.append(f"mid-over {l}'s RADE did not read SYNC (picture: {' '.join(mid_txt.split())[:100]!r})")
@@ -1079,9 +1163,9 @@ def t_rade_rx(o, s, l):
         if not res["last_over"]:
             bad.append(f"after the over 'last over: {res['last_read']}', not {call}" if res["last_read"] else
                        f"after the over no 'last over: {call}' ({' '.join(after.split())[:100]!r})")
-        if rate is None or abs(rate - 1) > RADE_RATE_TOL:
-            bad.append(f"the speech heard at {f0_heard} Hz against {f0_sent} sent (x{rate}), {res['speech_s']} s "
-                       f"long against {res['sent_s']}: a sample rate off on its way out")
+        if scale is None or abs(scale - 1) > RADE_RATE_TOL:
+            bad.append(f"the speech heard x{scale} as long as the sent (its envelope's best fit, r {scale_r}; pitch "
+                       f"{f0_heard} Hz against {f0_sent}): a sample rate off on its way out")
         if slips:
             bad.append(f"the speech heard jumps against the sent mid-over: {', '.join(f'{d:+.2f} s at {t} s' for t, d in slips)}"
                        f" into the speech (time {'put in' if slips[0][1] > 0 else 'lost'}; {l} counted no losses; "
@@ -1217,6 +1301,10 @@ SINGLES = [
      "read, within the pad's rating; the ATU and its network put back (the owner's word)"),
     ("rade-rx x6100>x6200", t_rade_rx, 150, ("A", "B"), "RADE: an over made with the app's own encoder played by "
      "TCI at 0.1 W, decoded: SYNC, SNR, 'last over', speech on the TCI audio"),
+    # the X6100 listening too: rade-over x6200>x6100 found it in SYNC at 3.8 dB with its input 'too loud' and no
+    # call (2026-12-05), the X6200 at 11 dB at 19 %: whether the X6100 decodes at all
+    ("rade-rx x6200>x6100", t_rade_rx, 150, ("B", "A"), "RADE: an over made with the app's own encoder played by "
+     "TCI at 0.1 W, decoded on the X6100: SYNC, SNR, 'last over', speech on the TCI audio"),
     ("panel-3min", t_panel_3min, 240, ("A", "B"), "three minutes on the air at most: the remote's held PTT off at "
      "180 s with its reason, the ended hold keys nothing (the owner's word)"),
 ]

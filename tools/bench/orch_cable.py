@@ -405,13 +405,14 @@ def tci_cw(o, S, text, watch, max_s=30):
 
 
 def cw_over(o, s, l, text, label, f=F_CW, mode=4, listener_cfg=None, sender_cfg=None, check_power=True,
-            listener_set=None, info=None):
+            listener_set=None, info=None, w=None):
     """One CW over: both on f in mode (AGC fast, as cw-text), the listener's and the sender's settings set for it
     (put back after), the sender keys text through its TCI at 0.1 W (over(): the Sentry's A armed); the listener's
     decoder print since the over began, and the over's (on, off). listener_set: the listener's state set after over()'s
     own set-up (which puts both on the bench's receive profile; the caller declares the difference, bench.apart);
     info (a dict): gets "heard", how far the over rose in the listener's spectrum (dB, the Watch's), and "wav", the
-    listener's audio of the over kept in the run's folder (its TCI: what its decoder heard), for tools/cw_replay"""
+    listener's audio of the over kept in the run's folder (its TCI: what its decoder heard), for tools/cw_replay. w: the
+    power (W, the bench's 0.1 W when None; at most 1 W on the radios' cable)"""
     S, L = o.r[s], o.r[l]
     got = {}
 
@@ -450,7 +451,7 @@ def cw_over(o, s, l, text, label, f=F_CW, mode=4, listener_cfg=None, sender_cfg=
             ex.enter_context(cfg_kept(L, listener_cfg))
         if sender_cfg:
             ex.enter_context(cfg_kept(S, sender_cfg))
-        H.over(o, s, l, f, mode, label, body, agc=2)
+        H.over(o, s, l, f, mode, label, body, agc=2, w=w or H.W)
         got["text"] = cw_settled(L)
     for r in (S, L):
         r.take_control()                # the TCI client that keyed took it
@@ -1128,8 +1129,8 @@ def t_cw_own_carrier(o, s, l):
     """While the sender keys CW from the classic screen its TX meters come (with an ALC reading on the X6100; the
     X6200's ALC stays about 0, HW_CAP_TX_NO_ALC): judged. Its carrier on the VFO line and the grey ALC bar are drawn by
     the GUI, not carried in the spectrum frames on the air (the X6100's base sends few, unzoomed; the X6200's showed
-    none within 300 Hz of the dial, 2026-11-26): the classic screen photographed on the air, LOOK, with the frames'
-    peaks near the dial kept as data"""
+    none within 300 Hz of the dial, 2026-11-26): the classic screen photographed on the air and the frames' peaks near
+    the dial kept as data, the picture judged by cwp-own-carrier and cwp-alc-grey"""
     S = o.r[s]
     res = {}
     try:
@@ -1156,9 +1157,12 @@ def t_cw_own_carrier(o, s, l):
             return False, f"no TX meter frames from {s} while it sent", res
         if s == H.A and not any((x or 0) > 0 for x in res["alc"]):
             return False, f"the X6100's TX meters carry no ALC reading ({res['alc']})", res
-        return None, f"{s}'s TX meters came, ALC {res['alc'][:3]}; its classic screen photographed on the air (look: " \
-                     f"the carrier on the VFO line, the ALC bar grey); its spectrum frames near the dial: " \
-                     f"{res['strong']} of {res['frames']} over {OWN_CARRIER_DB} dB, the best {res['best_db']}", res
+        # the carrier on the VFO line and the grey ALC are judged from pictures by cwp-own-carrier and cwp-alc-grey
+        # (orch_cov_p_tx): this one judges the meters, its picture kept (a LOOK of its own till 2026-12-05)
+        return True, f"{s}'s TX meters came, ALC {res['alc'][:3]}; its classic screen photographed on the air (the " \
+                     f"VFO line and the grey bar judged by cwp-own-carrier, cwp-alc-grey); its spectrum frames near " \
+                     f"the dial: {res['strong']} of {res['frames']} over {OWN_CARRIER_DB} dB, the best " \
+                     f"{res['best_db']}", res
     except Refused as e:
         return False, str(e), res
     finally:
@@ -2382,6 +2386,9 @@ def js8_pair(o, label, dial=F_JS8, ghostnet=0):
             finally:
                 o.changing -= 1
             o.both({"freq": dial, "pwr": H.W, "agc": 2})   # one AGC (the apps' own differed: 2/0)
+            # and every other receiver setting the Watch compares, as H.over's overs have them: EMERGENCY's scan left
+            # the X6100's preamp on and the Watch stopped js8-aprs's first frame ('pre 1/0', 2026-12-05)
+            o.pair_alike()
         with session(o, label, list(o.r), dial) as watch:
             o.roles = {n: "TX" for n in o.r}            # either may send in JS8 (an answer, a heartbeat)
             yield watch

@@ -1441,7 +1441,8 @@ def t_qrss3_freq(o):
 def t_qrss3_refusals(o):
     """QRSS3 (MSG > CW page 2) on, a message's TX refused with its words, nothing keyed, each radio in turn: on 20 m
     ('on 30 m or 80 m only'), with LOCK on 10.1400 ('frequency locked'), in split ('split or TX shift on'), with XIT
-    100 (the X6100: 'XIT is set'; the X6200's base has none: refused by the remote), in USB ('in CW or CW-R only').
+    100 (the X6100: 'XIT is set'; the X6200's base has none: refused by the remote), in USB (MSG > CW holds the mode:
+    the remote's set to USB refused, no TX pressed; 'in CW or CW-R only' if a mode ever got through).
     The Watch on both (a refusal gone missing would key 0.1 W on 30 m). Not here: out of the TX ranges, no base data"""
     res = {}
     try:
@@ -1477,23 +1478,37 @@ def t_qrss3_refusals(o):
                             m = oc.MsgCw(r, idx)       # MSG opens MSG > CW in CW only: USB comes after it
                             try:
                                 m.set_qrss(True)
+                                held = None
                                 if "then" in want:
-                                    o.changing += 1
-                                    try:
-                                        bench.ensure(r, {"mode": want["then"]})
-                                        bench.ensure(o.r[_other(n)], {"mode": want["then"]})
-                                    finally:
-                                        o.changing -= 1
+                                    # MSG > CW holds the mode (main_screen_lock_mode, as every app's window): a set
+                                    # from outside is refused and the state sent again, so QRSS3 never meets USB
+                                    # from here (2026-12-05: 'mode 2 not taken'). The words are for a mode changed
+                                    # some other way; the lock is what is judged, no TX pressed
+                                    t0 = time.time()
+                                    r.send(f"set mode {want['then']}")
+                                    time.sleep(2.0)
+                                    md = int(r.state.get("mode", -1))
+                                    if md == want["then"]:
+                                        o.changing += 1
+                                        try:
+                                            bench.ensure(o.r[_other(n)], {"mode": want["then"]})
+                                        finally:
+                                            o.changing -= 1
+                                    else:
+                                        held = f"the mode held in CW by MSG > CW (set mode {want['then']}: still {md})"
                                     time.sleep(0.8)
                                     if not oa.fkeys(r)[0][0].replace("\n", " ").startswith("(MSG") or \
                                             ":3" not in oa.fkeys(r)[0][0]:
-                                        raise Refused(f"{n}: MSG > CW not open after the mode went to USB "
+                                        raise Refused(f"{n}: MSG > CW not open after the mode set to USB "
                                                       f"({[oa.flat(t) for t in oa.fkeys(r)[0]]}): no key pressed")
-                                t0 = time.time()
-                                m.tx()
-                                said = oa.wait_msg(r, t0, words, 5)
-                                time.sleep(2.0)
-                                keyed = len(oc.tx_spans(r, t0))
+                                if held:
+                                    said, keyed = held, len(oc.tx_spans(r, t0))
+                                else:
+                                    t0 = time.time()
+                                    m.tx()
+                                    said = oa.wait_msg(r, t0, words, 5)
+                                    time.sleep(2.0)
+                                    keyed = len(oc.tx_spans(r, t0))
                             finally:
                                 m.close()
                                 if "lock" in want:
@@ -2095,45 +2110,83 @@ def t_tx_base_hold(o, n):
 
 # ---- tx-x6200-band-table-cw-trainer: the X6200's table open for the trainer outside the bands ----
 
+F_OUT = 8000000     # tx-trainer-table: outside the amateur and the broadcast bands
+F_RX_ONLY = 112000000   # and receive only, between the FM band's and the airband's entries (100 MHz: the FM
+                        # band's, WFM)
+
+
+def _mode_there(o, r, hz, mode=None):
+    """r's dial to hz: the mode its band memory gave there; mode set there when given (the memory keeps it)"""
+    o.changing += 1
+    try:
+        r.send(f"set freq {hz}")
+        r.wait(f"{hz / 1e6:.3f} MHz", lambda: int(r.state.get("freq") or 0) == hz, 6)
+        time.sleep(1.0)
+        was = int(r.state.get("mode", -1))
+        if mode is not None and was != mode:
+            bench.ensure(r, {"mode": mode})
+        return was
+    finally:
+        o.changing -= 1
+
+
 def t_tx_trainer_table(o):
-    """The X6200's CW Trainer open (14.040 first, the bench's gates): the dial to 9.500 MHz (outside the bands, a
-    frequency it can transmit on): no new 'shut' line in /mnt/base_i2c.log (the table stays open for the sidetone);
-    to 100.000 MHz (receive only): a 'shut' line, and Start refused ('No TX'), nothing keyed. Not here: the trainer's
-    sidetone keyed at 9.5 MHz (the bench keys nothing outside the amateur bands, not even at 0 W)"""
+    """The X6200's CW Trainer open (14.040 first, the bench's gates): the dial to 8.000 MHz (outside the bands, a
+    frequency it can transmit on): no new 'shut' line in /mnt/base_i2c.log (the table stays open for the sidetone); to
+    112.000 MHz (receive only): a 'shut' line, and Start refused ('No TX'), nothing keyed. A dial moved to another band
+    brings that band's own mode from its memory, and the trainer ends when the mode leaves CW (9.500 brought AM, 8.000
+    USB, 2026-12-05): CW set at both first, without the trainer, each memory's mode put back after. Not here: the
+    trainer's sidetone keyed at 8 MHz (the bench keys nothing outside the amateur bands, not even at 0 W)"""
     n = H.B
     res = {}
+    was = {}
+    r = o.r[n]
     try:
+        with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED},
+                         "tx-trainer-table: the X6200's band memories at 8.000 and 112.000 set to CW"):
+            with o.step(f"{n}: CW in the band memory at 8.000 and 112.000 MHz (their modes kept)") as st:
+                for hz in (F_OUT, F_RX_ONLY):
+                    was[hz] = _mode_there(o, r, hz, CW)
+                    if int(r.state.get("mode", -1)) != CW:
+                        raise Refused(f"{n}: CW not taken at {hz / 1e6:.3f} MHz (mode {r.state.get('mode')})")
+                res["modes_before"] = {f"{k / 1e6:.3f}": v for k, v in was.items()}
+                o.changing += 1
+                try:
+                    bench.ensure(r, {"freq": F_CW, "mode": CW})
+                finally:
+                    o.changing -= 1
+                st.confirm(str(res["modes_before"]))
         with oa.trainer_on(o, n, f"tx-trainer-table {n}", {}) as (r, watch):
             n0 = int(oa.ssh(r, f"wc -l < {BASE_LOG} 2>/dev/null || echo 0").strip() or 0)
             with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED},
                              "tx-trainer-table: the X6200's dial outside the bands under its trainer, the X6100 on "
                              "14.040"):
-                with o.step(f"{n} on 9.500 MHz with the trainer open: no 'shut' line") as st:
+                with o.step(f"{n} on 8.000 MHz with the trainer open: no 'shut' line") as st:
                     o.changing += 1
                     try:
-                        r.send("set freq 9500000")
-                        r.wait("9.500 MHz", lambda: int(r.state.get("freq") or 0) == 9500000, 6)
+                        r.send(f"set freq {F_OUT}")
+                        r.wait("8.000 MHz", lambda: int(r.state.get("freq") or 0) == F_OUT, 6)
                     finally:
                         o.changing -= 1
                     time.sleep(4.0)
                     new = oa.ssh(r, f"tail -n +{n0 + 1} {BASE_LOG} 2>/dev/null; true")
-                    res["9.5"] = [x for x in new.splitlines() if "open TX" in x][-3:]
+                    res["8.0"] = [x for x in new.splitlines() if "open TX" in x][-3:]
                     if oa.win(r) != "CW Trainer":
-                        raise Refused(f"{n}: the trainer closed on 9.500 ({oa.win(r)!r})")
-                    if any("shut" in x for x in res["9.5"]):
-                        raise Refused(f"{n}: the base's table shut on 9.500 with the trainer open: {res['9.5']}")
-                    st.confirm(str(res["9.5"]) or "no 'open TX' line")
-                with o.step(f"{n} on 100.000 MHz: a 'shut' line; Start refused, nothing keyed") as st:
+                        raise Refused(f"{n}: the trainer closed on 8.000 ({oa.win(r)!r}, mode {r.state.get('mode')})")
+                    if any("shut" in x for x in res["8.0"]):
+                        raise Refused(f"{n}: the base's table shut on 8.000 with the trainer open: {res['8.0']}")
+                    st.confirm(str(res["8.0"]) or "no 'open TX' line")
+                with o.step(f"{n} on 112.000 MHz: a 'shut' line; Start refused, nothing keyed") as st:
                     n1 = int(oa.ssh(r, f"wc -l < {BASE_LOG} 2>/dev/null || echo 0").strip() or 0)
                     o.changing += 1
                     try:
-                        r.send("set freq 100000000")
-                        r.wait("100.000 MHz", lambda: int(r.state.get("freq") or 0) == 100000000, 6)
+                        r.send(f"set freq {F_RX_ONLY}")
+                        r.wait("112.000 MHz", lambda: int(r.state.get("freq") or 0) == F_RX_ONLY, 6)
                     finally:
                         o.changing -= 1
                     time.sleep(4.0)
                     if oa.win(r) != "CW Trainer":
-                        raise Refused(f"{n}: on 100.000 MHz the trainer gave way to {oa.win(r) or 'the Sentry'!r}")
+                        raise Refused(f"{n}: on 112.000 MHz the trainer gave way to {oa.win(r) or 'the Sentry'!r}")
                     new = oa.ssh(r, f"tail -n +{n1 + 1} {BASE_LOG} 2>/dev/null; true")
                     res["100"] = [x for x in new.splitlines() if "open TX" in x][-3:]
                     t0 = time.time()
@@ -2144,20 +2197,28 @@ def t_tx_trainer_table(o):
                     keyed = len(oc.tx_spans(r, t0))
                     res["start"] = said
                     if keyed:
-                        raise Refused(f"{n} KEYED on 100.000 MHz")
+                        raise Refused(f"{n} KEYED on 112.000 MHz")
                     if not any("shut" in x for x in res["100"]):
-                        raise Refused(f"{n}: no 'shut' line on 100.000 MHz ({res['100']})")
+                        raise Refused(f"{n}: no 'shut' line on 112.000 MHz ({res['100']})")
                     st.confirm(f"{res['100'][-1:]}; {said!r}")
                 o.changing += 1
                 try:
                     bench.ensure(r, {"freq": F_CW, "mode": CW})
                 finally:
                     o.changing -= 1
-        return True, f"the X6200's table open under its trainer on 9.500, shut on 100.000 where Start said " \
+        return True, f"the X6200's table open under its trainer on 8.000, shut on 112.000 where Start said " \
                      f"{res['start']!r}", res
     except Refused as e:
         return False, str(e), res
     finally:
+        if was:
+            try:
+                with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED},
+                                 "tx-trainer-table: the X6200's band memories put back"):
+                    for hz, m in was.items():
+                        _mode_there(o, r, hz, m)
+            except Refused as e:
+                o.st.ev(f"{n}: a band memory's mode not put back: {e}", "bad")
         oa.home_both(o)
 
 
@@ -2834,8 +2895,9 @@ def t_rade_over(o, s, l):
     state's play 2: the mic into Linux, the receiver off; what the room gives, no speech needed), a PTT under it drops
     it ('RADE: the radio keyed, recording dropped'); Rec 6 s, Stop: 'encoding' then 'over ready N s'; with no callsign
     Send is refused; Power 0.5 W, Send: s on the air at about 0.5 W (PWR untouched), l's RADE in SYNC and 'last over:
-    <s's call>'; Send again, Stop (Rec) 1 s in: 'RADE: not sent'; Discard: Send says 'Rec first'. Not here: the built-in
-    mic, where no TX"""
+    <s's call>' (l's input too loud with no call: its ATT on and the over sent again, as its operator would); Send
+    again, Stop (Rec) 1 s in: 'RADE: not sent'; Discard: Send says 'Rec first'. Not here: the built-in mic, where no
+    TX"""
     S, L = o.r[s], o.r[l]
     res = {}
     tci = {}
@@ -2917,9 +2979,44 @@ def t_rade_over(o, s, l):
                     after = _rade_text(o, L, "rade listener last over")
                     fr = [x[1] for x in oc.t_frames(S, t2)]
                     lit = sorted(x for x in fr if x > 0.05)
+                    one = " ".join(sync.split())
+                    lv = re.search(r"level\s*(\d+)\s*%", one, re.I)
+                    snr = re.search(r"offset\s*(-?[0-9.]+)\s*dB", one, re.I)
                     res["send"] = {"w_median": lit[len(lit) // 2] if lit else None, "w_max": max(fr or [0]),
                                    "pwr": S.pwr(), "sync": oa.ocr_has(sync, "SYNC"),
+                                   "level_pct": int(lv.group(1)) if lv else None,     # the listener's input, mid-over
+                                   "snr_db": float(snr.group(1)) if snr else None,
+                                   "too_loud": bool(re.search(r"too\s*loud", one, re.I)),
                                    "last_over": oa.ocr_has(after, "last over") and oa.ocr_has(after, call)}
+                    loud = res["send"]["too_loud"] or (res["send"]["level_pct"] or 0) >= 90 or \
+                        (res["send"]["snr_db"] is not None and res["send"]["snr_db"] < 5)
+                    if res["send"]["sync"] and not res["send"]["last_over"] and loud:
+                        # l's input clipped (the X6100's: 97 %, SNR 2.9 dB, no call, 2026-12-05): its ATT on, as its
+                        # operator would, and the same over sent again
+                        att0 = int(L.state.get("att") or 0)
+                        with bench.apart({"att": (att0, 1)}, f"rade-over: {l}'s ATT on, its RADE input too loud"):
+                            try:
+                                bench.ensure(L, {"att": 1})
+                                time.sleep(2.0)
+                                t2b = time.time()
+                                oa.press_label(S, r"^Send", RADE, rest=0.2)
+                                S.wait("the over on the air again", lambda: S.tx or watch.why, 5)
+                                time.sleep(3.0)
+                                sync = _rade_text(o, L, "rade listener sync att")
+                                S.wait("its end", lambda: not S.tx or watch.why, 40)
+                                time.sleep(3.0)
+                                after = _rade_text(o, L, "rade listener last over att")
+                                fr += [x[1] for x in oc.t_frames(S, t2b)]
+                                one = " ".join(sync.split())
+                                lv = re.search(r"level\s*(\d+)\s*%", one, re.I)
+                                snr = re.search(r"offset\s*(-?[0-9.]+)\s*dB", one, re.I)
+                                res["send_att"] = {"level_pct": int(lv.group(1)) if lv else None,
+                                                   "snr_db": float(snr.group(1)) if snr else None}
+                                res["send"].update(sync=oa.ocr_has(sync, "SYNC"),
+                                                   last_over=oa.ocr_has(after, "last over") and oa.ocr_has(after, call))
+                            finally:
+                                bench.ensure(L, {"att": att0})
+                    res["send"]["w_max"] = max(fr or [0])
                     if res["send"]["w_max"] > 1.0:
                         raise Refused(f"{s} read {res['send']['w_max']} W sending RADE: over the chain's 1 W")
                     if not lit or not 0.2 <= res["send"]["w_median"] <= 0.9:
@@ -2927,8 +3024,10 @@ def t_rade_over(o, s, l):
                     if abs(S.pwr() - H.W) > 0.05:
                         raise Refused(f"{s}'s PWR read {S.pwr()} W after RADE's send ({H.W} before)")
                     if not res["send"]["sync"] or not res["send"]["last_over"]:
-                        raise Refused(f"{l}'s RADE: SYNC {res['send']['sync']}, 'last over: {call}' "
-                                      f"{res['send']['last_over']} ({' '.join(after.split())[:120]!r})")
+                        raise Refused(f"{l}'s RADE: SYNC {res['send']['sync']} (mid-over SNR {res['send']['snr_db']} "
+                                      f"dB, input {res['send']['level_pct']} %, too loud {res['send']['too_loud']}), "
+                                      f"'last over: {call}' {res['send']['last_over']} "
+                                      f"({' '.join(after.split())[:120]!r})")
                     st.confirm(str(res["send"]))
                 with o.step(f"{s}: Send again, Stop 1 s in: 'RADE: not sent'") as st:
                     time.sleep(2.0)
@@ -3412,13 +3511,21 @@ def t_winlink_disc(o, s, l):
                 finally:
                     ps.close()
                 time.sleep(3.0)
-                tail = oa.ssh(L, f"tail -c +{n0 + 1} /run/winlink/ardopcf.log 2>/dev/null | grep -c DISC; true")
-                res["l_heard_disc"] = int(tail.strip() or 0)
+                log = oa.ssh(L, f"tail -c +{n0 + 1} /run/winlink/ardopcf.log 2>/dev/null; true")
+                res["l_heard_disc"] = sum(1 for ln in log.splitlines() if "DISC" in ln)
+                res["l_decoded"] = sum(1 for ln in log.splitlines() if "Decode PASS" in ln)
         if not res["s_after"]:
             return None, f"{s} sent nothing after its disconnect (no DISC on the air): {l} quiet, nothing to judge", res
-        if not res["l_heard_disc"]:
-            return None, f"{l} stayed quiet, but its ardopcf.log names no DISC heard ({res})", res
-        return True, f"{s}'s DISC heard by {l}'s ARDOP ({res['l_heard_disc']} lines), {l} never keyed", res
+        if res["l_heard_disc"]:
+            return True, f"{s}'s DISC heard by {l}'s ARDOP ({res['l_heard_disc']} lines), {l} never keyed", res
+        # Pat's DISC of a call never answered carries that call's session ID, which an idle ARDOP does not decode (no
+        # line at all; the 0xFF DISC the patch is for was proven on ardopcf's objects, f013c953): heard is shown by l
+        # decoding s's own call frame in this test, at the same level and frequency (2026-12-05: the X6200 logged the
+        # ConReq, no DISC line, and stayed quiet: it was a LOOK)
+        if not res["l_decoded"]:
+            return None, f"{l} stayed quiet, but its ardopcf.log shows none of {s}'s frames decoded ({res})", res
+        return True, f"{l}'s ARDOP decoded {s}'s call ({res['l_decoded']} frame(s)) and never keyed for its " \
+                     f"{res['s_after']} DISC frame(s) (a call's session ID: no line in an idle ARDOP)", res
     except Refused as e:
         return False, str(e), res
     finally:
@@ -3472,7 +3579,7 @@ COVERS = {
     "winlink-voacap": (["winlink-voacap-quality"], []),
     "winlink-cli": ([], ["winlink-storage-and-cli"]),
     "winlink-xara-call": (["winlink-xara-select"], []),
-    "winlink-disc": (["winlink-ardop-disc-own-only"], []),
+    "winlink-disc": ([], ["winlink-ardop-disc-own-only"]),     # Pat's DISC: its call's session ID, not 0xFF's
 }
 
 # (name, fn(o, s, l), est s, "what"): run each way, "name x6100>x6200" and "name x6200>x6100"

@@ -6411,7 +6411,7 @@
    "x6200"
   ],
   "needs": "none",
-  "how_to_confirm": "'open 115', 'set freq 9500000': no new 'shut' line in /mnt/base_i2c.log and a TCI-keyed answer is decoded (own 'cw' text); 'set freq 100000000': 'shut' line, the trainer's key refused (screenshot 'No TX').",
+  "how_to_confirm": "'open 115' with the band memories at 8.000 and 112.000 set to CW first (a dial moved into another band brings that band's own mode: USB at 8.000 ended the trainer, 12-05; put back after), 'set freq 8000000' (in no band of the table: 9.5 MHz's broadcast band sets AM and ends the trainer): no new 'shut' line in /mnt/base_i2c.log and a TCI-keyed answer is decoded (own 'cw' text); 'set freq 112000000' (receive only, between the FM band and the airband): 'shut' line, the trainer's key refused (screenshot 'No TX').",
   "suite_has": null,
   "manual_ref": "### Amateur bands only"
  },
@@ -7737,7 +7737,7 @@
    "x6200"
   ],
   "needs": "owner",
-  "how_to_confirm": "Needs an on-air JS8 APRS gateway: owner with an antenna; over the cable only the outgoing frame: B decodes A's '@APRSIS GRID ...'.",
+  "how_to_confirm": "Needs an on-air JS8 APRS gateway: owner with an antenna; over the cable only the outgoing frame: Spot my grid with a message typed, B decodes A's position report '@APRSIS CMD =<lat>/<lon>G <message>' whole (GRID alone has no room for a message).",
   "suite_has": null,
   "manual_ref": "### JS8"
  },
@@ -8283,7 +8283,7 @@
    "x6200"
   ],
   "needs": "cable",
-  "how_to_confirm": "A sends a fax at a slightly wrong line rate (skewed); B: Fix Tilt via F-keys, screenshots before/after; the saved PNG straight.",
+  "how_to_confirm": "A sends a fax at a slightly wrong line rate (0.12 px a row: Tilt's +-400 straighten 0.166 at most); B saves it leaning, page 3's Tilt set against the lean with the MFK (50 steps a remote turn), the fax again (Save starts a new picture): the saved PNG straight, its edge fitted over each over's own rows (wefax-tilt).",
   "suite_has": null,
   "manual_ref": "### SSTV, WeFax and NavTex"
  },
@@ -8556,7 +8556,7 @@
    "x6200"
   ],
   "needs": "cable",
-  "how_to_confirm": "A sends a rade_c-encoded test over with an EOO callsign as TCI TX audio at 0.5 W on 14.236 USB; B's RADE: screenshot SYNC/SNR and 'last over Q1TST'; B's TCI RX audio is speech, not hiss.",
+  "how_to_confirm": "A sends a rade_c-encoded test over with an EOO callsign as TCI TX audio on 14.236 USB (the X6100 at 1 W with B's ATT on: its base's power loop under 1 W spoils the OFDM, SNR 7-13 dB and no call at 0.1 W, 12-05; the X6200 at 0.1 W); B's RADE: screenshot SYNC/SNR and 'last over Q1TST'; B's TCI RX audio is speech, not hiss.",
   "suite_has": null,
   "manual_ref": "### RADE (FreeDV)"
  },

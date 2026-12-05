@@ -1638,11 +1638,15 @@ def _js8_list_text(o, L, label):
     return (oa.ocr(p, box=oa.WINDOW_BOX, psm=6, stretch=True) + "\n" + oa.ocr(p, psm=11)).upper()
 
 
+JS8_SUB_BOX = (470, 120, 790, 425)     # a sub-list (APRS >): narrower, at the right
+
+
 def _js8_bar(o, r, label):
-    """The focused row (dark on gold) of the popup on r's screen, read alone (upper case)"""
+    """The focused row (dark on gold) of the popup on r's screen, read alone (upper case); a sub-list's (APRS's, under
+    half of the popups' box: its bar read as no bar there, js8-aprs 2026-12-05) in its own box"""
     p = oa.shot(o, r, label)
-    return " ".join(" ".join(oa.ocr(p, box=b, psm=7, stretch=True, scale=2).split())
-                    for b in oa._bars(p, oa.POPUP_BOX)).upper()
+    bars = oa._bars(p, oa.POPUP_BOX) or oa._bars(p, JS8_SUB_BOX)
+    return " ".join(" ".join(oa.ocr(p, box=b, psm=7, stretch=True, scale=2).split()) for b in bars).upper()
 
 
 def _js8_settings_key(r):
@@ -1696,15 +1700,22 @@ def _js8_wait_sent(S, watch, t0, start_s=40):
 
 
 def t_js8_show(o, s, l):
-    """JS8 on both (test calls, the sender's locator a test one): s sends a heartbeat, a CQ and 'l SHOWTEST'; l on
-    View: Messages, its Show (Settings list, the row read before each press) through its three filters: All lists the
-    heartbeat, the CQ and SHOWTEST; No HB all but the heartbeat; Directed only SHOWTEST; View: Stations lists s's call;
-    Clear empties the list"""
+    """JS8 on both (test calls, the sender's locator a test one): l's list cleared (its own overs stay listed under
+    every filter); s sends a heartbeat, a CQ and 'l SHOWTEST'; l on View: Messages, its Show (Settings list, the row
+    read before each press) through its three filters: All lists the heartbeat, the CQ and SHOWTEST; No HB all but the
+    heartbeat; Directed only SHOWTEST; View: Stations lists s's call; Clear empties the list"""
     import orch_cable as oc
     S, L = o.r[s], o.r[l]
     res = {}
     try:
         with oa.cfg_kept(S, {"qth": "AA00aa"}), oc.js8_pair(o, f"js8-show {s}>{l}") as watch:
+            with o.step(f"{l}: View: Messages, the list cleared first") as st:
+                # its own overs of the run before stay listed under every filter (a station's own texts are always
+                # shown): its @HB and CQ read as s's under Directed and No HB (js8-show x6200>x6100 2026-12-05)
+                _js8_view(L, "Messages")
+                _js8_row(o, L, 1, r"CLEAR", "clear first")
+                _js8_list_close(L)
+                st.confirm("cleared")
             with o.step(f"{s}: a heartbeat, a CQ and '{H.TEST_CALLS[l]} SHOWTEST'") as st:
                 oc.role(o, s)
                 _js8_over(o, S, "js8 hbnow", watch)
@@ -1752,8 +1763,10 @@ def t_js8_show(o, s, l):
 
 def t_js8_aprs(o, s, l):
     """JS8 on both, the sender's locator a test one (AA00aa, put back): s's Settings > APRS > (its row read first) >
-    Spot my grid (read first), a short message typed: its '@APRSIS GRID AA00..' frame goes out (0.1 W, the cable) and l
-    decodes it from s"""
+    Spot my grid (read first), a short message typed (BENCH): with a message the spot is a position report through
+    CMD ('@APRSIS CMD =<lat> N/<lon> WG BENCH', a space for the last digit: APRS's position ambiguity; GRID has no
+    room for a message: js8_window.c beacon_text, the manual's 'with a message'), sent at 0.1 W over the cable, and l
+    decodes it whole from s"""
     import orch_cable as oc
     S, L = o.r[s], o.r[l]
     res = {}
@@ -1770,12 +1783,16 @@ def t_js8_aprs(o, s, l):
                 S.send("type BENCH")
                 _js8_wait_sent(S, watch, t0)
                 o.roles = {H.A: "RX", H.B: "RX"}
-                m = oc._js8_heard(L, t0, "APRSIS", 20, fr=H.TEST_CALLS[s])
-                res["heard"] = (m or {}).get("x", "")[:60]
-                if not m or "GRID" not in (m.get("x") or "").upper():
-                    raise Refused(f"{l} decoded no '@APRSIS GRID' from {s} ({res['heard']!r})")
+                # the report is several frames: the list's line grows frame by frame ('@APRSIS CMD' first, 12-05),
+                # so the whole of it is waited for by its message
+                m = oc._js8_heard(L, t0, "BENCH", 45, fr=H.TEST_CALLS[s]) or \
+                    oc._js8_heard(L, t0, "APRSIS", 1, fr=H.TEST_CALLS[s])
+                res["heard"] = (m or {}).get("x", "")[:80]
+                x = (m or {}).get("x", "").upper()
+                if not m or not re.search(r"@APRSIS CMD\s*=\d{4}\.\d[\d ]?[NS]/\d{5}\.\d[\d ]?[EW]G\s*BENCH", x):
+                    raise Refused(f"{l} decoded no '@APRSIS CMD =<position>G BENCH' from {s} ({res['heard']!r})")
                 st.confirm(res["heard"])
-        return True, f"{l} decoded {s}'s APRS grid frame: {res['heard']!r}", res
+        return True, f"{l} decoded {s}'s APRS position report with its message: {res['heard']!r}", res
     except Refused as e:
         return False, str(e), res
 

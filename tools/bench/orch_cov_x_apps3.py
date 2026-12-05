@@ -3525,6 +3525,7 @@ def t_ft8_list_order(o, s, l):
                             f"reload") as st:
                     with nw._page(L, "/panel") as (page, ctx):
                         nw._wait_page(page, "two decode rows", f"{nw.ROWS_JS}.length >= 2", 15)
+                        nw._ft8_tab(page)
                         rows0, t0 = page.evaluate(nw.ROWS_JS), nw._text(page, "#ft-order")
                         km = [x for x in rows0 if "TST JO" in x and re.search(r"\b\d+\s*km\b", x)]
                         page.click("#ft-order")
@@ -3532,6 +3533,7 @@ def t_ft8_list_order(o, s, l):
                         rows1, t1 = page.evaluate(nw.ROWS_JS), nw._text(page, "#ft-order")
                         page.reload(wait_until="domcontentloaded")
                         nw._wait_page(page, "rows again", f"{nw.ROWS_JS}.length >= 2", 15)
+                        nw._ft8_tab(page)
                         rows2, t2 = page.evaluate(nw.ROWS_JS), nw._text(page, "#ft-order")
                         page.click("#ft-order")             # the order as found (this browser's own)
                     res["panel"] = {"km rows": len(km), "button": (t0, t1, t2), "flipped": rows1 == rows0[::-1],

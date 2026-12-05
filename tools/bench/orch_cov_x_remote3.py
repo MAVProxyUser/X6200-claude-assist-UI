@@ -2989,8 +2989,12 @@ def t_tci_ask_forget(o, tgt):
                 with o.step(f"{tgt}: Ask before TX on; three clients allowed always (a restart): all listed") as s:
                     cs._tci_post(R, conf, tx_confirm=True)
                     time.sleep(2.6)
-                    oa.gui_restart(o, tgt, "three TCI clients allowed always", f"printf '{lines}' > {pw.TCI_ALLOWED}; sync")
-                    adm = cs._admin(R)
+                    # an admin of the test's own in the same restart (tokens.json has none, 2026-12-05): the paired
+                    # browsers' file is put back after with TCI's
+                    tok = secrets.token_hex(16)
+                    oa.gui_restart(o, tgt, "three TCI clients allowed always, a test admin",
+                                   f"printf '{lines}' > {pw.TCI_ALLOWED}; {cs.bench_admin_line(tok)}; sync")
+                    adm = cs._admin(R, tok)
                     listed = [x.get("ip") for x in cs._sessions(adm, "sessions") if x.get("tci")]
                     res["listed"] = listed
                     if not {me, *docs} <= set(listed):
@@ -3025,6 +3029,7 @@ def t_tci_ask_forget(o, tgt):
                             R.wait("the question", lambda: R.state.get("ask") == 1 or R.tx or watch.why, 5)
                             ans = pw._trx(cc)
                             keyed = _keyed_since(R, t0)
+                            R.take_control()                    # the client's start took it (tci-ask-forget 12-05)
                             bench.tap(R, "MFK")                 # No: the question's own focus
                             R.wait("the question closed", lambda: R.state.get("ask") == 0, 6)
                             res[conn] = {"answer": ans, "keyed": keyed}

@@ -1740,14 +1740,15 @@ def _a_skip(r):
     _e_open(r)
 
 
-def _e_walk(o, n, r, secs, held=None, most=None, skip_after=None, skipped=None):
+def _e_walk(o, n, r, secs, held=None, most=None, skip_after=None, skipped=None, keep=()):
     """E's F1 SCAN ALL on n: A's dial watched secs, E's rows read halfway: (visited [Hz], the rows' text, F1 label).
     The dial is watched on its own thread: the rows' picture and its reading take seconds, and a channel's dwell (2 s)
     went by unseen while they did (27.185 and 39.46 'skipped' with the picture showing A on 27.185, 12-05).
     held (a dict): the time A was stopped on a signal (state alock) is added to secs, up to most s in all: EMERGENCY's
     scan stays on one that talks as long as it talks, and a 40 m net at night held the X6100 on 7.268 (12-05);
     held gets {hz: seconds stopped there}. skip_after: A stopped that long on one place is passed over with SCAN
-    CFG's SKIP (_a_skip), the place added to skipped: a morning net on 7.268 talked through the whole 150 s (12-05)"""
+    CFG's SKIP (_a_skip), the place added to skipped: a morning net on 7.268 talked through the whole 150 s (12-05);
+    never a place within 5 kHz of one in keep (the test's own carrier)"""
     seen, t0, text, stop = [], time.time(), "", threading.Event()
     locked = [0.0]
 
@@ -1777,7 +1778,8 @@ def _e_walk(o, n, r, secs, held=None, most=None, skip_after=None, skipped=None):
             a = int(r.state.get("alock") or 0)
             if a != on:
                 on, on_t = a, time.time()
-            elif a and skip_after and skipped is not None and a not in skipped and time.time() - on_t >= skip_after:
+            elif a and skip_after and skipped is not None and a not in skipped and time.time() - on_t >= skip_after \
+                    and not any(abs(a - k) <= 5000 for k in keep):
                 skipped.append(a)
                 _a_skip(r)
             time.sleep(0.1)
@@ -1866,7 +1868,8 @@ def t_e_scan_all(o):
 
 def t_e_scan_stop(o, s, l):
     """EMERGENCY's SCAN ALL stops on one that talks: l on E (EMERGENCY), s on page A; inside s's over (0.1 W, a 1 kHz
-    tone in USB on 14.300 MHz: the Maritime Mobile net's channel, amateur) l's F1 SCAN ALL starts at 7.268 and stops
+    tone in USB on 14.300 MHz: the Maritime Mobile net's channel, amateur) l's F1 SCAN ALL starts at 7.268 (a real net
+    there passed over with SKIP) and stops
     on 14.300, held while the carrier lasts, and C LOG gains a row named 'MMSN 20 M'; l's walk and E's line read as in
     e-scan-all. l's E, its LISTEN and C LOG put back"""
     import suite_cover_b as cb
@@ -1888,11 +1891,16 @@ def t_e_scan_stop(o, s, l):
         got = {}
 
         def body(watch):
-            th = threading.Thread(target=lambda: got.update(out=bench.tci_send(S, [[1000, 12.0]], max_s=14.0,
+            th = threading.Thread(target=lambda: got.update(out=bench.tci_send(S, [[1000, 14.0]], max_s=15.5,
                                                                                  watch=watch)))
             th.start()
             time.sleep(1.2)
-            seen, text, label = _e_walk(o, l, L, 11.0)
+            # a real net on 7.268, the scan's first row, held the X6100 there through the whole over (its antenna
+            # hears 40 m, 2026-12-05): a stop elsewhere is passed over with SCAN CFG's SKIP after 2.5 s. The tone
+            # keys ~3 s after F1 (TCI's lead) and must outlast the walk, inside the bench's 16 s an over: a 16 s tone
+            # was stopped by the watch (12-05), so 14 s of tone and 12.5 s of walk
+            skipped = got["skipped"] = []
+            seen, text, label = _e_walk(o, l, L, 12.5, skip_after=2.5, skipped=skipped, keep=(14300000,))
             got.update(seen=seen, text=text, label=label, held=int(L.state.get("freq") or 0))
             th.join(20)
         with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED, "filter": bench.STEPPED, "agc": bench.STEPPED,
@@ -1905,7 +1913,7 @@ def t_e_scan_stop(o, s, l):
                                x[7].startswith("MMSN")], 75, 5.0)
         stop = 14300000 in (got.get("seen") or []) and abs((got.get("held") or 0) - 14300000) <= 5000
         res = {"visited": [f / 1e6 for f in got.get("seen", [])], "held on": got.get("held"), "C LOG": bool(rows),
-               "label": got.get("label")}
+               "label": got.get("label"), "skipped": [f / 1e6 for f in got.get("skipped", [])]}
         if not stop or not rows:
             return False, f"{l}: EMERGENCY's scan with {s}'s carrier on 14.300: {res}", res
         return True, f"{l} stopped on 14.300 (MMSN 20 M) while {s} talked, logged: {res}", res
@@ -3401,7 +3409,9 @@ def t_psk_scrollback(o, s, l):
 
 # ======== WeFax's Tilt and Align on a skewed chart (wefax-align-tilt) ========
 
-FAX_SKEW = 0.6 / 1809           # the chart's line period this much long: 0.6 px a row at the fax's 1809 px
+FAX_SKEW = 0.12 / 1809          # the chart's line period this much long: 0.12 px a row at the fax's 1809 px; Tilt's
+                                # +-400 straighten 0.166 px a row at most (wefax/thumb.c: tilt * 750 / 1000 / 1809)
+FAX_TILT_PX = 750 / 1000 / 1809 # px a row of the saved chart for each step of Tilt
 
 
 def _skewed_fax(secs, t0):
@@ -3420,31 +3430,51 @@ def _skewed_fax(secs, t0):
 
 
 def _edge_slope(png):
-    """The white-to-black edge's column on each chart row of a saved fax, fitted: px a row (None without one)"""
+    """The white-to-black edge's column on each chart row of a saved fax, fitted over each over's own rows (a run of
+    clean rows: one edge or two, the noise between overs has hundreds) and averaged by their rows: px a row (None
+    without an over of 8 rows). Fitted across the overs it was the noise's and the gaps': -2.11 and -29.8 px a row
+    for charts leaning 0.59 and 0.63 (wefax-tilt 2026-12-05)"""
     import numpy as np
     from PIL import Image
     a = np.asarray(Image.open(png).convert("L"), float)
-    xs, ys = [], []
+    w = a.shape[1]
+    pts = []
     for y in range(a.shape[0]):
         row = a[y]
         if row.max() - row.min() < 80:
             continue
         lit = row > (row.max() + row.min()) / 2
+        if np.count_nonzero(np.diff(lit.astype(int))) > 6:
+            continue
         d = np.nonzero(lit[:-1] & ~lit[1:])[0]
         if len(d):
-            xs.append(y)
-            ys.append(float(d[0]))
-    if len(xs) < 10:
-        return None
-    ys = np.unwrap(np.array(ys) * 2 * np.pi / a.shape[1]) * a.shape[1] / (2 * np.pi)
-    return float(np.polyfit(xs, ys, 1)[0])
+            pts.append((y, float(d[0])))
+    runs, cur = [], []
+    for y, x in pts:
+        if cur and y - cur[-1][0] > 2:
+            runs.append(cur)
+            cur = []
+        cur.append((y, x))
+    if cur:
+        runs.append(cur)
+    ks, ns = [], []
+    for run in runs:
+        if len(run) < 8:
+            continue
+        ys = np.array([q[0] for q in run], float)
+        xs = np.unwrap(np.array([q[1] for q in run]) * 2 * np.pi / w) * w / (2 * np.pi)
+        ks.append(float(np.polyfit(ys, xs, 1)[0]))
+        ns.append(len(run))
+    return float(np.average(ks, weights=ns)) if ks else None
 
 
 def t_wefax_tilt(o, s, l):
-    """l's WeFax in Cont on 14.100 USB; s sends a chart whose line period is a little long (0.6 px a row of its 1809:
-    it leans), three overs of 12 s at 0.1 W. Saved at Tilt 0: its edge leans (0.3 px a row or more). Page 3's Tilt
-    (FAX 3:4) and the MFK turned till wefax_tilt is the lean's opposite (either way tried), saved again: straight (under
-    a third of the lean); Align turned 50: wefax_align follows. Tilt and Align put back, the test's faxes taken off"""
+    """l's WeFax in Cont on 14.100 USB; s sends a chart whose line period is a little long (0.12 px a row of its 1809:
+    it leans), three overs of 12 s at 0.1 W. Saved at Tilt 0: its edge leans (0.06 px a row or more). Page 3's Tilt
+    (FAX 3:4) and the MFK turned (50 steps a turn, the remote's most) to the lean's opposite in Tilt's steps (750/1000
+    of a px a row over the chart's 1809), s sends the chart again (Save starts a new picture), saved: straight (under a
+    third of the lean); the other way tried with a third chart only if not. Align turned 50: wefax_align follows. Tilt
+    and Align put back, the test's faxes taken off"""
     import digimodes
     import suite_air_b as ab
     L = o.r[l]
@@ -3470,20 +3500,24 @@ def t_wefax_tilt(o, s, l):
                     o.changing -= 1
                 L.send("wefax clear")
                 st.confirm("Cont")
-            t_start = time.time()
-            for k in range(3):
-                x = _skewed_fax(12.0, time.time() - t_start)
-                local = os.path.join(o.st.run_dir, f"fax_skew_{s}_{k}.raw")
-                secs = digimodes.write_raw(x, local)
-                subprocess.run(["scp", "-q", "-o", "BatchMode=yes", local, f"root@{S.host}:/tmp/bench_fax.raw"],
-                               check=True)
 
-                def body(watch, secs=secs):
-                    bench.tci_send(S, None, max_s=secs + 2, watch=watch, file="/tmp/bench_fax.raw", amp=0.5)
-                    if watch.why:
-                        raise Refused(watch.why)
-                with o.step(f"{s} sends the leaning chart, over {k + 1} of 3"):
-                    H.over(o, s, l, ab.F_FAX, USB, f"wefax-tilt {s}>{l} {k + 1}", body, pages=False)
+            def chart(tag, overs):
+                L.send("wefax clear")
+                time.sleep(1.0)
+                t_start = time.time()
+                for k in range(overs):
+                    x = _skewed_fax(12.0, time.time() - t_start)
+                    local = os.path.join(o.st.run_dir, f"fax_skew_{s}_{tag}_{k}.raw")
+                    secs = digimodes.write_raw(x, local)
+                    subprocess.run(["scp", "-q", "-o", "BatchMode=yes", local, f"root@{S.host}:/tmp/bench_fax.raw"],
+                                   check=True)
+
+                    def body(watch, secs=secs):
+                        bench.tci_send(S, None, max_s=secs + 2, watch=watch, file="/tmp/bench_fax.raw", amp=0.5)
+                        if watch.why:
+                            raise Refused(watch.why)
+                    with o.step(f"{s} sends the leaning chart ({tag}), over {k + 1} of {overs}"):
+                        H.over(o, s, l, ab.F_FAX, USB, f"wefax-tilt {s}>{l} {tag} {k + 1}", body, pages=False)
 
             def save(label):
                 n0 = ab.last_json(L, "wefax").get("saves", 0)
@@ -3494,29 +3528,44 @@ def t_wefax_tilt(o, s, l):
                 subprocess.run(["scp", "-q", "-o", "BatchMode=yes", f"root@{L.host}:/mnt/wefax/{name}", pic],
                                capture_output=True, timeout=60)
                 return pic if os.path.exists(pic) else None
+
+            def set_tilt(want):
+                oa.press_label(L, r"^Tilt", names)
+                for _ in range(12):
+                    cur = int(_num(_cfg(L, "wefax_tilt")))
+                    if cur == want:
+                        break
+                    oa.turn(L, "mfk", max(-50, min(50, want - cur)), names, rest=0.6)
+                return int(_num(_cfg(L, "wefax_tilt")))
+
+            chart("tilt 0", 3)
             with o.step(f"{l}: saved at Tilt 0: the chart leans") as st:
                 p0 = save("tilt0")
                 k0 = _edge_slope(p0) if p0 else None
-                res["lean"] = k0
-                if k0 is None or abs(k0) < 0.3:
-                    raise Refused(f"{l}: the chart at Tilt 0 leans {k0} px a row (0.3 or more wanted)")
-                st.confirm(f"{k0:.2f} px a row")
-            best = None
-            with o.step(f"{l}: page 3's Tilt with the MFK, either way: saved straight") as st:
-                want = int(round(abs(k0) * 1000 * 750 / 1809))
-                for sign in (1, -1):
-                    oa.press_label(L, r"^Tilt", names)
-                    cur = int(_num(_cfg(L, "wefax_tilt")))
-                    oa.turn(L, "mfk", sign * want - cur, names, rest=1.0)
-                    tv = int(_num(_cfg(L, "wefax_tilt")))
+                res["lean"] = None if k0 is None else round(k0, 3)
+                if k0 is None or abs(k0) < 0.06:
+                    raise Refused(f"{l}: the chart at Tilt 0 leans {k0} px a row (0.06 or more wanted)")
+                st.confirm(f"{k0:.3f} px a row")
+            want = max(-400, min(400, int(round(-k0 / FAX_TILT_PX))))
+            tries = res["tilted"] = []
+            for tv in (want, -want):
+                with o.step(f"{l}: page 3's Tilt with the MFK to {tv:+d}") as st:
+                    got = set_tilt(tv)
+                    if got != tv:
+                        raise Refused(f"{l}: Tilt reads {got} after the MFK's turns to {tv}")
+                    st.confirm(f"Tilt {got:+d}")
+                chart(f"tilt {tv:+d}", 2)
+                with o.step(f"{l}: saved at Tilt {tv:+d}: straight") as st:
                     pic = save(f"tilt{tv}")
                     k1 = _edge_slope(pic) if pic else None
-                    if k1 is not None and (best is None or abs(k1) < abs(best[1])):
-                        best = (tv, k1)
-                res["tilted"] = best
-                if not best or abs(best[1]) > abs(k0) / 3:
-                    raise Refused(f"{l}: Tilt never straightened it: {best} against {k0:.2f} px a row")
-                st.confirm(f"Tilt {best[0]}: {best[1]:.2f} px a row")
+                    tries.append((tv, None if k1 is None else round(k1, 3)))
+                    if k1 is not None and abs(k1) < abs(k0) / 3:
+                        st.confirm(f"{k1:.3f} px a row (from {k0:.3f})")
+                        break
+            if not tries or tries[-1][1] is None or abs(tries[-1][1]) >= abs(k0) / 3:
+                raise Refused(f"{l}: Tilt never straightened it: {tries} against {k0:.3f} px a row")
+            if tries[0][1] is None or abs(tries[0][1]) >= abs(k0) / 3:
+                raise Refused(f"{l}: Tilt straightened it the other way: {tries} against {k0:.3f} px a row")
             with o.step(f"{l}: Align with the MFK: wefax_align follows") as st:
                 oa.press_label(L, r"^Align", names)
                 a0 = int(_num(_cfg(L, "wefax_align")))
@@ -3878,8 +3927,8 @@ def tests(Test, A, B):
                                                 "MMSN 20 M"),
             ("psk-scrollback", t_psk_scrollback, 150, "PSK's Text: 3 back, kept as lines come, newest held, the knob "
                                                       "back to tuning after 8 s"),
-            ("wefax-tilt", t_wefax_tilt, 200, "a leaning chart over three overs: saved leaning, Tilt straightens it, "
-                                              "Align follows")):
+            ("wefax-tilt", t_wefax_tilt, 330, "a leaning chart over three overs: saved leaning; Tilt set against it, "
+                                              "the chart again: saved straight; Align follows")):
         for s, l in ((A, B), (B, A)):
             out.append(Test(f"{name} {s}>{l}", f"{s.upper()} TX, {l.upper()} RX", what, pair(fn, s, l), est))
     # the Rii X1 is paired with the X6200: its A is the one clicked, the X6100 sends

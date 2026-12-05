@@ -408,6 +408,13 @@ def _wait_page(page, what, js, secs, every=0.25):
     raise Refused(f"the page: {what} not seen in {secs:.0f} s (last {last!r})")
 
 
+def _ft8_tab(page):
+    """The Panel's FT8 tab chosen (its decode list's buttons, #ft-order, live in it): the Panel opens on Spots since
+    the tabbed card came (73ac370c), and a click on a button of a hidden tab waited 30 s and failed (12-05)"""
+    page.click('.tabs button[data-tab="ft8"]')
+    page.wait_for_selector("#ft-order", state="visible", timeout=5000)
+
+
 def _text(page, sel):
     try:
         return page.evaluate(f"(() => {{ const e = document.querySelector({json.dumps(sel)}); "
@@ -3579,6 +3586,7 @@ def t_web_ft8_order(o, s, l):
             with o.step(f"{l}'s Panel: the order flipped by the wide button, kept after a reload") as st:
                 with _page(L, "/panel") as (page, ctx):
                     _wait_page(page, "two decode rows", f"{ROWS_JS}.length >= 2", 15)
+                    _ft8_tab(page)
                     rows0, t0 = page.evaluate(ROWS_JS), _text(page, "#ft-order")
                     page.click("#ft-order")
                     time.sleep(0.5)
@@ -3586,6 +3594,7 @@ def t_web_ft8_order(o, s, l):
                     p1 = page.get_attribute("#ft-order", "aria-pressed")
                     page.reload(wait_until="domcontentloaded")
                     _wait_page(page, "rows again", f"{ROWS_JS}.length >= 2", 15)
+                    _ft8_tab(page)
                     rows2, t2 = page.evaluate(ROWS_JS), _text(page, "#ft-order")
                     top = page.evaluate("(JSON.parse(localStorage.getItem('x6100panel') || '{}')).ftTop")
                 res.update(rows=len(rows0), button=(t0, t1, t2), pressed=p1, ftTop=top,
