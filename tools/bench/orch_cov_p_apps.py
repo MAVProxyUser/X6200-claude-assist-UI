@@ -556,8 +556,10 @@ def _a_rows(L, n0, pred, secs=12.0):
 
 
 def _a_row_said(L, n0, needle, secs=10.0):
-    """An info row of L's FT8 list since n0 with needle in it (add_info's: 'Hound: QSO with ... logged')"""
-    got = _a_rows(L, n0, lambda r: needle in bench.msg(r), secs)
+    """An info row of L's FT8 list since n0 with needle in it (add_info's: 'Hound: QSO with ... logged'), in any case:
+    bench.msg gives the row in capitals (12-05: 'no answer from' never matched, both Hound tests failed on it)"""
+    want = bench.norm(needle)
+    got = _a_rows(L, n0, lambda r: want in bench.msg(r), secs)
     return bench.msg(got[-1]) if got else None
 
 
