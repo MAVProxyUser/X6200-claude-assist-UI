@@ -2036,11 +2036,44 @@ static uint32_t batt_rgb(int cap) {
     return d3_pal[i < 0 ? 0 : i > 255 ? 255 : i] & 0xffffff;
 }
 
-/* The battery's icon after its %: the bolt charging, the plug on a supply not charging, its level on the battery */
+/* The battery's icon after its %: the bolt charging, the plug on a supply not charging, its level on the battery;
+ * word: the same in a word, for the bench (app_sentry_batt_drawn) */
+static const char *batt_sym_word(float ext, uint8_t cap, bool chg, const char **word) {
+    static const struct {
+        const char *sym, *word;
+    } k[] = {{LV_SYMBOL_CHARGE, "CHARGE"}, {SYMBOL_PLUG, "PLUG"}, {LV_SYMBOL_BATTERY_FULL, "FULL"},
+             {LV_SYMBOL_BATTERY_3, "3"}, {LV_SYMBOL_BATTERY_2, "2"}, {LV_SYMBOL_BATTERY_1, "1"},
+             {LV_SYMBOL_BATTERY_EMPTY, "EMPTY"}};
+    int i = chg && cap < 100 ? 0 : ext >= 3 ? 1 : cap > 80 ? 2 : cap > 55 ? 3 : cap > 30 ? 4 : cap > 10 ? 5 : 6;
+
+    if (word) *word = k[i].word;
+    return k[i].sym;
+}
+
 static const char *batt_sym(float ext, uint8_t cap, bool chg) {
-    return chg && cap < 100 ? LV_SYMBOL_CHARGE : ext >= 3 ? SYMBOL_PLUG
-         : cap > 80 ? LV_SYMBOL_BATTERY_FULL : cap > 55 ? LV_SYMBOL_BATTERY_3 : cap > 30 ? LV_SYMBOL_BATTERY_2
-         : cap > 10 ? LV_SYMBOL_BATTERY_1 : LV_SYMBOL_BATTERY_EMPTY;
+    return batt_sym_word(ext, cap, chg, NULL);
+}
+
+/* The bench's power word (app_sentry_batt_fake) and the battery as the head last drew it */
+static struct {
+    bool    on, chg;
+    float   ext, bat;
+    uint8_t cap;
+} batt_fake;
+static const char *batt_drawn_word = "";
+static uint32_t    batt_drawn_col;
+
+void app_sentry_batt_fake(bool on, float ext, float bat, int cap, bool chg) {
+    batt_fake.on  = on;
+    batt_fake.ext = ext;
+    batt_fake.bat = bat;
+    batt_fake.cap = (uint8_t)(cap < 0 ? 0 : cap > 100 ? 100 : cap);
+    batt_fake.chg = chg;
+}
+
+void app_sentry_batt_drawn(const char **icon, uint32_t *col) {
+    *icon = batt_drawn_word;
+    *col  = batt_drawn_col;
 }
 
 /* The title bars' tags, after the battery, in the tags' colour: the devices on USB (the stick, an ADS-B receiver, the
@@ -2107,16 +2140,19 @@ static void head_status(char *pre, size_t pn, char *line, size_t ln, const char 
         bool    ch;
 
         clock_power_get(&e, &b, &cp, &ch);
+        if (batt_fake.on) e = batt_fake.ext, b = batt_fake.bat, cp = batt_fake.cap, ch = batt_fake.chg;
         if (b > 1 || e > 1) l_bat = b, l_ext = e, l_cap = cp, l_chg = ch;
     }
     const char *icon = "";
     uint32_t bc = 0;
+    batt_drawn_word = "";
     if (l_bat >= 3) {
         bc = batt_rgb(l_cap);
         if (bc) snprintf(tc + strlen(tc), sizeof(tc) - strlen(tc), " #%06X %d%%#", (unsigned)bc, l_cap);
         else snprintf(tc + strlen(tc), sizeof(tc) - strlen(tc), " %d%%", l_cap);
-        icon = batt_sym(l_ext, l_cap, l_chg);
+        icon = batt_sym_word(l_ext, l_cap, l_chg, &batt_drawn_word);
     }
+    batt_drawn_col = bc;
     snprintf(f, sizeof(f), "%d.%03d.%02d", fq / 1000000, (fq / 1000) % 1000, (fq % 1000) / 10);
     const char *mw = scan_word(!head_compact);     /* the scans' style (SCAN CFG), MANUAL with a hand on the VFO */
 

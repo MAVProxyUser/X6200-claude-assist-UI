@@ -64,6 +64,13 @@ uint32_t app_sentry_tx_rows(void);
  * is open, all zero while it is not): the frequency A is stopped on (0 no lock), 1 when that lock is held, and A's
  * place, where it looks and comes back to after a lock (0 none yet) */
 void app_sentry_a_state(int32_t *lock, int32_t *held, int32_t *place);
+
+/* The bench's stand-in for the base's power word under the title bars' battery (remote 'batt_fake'): on, the head
+ * draws ext (V on the supply input), bat (V), cap (%) and chg as if the base said them; off, the base's again. And
+ * the battery as the head last drew it: its icon in a word (CHARGE, PLUG, FULL, 3, 2, 1, EMPTY; "" none) and the %'s
+ * colour (0xRRGGBB, 0 the head's usual). LVGL thread */
+void app_sentry_batt_fake(bool on, float ext, float bat, int cap, bool chg);
+void app_sentry_batt_drawn(const char **icon, uint32_t *col);
 /* F's NIFOG for the remote's "nifog?" (any thread; the LVGL thread publishes it every 50 ms while the Sentry is open,
  * all zero while it is not): open or not, the page (the PDF's numbering), how far down it (px) and the most it goes,
  * and the words as the screen has them: the caption, the line under the page, the legend, the F keys' boxes */

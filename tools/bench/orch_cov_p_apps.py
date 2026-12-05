@@ -9213,17 +9213,30 @@ def _e_head_read(o, r, label):
 def _e_pct_c(t):
     """(%, C) from the head's text as the partial test reads them (the pixel font's lookalikes)"""
     u = " ".join(t.upper().split())
-    m = re.search(r"(\d{1,3})\s*%", u) or \
-        re.search(r"\b[0-9OI]{2}\s?C\s+(100|\d{1,2})[2Z](?=\s|$)", u)   # the pixel font's % read as 2: '45C 992'
+    # the figure right after NNC first, its % or the % read as 2 ('45C 992', '57C' read 'S70'); then any 'N%' (the
+    # charging bolt after '91%' was read '9%' on the X6200, 12-05)
+    m = re.search(r"\b[0-9OIS?]{2,3}\s?[C0O€]\s+(100|\d{1,2})(?:\s?%|[2Z](?=\s|$|%))", u) or \
+        re.search(r"(\d{1,3})\s*%", u)
     pct = int(m.group(1)) if m else None
+    if pct is not None and pct > 100 and str(pct).endswith("2"):
+        pct = int(str(pct)[:-1])    # the % read as 2% ('91%' and the bolt after it read '912%' on the X6200, 12-05)
     m = re.search(r"\d{1,2}:\d{2}\s*[A-Z]{2,4}\s+([0-9OIS]{2})\s?[C0O]?(?=\s|$)", u) or \
         re.search(r"\b([0-9OI]{2,3})\s?C\b", u)
     c = int(m.group(1).replace("O", "0").replace("I", "1").replace("S", "5")) if m else None
     return pct, c
 
 
+def _e_cs(t):
+    """Every NNC the head's text was read as (its reads joined): one read of '59C' was 55 (the X6200, 12-05)"""
+    u = " ".join(t.upper().split())
+    got = re.findall(r"\d{1,2}:\d{2}\s*[A-Z]{2,4}\s+([0-9OIS]{2})\s?[C0O]?(?=\s|$)", u) + \
+        re.findall(r"\b([0-9OI]{2,3})\s?C\b", u)
+    return [int(x.replace("O", "0").replace("I", "1").replace("S", "5")) for x in got]
+
+
 def _e_near(v, want, slack=3):
-    may = {"0": "08", "8": "803", "3": "38", "6": "68", "1": "17", "7": "71", "5": "5S"}
+    # the slashed zero read 8, 6 or 9 too ('60C' read '66C' on the X6200, 12-05)
+    may = {"0": "08", "8": "803", "3": "38", "6": "680", "9": "90", "1": "17", "7": "71", "5": "5S"}
     if v is None or want is None:
         return False
     s = f"{v:02d}"
@@ -9280,7 +9293,8 @@ def t_e_title_battery(o):
     colour band (over 30 %: the head's usual colour, the same hue as the time; else yellow/orange/red-orange/red by
     batt_rgb) judged by the digits' pixels; the icon after it (the bolt charging under 100 %, the plug on a supply, the
     level on the battery) and every colour band: asked of the remote's state keys 'bicon' and 'bcol' (a GUI hook: the
-    icon and colour as the head draws them), with a power state the bench can set to walk the bands ('batt_fake')"""
+    icon and colour as the head draws them), with a power state the bench can set to walk the bands ('batt_fake
+    EXT,BAT,CAP,CHG', 'batt_fake 0' the base's again)"""
     res = {}
     try:
         for n, r in _both(o):
@@ -9312,13 +9326,16 @@ def t_e_title_battery(o):
                     p, pct, c = got
                     if abs(pct - b["cap"]) > 3:
                         raise Refused(f"{n}: page {pg}'s title {pct} %, the battery log {b['cap']} %")
-                    if zone is not None and not _e_near(c, zone):
+                    if zone is not None and not any(_e_near(x, zone) for x in _e_cs(t) + [c]):
                         raise Refused(f"{n}: page {pg}'s title {c}C, the processor's zone {zone}C")
                     seen[pg] = (pct, c)
                     if pg == "A":
                         # the %'s digits and the time's: the right part of the head, its % and its time read by box
                         words = _e_word_boxes(p, E_HEAD_BOX)
-                        wp = next((b for w, b in words if "%" in w), None)
+                        # the % sign read as another mark too ('99%' as '992' on the X6100, 12-05): the % read
+                        # above, one mark after it
+                        wp = next((b for w, b in words if "%" in w), None) or next(
+                            (b for w, b in words if re.fullmatch(rf"{pct}[^\dC]", w) or w == f"{pct}2"), None)
                         wt = next((b for w, b in words if re.search(r"\d:\d\d", w)), None)
                         pr, tr = (_e_rgb(p, wp) if wp else None), (_e_rgb(p, wt) if wt else None)
                         out["rgb"] = {"pct": pr, "time": tr, "boxes": (wp, wt)}
@@ -9344,7 +9361,7 @@ def t_e_title_battery(o):
                 if icon is None or col is None:
                     raise Refused(f"needs a GUI hook: the remote's state keys 'bicon' (the head's battery icon: "
                                   f"CHARGE, PLUG, FULL, 3, 2, 1, EMPTY) and 'bcol' (the %'s colour, 0 the usual), and "
-                                  f"'set batt_fake EXT BAT CAP CHG' to walk the bands (the icon now should be "
+                                  f"'batt_fake EXT,BAT,CAP,CHG' to walk the bands (the icon now should be "
                                   f"{_e_icon_want(b)}, the colour {_e_colour_want(b['cap'])})")
                 if str(icon) != _e_icon_want(b):
                     raise Refused(f"{n}: the icon {icon!r}, the battery log says {_e_icon_want(b)} ({b})")
@@ -9352,7 +9369,7 @@ def t_e_title_battery(o):
                 try:
                     for cap, chg, ext in ((100, 0, 13.8), (98, 1, 13.8), (60, 0, 0.0), (30, 0, 0.0), (20, 0, 0.0),
                                           (15, 0, 0.0), (9, 0, 0.0)):
-                        r.send(f"set batt_fake {ext} 8.0 {cap} {chg}")
+                        r.send(f"batt_fake {ext},8.0,{cap},{chg}")       # one word: a command is 4 at most
                         time.sleep(1.5)
                         bb = {"vbat": 8.0, "cap": cap, "vext": ext, "chg": bool(chg)}
                         walk[cap] = (r.state.get("bicon"), r.state.get("bcol"))
@@ -9361,7 +9378,7 @@ def t_e_title_battery(o):
                         if (str(walk[cap][1]) in ("0", "")) != (_e_colour_want(cap) == "usual"):
                             raise Refused(f"{n}: faked {cap} %: the colour {walk[cap][1]!r} ({_e_colour_want(cap)})")
                 finally:
-                    r.send("set batt_fake 0")
+                    r.send("batt_fake 0")
                 out["walk"] = walk
                 s.confirm(str(walk))
         return True, f"the title's temperature and battery on every screen, its icon and colours: {res}", res

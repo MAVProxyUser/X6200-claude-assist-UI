@@ -366,6 +366,8 @@ typedef struct {
     char    pg[2];          /* the Sentry's page, "A"-"G" or "S" (app_sentry_page), "" when it is not open */
     int32_t alock, aheld;   /* the Sentry's A: the frequency it is stopped on (0 none), held (app_sentry_a_state) */
     int32_t aplace;         /* A's place: where it looks and comes back to after a lock (0 none, the Sentry closed) */
+    char    bicon[8];       /* the Sentry head's battery icon as drawn, in a word (app_sentry_batt_drawn), "" none */
+    int32_t bcol;           /* its %'s colour, 0xRRGGBB, 0 the head's usual */
     char    fp[24];         /* this radio's fingerprint (radio_fingerprint), for the bench's calibration files */
     app_sentry_sdr_t sdr;   /* B and G on the SDR (app_sentry_sdr_state): the bench's GMRS test reads them */
 } pstate_t;
@@ -1217,6 +1219,19 @@ static void dark_apply(void *arg) {
     backlight_bench_dark(*(bool *)arg);
 }
 
+/* 'batt_fake EXT,BAT,CAP,CHG' or 'batt_fake 0' on the GUI's thread (app_sentry_batt_fake) */
+typedef struct {
+    bool  on, chg;
+    float ext, bat;
+    int   cap;
+} batt_fake_t;
+
+static void batt_fake_apply(void *arg) {
+    batt_fake_t *f = (batt_fake_t *)arg;
+
+    app_sentry_batt_fake(f->on, f->ext, f->bat, f->cap, f->chg);
+}
+
 static void panel_apply(void *arg) {
     pcmd_t *p = (pcmd_t *)arg;
 
@@ -1433,6 +1448,15 @@ static void pstate_read(pstate_t *s) {
     memset(s->pg, 0, sizeof(s->pg));
     s->pg[0] = app_sentry_page();
     app_sentry_a_state(&s->alock, &s->aheld, &s->aplace);
+    {
+        const char *bi;
+        uint32_t    bc;
+
+        app_sentry_batt_drawn(&bi, &bc);
+        memset(s->bicon, 0, sizeof(s->bicon));
+        snprintf(s->bicon, sizeof(s->bicon), "%s", bi);
+        s->bcol = (int32_t)bc;
+    }
     app_sentry_sdr_state(&s->sdr);
     memset(s->fp, 0, sizeof(s->fp));
     snprintf(s->fp, sizeof(s->fp), "%s", radio_fingerprint());
@@ -1484,7 +1508,7 @@ static void pstate_line(char *buf, size_t n, const pstate_t *s) {
              "\"app\":\"%s\",\"win\":\"%s\",\"pg\":\"%s\",\"fp\":\"%s\",\"bhz\":%lld,\"bpre\":\"%s\",\"bmode\":\"%s\",\"bname\":\"%s\","
              "\"bscan\":%d,\"ghz\":%lld,\"garm\":%d,\"gno\":\"%s\",\"sdr\":%d,\"fsel\":\"%s\",\"gmp\":%d,"
              "\"gmhz\":%lld,\"gmrx\":%d,\"glamp\":\"%s\",\"btx\":%d,\"dsel\":\"%s\",\"esel\":\"%s\",\"alock\":%d,"
-             "\"aheld\":%d,\"aplace\":%d}",
+             "\"aheld\":%d,\"aplace\":%d,\"bicon\":\"%s\",\"bcol\":%d}",
              s->freq, s->mode, s->flo, s->fhi, s->kt, s->agc, s->pre, s->att, s->nb, s->nr, s->sql, s->rfg, s->vol,
              s->pwr10 / 10, s->pwr10 % 10, s->step, s->zoom, s->vfo, s->atu, s->bat, s->tx, s->lock, s->tune, s->tune_s,
              s->tpwr10, s->ulock, s->cwrise, ZOOM_MIN, s->rxo, s->ask, s->txio, s->txqo, s->txig, s->txip, s->linein, s->txf,
@@ -1492,7 +1516,7 @@ static void pstate_line(char *buf, size_t n, const pstate_t *s) {
              s->comp, s->wch, s->wchm, s->av, s->app, s->win, s->pg, s->fp, (long long)s->sdr.bhz, s->sdr.bpre,
              s->sdr.bmode, s->sdr.bname, s->sdr.bscan, (long long)s->sdr.ghz, s->sdr.garm, s->sdr.gno, s->sdr.sdr,
              s->sdr.fsel, s->sdr.gmp, (long long)s->sdr.gmhz, s->sdr.gmrx, s->sdr.glamp, s->btx, s->sdr.dsel, s->sdr.esel,
-             s->alock, s->aheld, s->aplace);
+             s->alock, s->aheld, s->aplace, s->bicon, s->bcol);
 }
 
 /* A string into JSON: quotes and backslashes escaped, control characters dropped */
@@ -3740,6 +3764,23 @@ static void handle_text(client_t *c, char *text) {
         bool on = atoi(a[1]) != 0;
 
         scheduler_put(dark_apply, &on, sizeof(on));
+    } else if (!strcmp(a[0], "batt_fake") && n >= 2) {
+        /* the bench's: the Sentry head's battery drawn from these, not the base's (its icons and colour bands walked;
+         * nothing else reads them): four in one word, a command being four words at most; '0' the base's again */
+        if (!allowed(c, ROLE_OPERATE, true))
+            return;
+        batt_fake_t f = {0};
+        int         chg = 0;
+
+        if (strcmp(a[1], "0")) {
+            if (sscanf(a[1], "%f,%f,%d,%d", &f.ext, &f.bat, &f.cap, &chg) != 4) {
+                client_textf(c, "err batt_fake %s (EXT,BAT,CAP,CHG or 0)", a[1]);
+                return;
+            }
+            f.on  = true;
+            f.chg = chg != 0;
+        }
+        scheduler_put(batt_fake_apply, &f, sizeof(f));
     } else {
         client_textf(c, "err unknown command %s", a[0]);
     }
