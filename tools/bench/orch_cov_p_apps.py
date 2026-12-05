@@ -824,7 +824,13 @@ def t_a_ft8_hound(o, s, l):
                     later = _a_wait_tx(rec, t_stop + 1, 1, 35, watch)
                     calls = rec.since(t_c)
                     if not said:
-                        raise Refused(f"{l} still calling 160 s after the press ({len(calls)} calls)")
+                        # what stopped it, if anything did (12-05: 4 calls, then neither a 5th nor the row): the
+                        # app's state and its rows since the press
+                        res["after"] = {"ft8": {k: L.ft8.get(k) for k in ("tx", "hound", "next", "sending", "cq")},
+                                        "rows": [H.mask(bench.msg(r)) for r in L.rows[n_l:]][-12:],
+                                        "calls_at": [round(e["on"] - t_c) for e in calls]}
+                        raise Refused(f"{l} still calling 160 s after the press ({len(calls)} calls; "
+                                      f"{res['after']})")
                     if later:
                         raise Refused(f"{l} sent again after 'no answer': {[H.mask(e['next']) for e in later]}")
                     if not 85 <= (calls[-1]["on"] - t_c) <= 125:     # every 30 s, the last one inside the 2 min
