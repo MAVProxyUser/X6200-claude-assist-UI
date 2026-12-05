@@ -6026,22 +6026,41 @@ def _c_fs_go(r, label, want):
     return _c_until(lambda: _c_fs_step(r) == want, 4, f"{r.name}: {label} to step {want} ({_c_flat_keys(r)})")
 
 
-def _c_fs_open(o, n, r, why):
+def _c_fs_open(o, n, r, why, home=False):
     """The guide on n's screen: the callsign blank, first_start_done 0, written to params.db, the GUI restarted
-    (planned) from the classic screen (a window there would hold the guide back), the guide up by itself"""
+    (planned) from the classic screen, or home: from the Sentry (the home screen, its place kept for the start: the
+    start that never showed the guide up to 12-05), the guide up by itself, no Sentry under it"""
     oc = _mod("orch_cable")
     r.send("cfg callsign ")
     oa.wait_cfg(r, "the callsign blank", lambda v: not v.strip(), "callsign", 6)
     bench.cfg_set(r, "first_start_done", 0)
     o.changing += 1
     try:
-        oc.classic(r)
+        if home:
+            bench.open_page(r, "A")
+        else:
+            oc.classic(r)
     finally:
         o.changing -= 1
     time.sleep(bench.DB_SETTLE_S)
+    # the place the GUI keeps for its next start (gui_state.c, written 2 s after a change): the main screen, or the
+    # Sentry not paused (its place written before the restart: a restart back to the main screen keeps the main
+    # screen, the Sentry not over it after the guide either)
+    def kept():
+        t = oa.ssh(r, "grep -E '^(place|paused)=' /mnt/gui_state.conf 2>/dev/null; true")
+        return ("place=1" in t and "paused=1" not in t) if home else ("place=" not in t or "place=3" in t)
+    _c_until(kept, 8, f"{n}: the GUI's kept place {'the Sentry' if home else 'the main screen'} "
+                      f"(/mnt/gui_state.conf)")
     oa.gui_restart(o, n, why)
-    r.wait("the guide", lambda: oa.win(r) == "First start", 15)
+    try:
+        r.wait("the guide", lambda: oa.win(r) == "First start", 15)
+    except Refused as e:
+        said = oa.ssh(r, "grep -E 'First start|gui state' /tmp/x6100_log.txt 2>/dev/null | tail -4; true")
+        raise Refused(f"{e} (the GUI's log: {' | '.join(x.strip()[-110:] for x in said.splitlines())})")
     _c_until(lambda: _c_fs_step(r) == 1, 5, f"{n}: the guide on its step 1")
+    if r.state.get("pg"):
+        # the start opens no Sentry under the guide (up to 12-05 it did, and the guide never came by itself)
+        raise Refused(f"{n}: the Sentry open under the guide (page {r.state.get('pg')!r})")
 
 
 def _c_zones():
@@ -6052,10 +6071,12 @@ def _c_zones():
 
 
 def _c_hm_rx(hm):
-    """'HH:MM' as a regex for the guide's OCR text, each digit or what the pixel font is read as"""
+    """'HH:MM' as a regex for the guide's OCR text, each digit or what the pixel font is read as (its slashed zero as 8
+    or 9 too: '09:01 UTC' read '89:81 UTC' on both radios, 12-05)"""
     out = []
     for ch in hm:
-        out.append(f"[{re.escape(oa.LOOKALIKE.get(ch, ch))}]" if ch.isdigit() else r"\s?[:.;,]\s?")
+        alike = oa.LOOKALIKE.get(ch, ch) + ("89" if ch == "0" else "")
+        out.append(f"[{re.escape(alike)}]" if ch.isdigit() else r"\s?[:.;,]\s?")
     return "".join(out)
 
 
@@ -6081,13 +6102,36 @@ def _c_tz(r):
     return oa.ssh(r, f"cat {_C_TZ} 2>/dev/null; true").strip()
 
 
+def _c_list_walk(r, want, order=None, secs=60):
+    """The open list (F2: the MFK in it) moved to its line want, order its lines (None: up to the top): steps 90 ms
+    apart, ten a turn, the highlighted line (focus?) read after each turn. An open list moves one line a read of the
+    MFK (mfk_device.c: the detents of a fast turn read together would jump down it), so one 'knob mfk -40' moved it a
+    single line: tz.conf stayed Rome's after choosing UTC (12-05)"""
+    end, last, still = time.time() + secs, None, 0
+    while time.time() < end:
+        d = _c_focus(r)
+        txt = d.get("text")
+        if d.get("kind") != "dropdown" or (order and txt not in order):
+            raise Refused(f"{r.name}: the MFK on {d.get('kind')!r} reading {txt!r}, not the open list's line")
+        if txt == want:
+            return d
+        still = still + 1 if txt == last else 0
+        if still >= 2:
+            raise Refused(f"{r.name}: the list stays on {txt!r} under the MFK, not reaching {want!r}")
+        last = txt
+        n = max(-10, min(10, order.index(want) - order.index(txt))) if order else -10
+        oa.guard(r, _C_FS, f"knob mfk {n} 90")
+        r.take_control()
+        r.send(f"knob mfk {n} 90")
+        time.sleep(0.4)
+    raise Refused(f"{r.name}: the list not on {want!r} within {secs} s (last {last!r})")
+
+
 def _c_zone_pick(r, zones, label):
     """The Clock step's Time zone (F2: its list open, the MFK in it) set to label: tz.conf and the list's own text"""
     idx, posix = next((i, z[1]) for i, z in enumerate(zones) if z[0] == label)
     oa.press_label(r, r"^Time zone$", _C_FS, rest=1.0)
-    oa.turn(r, "mfk", -40, _C_FS, rest=0.5)
-    if idx:
-        oa.turn(r, "mfk", idx, _C_FS, rest=0.6)
+    _c_list_walk(r, label, [z[0] for z in zones])
     oa.press(r, "MFK", _C_FS, rest=1.2)
     _c_until(lambda: _c_tz(r) == posix, 5, f"{r.name}: tz.conf {posix!r} after choosing {label}")
     _c_focus_until(r, lambda d: d.get("text") == label, 4, f"the zone list reading {label!r}")
@@ -6170,7 +6214,8 @@ def _c_fs_put_back(o, keep):
 
 def t_c_first_start(o):
     """The first-start guide on both, its six steps and its ways out (each GUI restarted, planned, with the callsign
-    blank, from the classic screen; the guide opened by itself each time):
+    blank, from the classic screen, the walk's from the Sentry, the home screen; the guide opened by itself each time,
+    no Sentry under it):
       - walk: step 1 of 6 (its counter), Next and Back (F1 Back on step 2, none on 1), the keyboard step Skipped; on
         Callsign and locator the MFK moves between the two (focus?); the callsign typed by the MFK on the on-screen
         keys (a test call with France's prefix, F/Q1TST, read back by cfg?), the locator typed twice (another
@@ -6180,12 +6225,14 @@ def t_c_first_start(o):
         clock against this computer's; a zone chosen by hand (UTC) is kept when the country is chosen again; New York:
         its clock 5 h behind UTC, a QSO logged meanwhile still in UTC; nothing keeping the clock (STA_UNSYNC a moment):
         'Not set by NTP or a GPS' and the date and time fields; the summary: Skipped, the station, France and its
-        region, Set by NTP, New_York, the web address; Done: first_start_done 1, no 'runs it again' note;
+        region, Set by NTP, New_York, the web address; Done: first_start_done 1, no 'runs it again' note, then the
+        Sentry when it is the home screen (none under the guide at the start: up to 12-05 it was, and the guide never
+        came by itself);
       - GEN leaves it (first_start_done 1, 'Settings > General > STATION runs the guide again'), and a restart with
         the callsign still blank does not bring it back; another app (Bands) leaves it the same way;
       - ESC asks 'Skip the guide?', a second ESC after 4 s asks again, one within 4 s skips (done, the note): the
         radios have no ESC key, VOL's press is ESC in a window only with speech on (front_keys.c), so a radio whose
-        image has no speech engine fails this part as 'needs a GUI hook: an ESC key on the remote', after the rest.
+        image has no speech engine gets a keyboard's ESC (the remote's 'key ESC', as a USB or Bluetooth keyboard's).
     The callsign, locator, country, first_start_done, speech and the zone (tz.conf, read again at the next start) put
     back as found"""
     res = {}
@@ -6208,7 +6255,7 @@ def t_c_first_start(o):
                 r.send("cfg country ")
                 oa.wait_cfg(r, "the country blank", lambda v: not v.strip(), "country", 6)
                 oa.ssh(r, f"rm -f {_C_TZ}")
-                _c_fs_open(o, n, r, "the first-start guide: its walk")
+                _c_fs_open(o, n, r, "the first-start guide: its walk", home=True)
             s.confirm("the guide on step 1 on both")
 
         def walk(n, r):
@@ -6291,7 +6338,7 @@ def t_c_first_start(o):
                 raise Refused(f"{n}: UTC chosen, the clock not read as UTC ({looked})")
             _c_fs_go(r, "Back", 5)
             oa.press_label(r, r"^Country$", _C_FS, rest=1.0)
-            oa.turn(r, "mfk", -400, _C_FS, rest=0.8)
+            _c_list_walk(r, "-")
             oa.press(r, "MFK", _C_FS, rest=1.5)
             oa.wait_cfg(r, "the country none", lambda v: not v.strip(), "country", 5)
             _c_focus_until(r, lambda d: d.get("text") == "Use France", 6, "'Use France' again")
@@ -6329,6 +6376,10 @@ def t_c_first_start(o):
             r.wait("the guide closed", lambda: oa.win(r) != "First start", 6)
             oa.wait_cfg(r, "first_start_done 1", lambda v: str(v) == "1", "first_start_done", 5)
             oa.no_msg(r, t0, r"runs the guide again", 3)
+            if str(oa.cfg(r, "sentry_home")) == "1":
+                # the home screen once the guide closed: not opened under it at the start, it follows Done (12-05)
+                r.wait("the Sentry, the home screen, after Done", lambda: bool(r.state.get("pg")), 8)
+                out["home"] = "the Sentry after Done"
             return out
         with o.step("the walk on both: counter, Next/Back/Skip, the MFK, the on-screen keys, Country from the "
                     "callsign and its zone, the Clock's lines and zones, UTC logs, the manual fields, the summary, "
@@ -6386,42 +6437,36 @@ def t_c_first_start(o):
         hook = [n for n, v in speech.items() if not v]
 
         def esc(n, r):
-            out = {}
+            # VOL's press with speech on; a keyboard's ESC (the remote's 'key ESC') on a radio with no speech engine
+            out = {"by": "ESC (a keyboard's)" if n in hook else "VOL (speech on)"}
+            key = "ESC" if n in hook else "VOL"
             _c_fs_go(r, "Next", 2)
-            with oa.cfg_kept(r, {"voice_mode": 2}):
+            with (contextlib.nullcontext() if n in hook else oa.cfg_kept(r, {"voice_mode": 2})):
                 t0 = time.time()
-                oa.press(r, "VOL", _C_FS, rest=0.5)
+                oa.press(r, key, _C_FS, rest=0.5)
                 out["first"] = oa.wait_msg(r, t0, r"Skip the guide", 4)
                 if oa.win(r) != "First start":
                     raise Refused(f"{n}: one ESC closed the guide")
                 time.sleep(4.8)
                 t1 = time.time()
-                oa.press(r, "VOL", _C_FS, rest=0.3)
+                oa.press(r, key, _C_FS, rest=0.3)
                 out["late"] = oa.wait_msg(r, t1, r"Skip the guide", 4)
                 if oa.win(r) != "First start":
                     raise Refused(f"{n}: a second ESC 4.8 s after the first closed the guide")
                 t2 = time.time()
-                oa.press(r, "VOL", _C_FS, rest=0.3)
+                oa.press(r, key, _C_FS, rest=0.3)
                 r.wait("the guide skipped", lambda: oa.win(r) != "First start", 4)
             oa.wait_cfg(r, "first_start_done 1", lambda v: str(v) == "1", "first_start_done", 5)
             out["skipped"] = oa.wait_msg(r, t2, r"runs the guide again", 6)
             return out
         res["esc"] = {}
-        if len(hook) < len(o.r):
-            with o.step(f"ESC (VOL's press with speech on) on {[n for n in o.r if n not in hook]}: asks, asks again "
-                        f"after 4 s, skips within 4 s (done, the note)") as s:
-                for n, r in o.r.items():
-                    if n not in hook:
-                        _c_fs_open(o, n, r, "the first-start guide: ESC")
-                for n, r in o.r.items():
-                    if n not in hook:
-                        res["esc"][n] = esc(n, r)
-                s.confirm(str(res["esc"]))
-        if hook:
-            return False, (f"the guide walked and left on both ({res['walk'][H.A]}; GEN {res['GEN'][H.A]}; another "
-                           f"app {res['another app'][H.A]}; not again by itself; ESC {res['esc'] or 'not tried'}); "
-                           f"{hook} have no speech engine, so no ESC: needs a GUI hook: an ESC key on the remote "
-                           f"('key ESC'), the X6100 and X6200 have none"), res
+        with o.step(f"ESC (VOL's press with speech on; a keyboard's ESC on {hook or 'none'}, no speech engine): asks, "
+                    f"asks again after 4 s, skips within 4 s (done, the note)") as s:
+            for n, r in o.r.items():
+                _c_fs_open(o, n, r, "the first-start guide: ESC")
+            for n, r in o.r.items():
+                res["esc"][n] = esc(n, r)
+            s.confirm(str(res["esc"]))
         return True, (f"the guide on both: walked ({res['walk'][H.A]}), GEN {res['GEN'][H.A]}, another app "
                       f"{res['another app'][H.A]}, not again by itself, ESC {res['esc']}"), res
     except Refused as e:

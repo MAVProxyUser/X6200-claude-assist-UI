@@ -961,7 +961,9 @@ bool main_screen_restore(void) {
     lv_timer_create(place_cb, 500, NULL);
     if (!place || walkie_on()) return false;
     home_paused = gui_state_get("paused", 0);
-    if (place == GUI_PLACE_SENTRY) {
+    if (place == GUI_PLACE_SENTRY && first_start_pending()) {
+        back = true;                /* the guide's start: the main screen under it, the Sentry when it closes */
+    } else if (place == GUI_PLACE_SENTRY) {
         main_screen_start_app(ACTION_APP_SENTRY);
         back = true;
     } else if (place == GUI_PLACE_MAIN) {

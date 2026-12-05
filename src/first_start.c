@@ -1537,7 +1537,13 @@ static bool due(void) {
     return first_start_due(params.callsign.x, param_i_get(cfg_first_start_done), database_unsaved());
 }
 
-/* Not over what the start opened itself (Field Ops at boot, the walkie screen): then at the next start */
+bool first_start_pending(void) {
+    return due();
+}
+
+/* Not over what the start opened itself (Field Ops at boot, an app put back by a restart, the walkie screen): then at
+ * the next start. The Sentry, the home screen, is not opened under it (first_start_pending): up to 2026-12-05 it
+ * was, and the guide never came up by itself on either radio */
 static void start_cb(lv_timer_t *t) {
     if (!due()) {
         return;

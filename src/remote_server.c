@@ -1219,6 +1219,20 @@ static void dark_apply(void *arg) {
     backlight_bench_dark(*(bool *)arg);
 }
 
+/* 'key ESC 1': ESC as a keyboard's comes (key_input.c's keypad indev): LVGL's key to what the MFK is on, then the
+ * cancel event, as LVGL's keypad indev sends them on its press. The radios have no ESC key (VOL's press is ESC in a
+ * window only with speech on, front_keys.c), so the remote's was the only way to the guide's ESC without a keyboard */
+static void esc_apply(void *arg) {
+    (void)arg;
+    lv_obj_t *f = keyboard_group ? lv_group_get_focused(keyboard_group) : NULL;
+
+    if (!f)
+        return;
+    lv_group_send_data(keyboard_group, LV_KEY_ESC);
+    if (lv_obj_is_valid(f) && lv_group_get_focused(keyboard_group) == f)
+        lv_event_send(f, LV_EVENT_CANCEL, NULL);
+}
+
 /* 'batt_fake EXT,BAT,CAP,CHG' or 'batt_fake 0' on the GUI's thread (app_sentry_batt_fake) */
 typedef struct {
     bool  on, chg;
@@ -3724,6 +3738,14 @@ static void handle_text(client_t *c, char *text) {
             return;
         }
         gps_phone_set(lat, lon, acc > 100000 ? 100000 : (int)lround(acc));
+    } else if (!strcmp(a[0], "key") && n >= 3 && !strcasecmp(a[1], "ESC")) {
+        /* a keyboard's ESC (esc_apply): on its press, nothing held */
+        if (!allowed(c, ROLE_OPERATE, true))
+            return;
+        if (atoi(a[2]) != 0) {
+            ctl_injected();
+            scheduler_put(esc_apply, NULL, 0);
+        }
     } else if (!strcmp(a[0], "key") && n >= 3) {
         int  code = key_code(a[1]);
         bool down = atoi(a[2]) != 0;

@@ -565,9 +565,11 @@ int main(void) {
         main_screen_start_app(ACTION_APP_FIELD);
     }
 #ifndef BOARD_GSOC
-    /* The Sentry is the home screen, the X6200's and the X6100's: the radio starts in it (cfg_sentry_home). The
-     * first-start guide waits while it is open (first_start.c start_cb), so it is had from Settings > General there */
-    else if (!walkie_on() && param_i_get(cfg_sentry_home)) {
+    /* The Sentry is the home screen, the X6200's and the X6100's: the radio starts in it (cfg_sentry_home), but for
+     * the first-start guide's start: the guide comes up over the main screen, and the Sentry when it closes
+     * (main_screen_dialog_closed). Up to 2026-12-05 the Sentry was opened first, the guide waited for it, and on a
+     * new card it never came up by itself as the manual says */
+    else if (!walkie_on() && param_i_get(cfg_sentry_home) && !first_start_pending()) {
         main_screen_start_app(ACTION_APP_SENTRY);
     }
 #endif

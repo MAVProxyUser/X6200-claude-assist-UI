@@ -59,7 +59,10 @@ Settings. Button and option names are written as the radio shows them.
 
 A radio with no callsign, at its first start on a new card or after a factory
 reset (Settings > Info), opens the first-start guide a few seconds after the
-start: six steps, then a summary. The radio receives underneath all the
+start: six steps, then a summary. It comes up over the main screen; the
+Sentry, the home screen, opens when the guide closes (until December 2026 the
+Sentry opened first and the guide waited for it, so it never came up by
+itself). The radio receives underneath all the
 while. A radio that has a callsign, for example one updated from an earlier
 version, never opens it by itself. The X6100 and the X6200 show the same guide
 (both screens are 800 by 480).
