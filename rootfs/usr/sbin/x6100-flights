@@ -50,6 +50,9 @@ SERVICES = [
 ]
 RETRY_S = 60            # after an error: the GUI's and the page's next try
 BUSY_S = 900            # a 429 without a Retry-After
+REFUSED_S = 6 * 3600    # a 401/403: the service refuses this client (airplanes.live's free API asks for a plan
+                        # since 2026-12: "Please visit https://airplanes.live/api-plans"), asked again in 6 h
+KEEP_S = 120            # every service waiting its turn: the last answer for the same place served, this young
 DOWN_S = 30             # a service that answered with an error, not asked again before
 
 
@@ -202,10 +205,14 @@ def short(e):
     return msg[:60]
 
 
+class Waiting(RuntimeError):
+    """No service asked: each one waiting its turn (its own spacing, a 429's wait, a refusal's hours)"""
+
+
 def fetch(qlat, qlon, nm, now, state):
-    """(service, its aircraft) from the first service that answers; RuntimeError with the reasons. state: when each
-    may be asked again, updated"""
-    why = []
+    """(service, its aircraft) from the first service that answers; RuntimeError with the reasons (Waiting: none was
+    asked, each waiting its turn). state: when each may be asked again, updated"""
+    why, asked = [], False
     for name, url, gap, _, _ in services():
         wait = state.get(name, 0) - now
         if wait > 2:
@@ -215,6 +222,7 @@ def fetch(qlat, qlon, nm, now, state):
             time.sleep(wait)        # the other one of GUI and web page asked a moment ago
             now += wait
         state[name] = now + gap
+        asked = True
         req = urllib.request.Request(url.format(lat="%.1f" % qlat, lon="%.1f" % qlon, nm=nm),
                                      headers={"User-Agent": AGENT, "Accept": "application/json"})
         try:
@@ -228,6 +236,9 @@ def fetch(qlat, qlon, nm, now, state):
                     after = BUSY_S
                 state[name] = now + max(gap, min(after, 86400))
                 why.append("%s: busy" % name)
+            elif e.code in (401, 403):
+                state[name] = now + max(gap, REFUSED_S)
+                why.append("%s: refused (HTTP %d)" % (name, e.code))
             else:
                 state[name] = now + max(gap, DOWN_S)
                 why.append("%s: HTTP %d" % (name, e.code))
@@ -238,7 +249,7 @@ def fetch(qlat, qlon, nm, now, state):
             why.append("%s: %s" % (name, short(e)))
     if why and all(w.endswith("no internet") for w in why):
         raise RuntimeError("no internet (WiFi?)")
-    raise RuntimeError("; ".join(why) or "no service")
+    raise (RuntimeError if asked else Waiting)("; ".join(why) or "no service")
 
 
 def update(lat, lon, km, out=OUT, now=None):
@@ -249,21 +260,33 @@ def update(lat, lon, km, out=OUT, now=None):
     with open(LOCK, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         cache = read_json(CACHE, {})
-        if (cache.get("at") == [qlat, qlon] and number(cache.get("nm")) and cache["nm"] >= nm and
-                number(cache.get("t")) and 0 <= now - cache["t"] < CACHE_S and isinstance(cache.get("ac"), list)):
+        same = (cache.get("at") == [qlat, qlon] and number(cache.get("nm")) and cache["nm"] >= nm and
+                number(cache.get("t")) and isinstance(cache.get("ac"), list))
+        fetched, nxt = now, None
+        if same and 0 <= now - cache["t"] < CACHE_S:
             src, aircraft = cache.get("src", ""), cache["ac"]
         else:
             state = read_json(STATE, {})
             try:
                 src, aircraft = fetch(qlat, qlon, nm, now, state)
+            except Waiting:
+                # every service waiting its turn (adsb.lol's minute, with airplanes.live refusing: a second open
+                # within the minute, the app's or the page's, was an error): the last answer here, if young enough,
+                # its own time on the bottom line; the next poll when the first service may be asked
+                if not (same and 0 <= now - cache["t"] < KEEP_S):
+                    raise
+                src, aircraft, fetched = cache.get("src", ""), cache["ac"], cache["t"]
+                nxt = max(5, int(math.ceil(min(state.values()) - now)))
             finally:
                 write_json(STATE, state)
-            write_json(CACHE, {"at": [qlat, qlon], "nm": nm, "t": now, "src": src, "ac": aircraft})
+            if nxt is None:
+                write_json(CACHE, {"at": [qlat, qlon], "nm": nm, "t": now, "src": src, "ac": aircraft})
     service = next((s for s in services() if s[0] == src), (src, "", 1, RETRY_S, src))
+    nxt = service[3] if nxt is None else nxt
     ac = place(aircraft, lat, lon, km)
-    write_json(out, {"t": int(now), "time": time.strftime("%H:%M:%S", time.localtime(now)), "src": src,
-                     "credit": service[4], "km": km, "next": service[3], "ac": ac})
-    return len(ac), service[3]
+    write_json(out, {"t": int(now), "time": time.strftime("%H:%M:%S", time.localtime(fetched)), "src": src,
+                     "credit": service[4], "km": km, "next": nxt, "ac": ac})
+    return len(ac), nxt
 
 
 def main():

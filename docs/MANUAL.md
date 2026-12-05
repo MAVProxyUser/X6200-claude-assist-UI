@@ -8955,10 +8955,13 @@ nothing retunes it; ESC closes.
   GPS or phone position older than 10 minutes is not taken. With none of
   the three the app asks for a locator and fetches nothing.
 - The data: [airplanes.live](https://airplanes.live/) first, and
-  [adsb.lol](https://adsb.lol/) when that one does not answer. Both are free
-  for personal, non-commercial use, without a key; adsb.lol's data are under
-  the Open Database Licence (ODbL 1.0). The bottom line always names the
-  source of what is shown, and when it was fetched.
+  [adsb.lol](https://adsb.lol/) when that one does not answer. adsb.lol is
+  free for personal, non-commercial use, without a key, its data under the
+  Open Database Licence (ODbL 1.0). Since December 2026 airplanes.live's
+  free API refuses requests (it asks for a plan): a service that refuses
+  (401 or 403) is not asked again for 6 hours, so in practice the data come
+  from adsb.lol. The bottom line always names the source of what is shown,
+  and when it was fetched.
 - What is sent: your position rounded to 0.1 degree (about 11 km) and the
   range, with the firmware's name and version (`OpenX6X00/0.3.12`); never
   your callsign. The distances and bearings are worked out on the radio
@@ -8969,7 +8972,11 @@ nothing retunes it; ESC closes.
   in the background. airplanes.live allows one request a second, adsb.lol
   answers "too many" with a time to wait, which the radio keeps. The app
   and the web page (below) share an answer for 10 s, so having both open
-  costs no extra requests.
+  costs no extra requests. Opened again before adsb.lol may be asked again
+  (its minute), the app or the page shows the last answer for the same
+  place, up to 2 minutes old, with the time it was fetched on the bottom
+  line, and asks as soon as adsb.lol allows; older, or another place, the
+  bottom line says when the next try is.
 - The web configurator has the same as Operating > Flights: the plot and
   the list in the browser, with Range and a **Centre** box for another
   place by its locator (empty: the radio's position, as above). It asks

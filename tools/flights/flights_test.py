@@ -279,6 +279,50 @@ class Helper(HelperCase):
         self.assertRegex(line, r"^error airplanes\.live: next try in 1[12]\d s; adsb\.lol: next try in [56]\d s$")
         self.assertEqual(len(Stand.seen), 2)
 
+    def test_a_refusal_not_asked_again_for_hours(self):
+        """airplanes.live's free API refusing (403, 'Please visit .../api-plans', 2026-12): adsb.lol answers, and
+        airplanes.live is left alone for 6 h, not asked again every 30 s"""
+        Stand.answers["a"] = (403, b'{"error": "Please visit https://airplanes.live/api-plans"}', {})
+        t = time.time()
+        line, out = self.run_helper(*HOME, 100)
+        self.assertEqual(line, "ok 2 60")
+        self.assertEqual(self.read(out)["src"], "adsb.lol")
+        with open(os.path.join(self.tmp, "x6100-flights-state.json")) as f:
+            state = json.load(f)
+        self.assertAlmostEqual(state["airplanes.live"], t + 6 * 3600, delta=5)
+
+    def test_the_last_answer_while_each_waits_its_turn(self):
+        """airplanes.live refusing, adsb.lol asked 30 s ago: the same place again (the app opened again, or the web
+        page) gets that answer with its own time, the next poll when adsb.lol may be asked; nothing requested. Two
+        minutes old: the error, as before; another place: the error"""
+        Stand.answers["a"] = (403, b"{}", {})
+        self.run_helper(*HOME, 100)
+        cache, state = (os.path.join(self.tmp, f) for f in ("x6100-flights-cache.json", "x6100-flights-state.json"))
+        for path, key in ((cache, "t"), (state, "adsb.lol")):
+            with open(path) as f:
+                d = json.load(f)
+            d[key] -= 30
+            with open(path, "w") as f:
+                json.dump(d, f)
+        with open(cache) as f:
+            then = json.load(f)["t"]
+        line, out = self.run_helper(*HOME, 100)
+        self.assertRegex(line, r"^ok 2 (29|30|31)$")
+        d = self.read(out)
+        self.assertEqual(d["src"], "adsb.lol")
+        self.assertEqual(d["time"], time.strftime("%H:%M:%S", time.localtime(then)), "the answer's own time")
+        self.assertGreaterEqual(d["t"], int(then) + 29, "written now")
+        self.assertEqual([r["svc"] for r in Stand.seen], ["a", "b"], "nothing asked")
+        line, _ = self.run_helper(51.5, 4.4, 100)
+        self.assertRegex(line, r"^error airplanes\.live: next try in \d+ s; adsb\.lol: next try in \d+ s$")
+        with open(cache) as f:
+            d = json.load(f)
+        d["t"] -= 100
+        with open(cache, "w") as f:
+            json.dump(d, f)
+        line, _ = self.run_helper(*HOME, 100)
+        self.assertTrue(line.startswith("error "), "two minutes old: not served")
+
     def test_nothing_around(self):
         Stand.answers["a"] = (200, sample("no_ac.json"), {})
         line, out = self.run_helper(*HOME, 50)
