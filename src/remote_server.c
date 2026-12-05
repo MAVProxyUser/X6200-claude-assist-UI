@@ -72,7 +72,8 @@
  *  "on":0,"head":..,"tune":..,"ant":..,"sched":[..],"keys":[..]}', app_sentry_ghostnet_t; "set gnp 1|0" opens it, only
  *  on F), "tribal?" F's TRIBAL KNOWLEDGE page open ('tribal {"open":1,"page":3,"pages":9,"text":..}'). "birdie?" answers
  *  where Birdie Cal's scan is ('birdie {"scan":1,"band":"40m","hz":7012000,"found":3}'): it tunes the receiver only,
- *  so the dial never shows it; hz 0 when not tuning.
+ *  so the dial never shows it; hz 0 when not tuning. "rds?" what RDS gave on the stick's channel ('rds {"hz":..,
+ *  "pi":"54A8","ps":"NAME","seq":12}': ps "" until whole, seq one more at each news; hz 0 nothing yet).
  *  "type TEXT" gives the text window open (a reference, a QSO line, a callsign) TEXT and its Enter, as a keyboard;
  *  "hkey VM|UP|DOWN|F1|F2|F3 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
  *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it.
@@ -3244,6 +3245,20 @@ static void handle_text(client_t *c, char *text) {
         json_str(name, sizeof(name), band);
         snprintf(out, sizeof(out), "birdie {\"scan\":%d,\"band\":%s,\"hz\":%d,\"found\":%d}", birdie_scanning() ? 1 : 0,
                  name, (int)hz, found);
+        client_text(c, out);
+        return;
+    }
+    if (!strcmp(text, "rds?")) {            /* RDS on the stick's channel (the bench's): reading touches nothing */
+        rtl_rds_t d;
+        char      out[160], ps[40];
+        bool      got;
+
+        if (!allowed(c, ROLE_OPERATE, false))
+            return;
+        got = rtl_spectrum_rds(&d);
+        json_str(ps, sizeof(ps), got ? d.ps : "");
+        snprintf(out, sizeof(out), "rds {\"hz\":%lld,\"pi\":\"%04X\",\"ps\":%s,\"seq\":%u}", got ? (long long)d.hz : 0LL,
+                 got ? d.pi : 0, ps, got ? (unsigned)d.seq : 0u);
         client_text(c, out);
         return;
     }
