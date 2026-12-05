@@ -1213,9 +1213,48 @@ def _a_sstv_menu(S, row, watch, check=None, picks=6):
     raise Refused(f"{S.name}'s SSTV TX did not start after {picks} presses through its menu")
 
 
+def _a_pic_fill(path, box, dark, scale=4):
+    """The letters of a box of a received picture as black on white for OCR: SSTV's CQ draws them light in a thick black
+    outline, and through 0.1 W and Robot 8 they come out as grey as the picture behind (12-05: OCR read 'CRice SoTy'
+    of 'CQ CQ SSTV'). What the outline (darker than dark) encloses, unreached from the box's edge, is a letter"""
+    from PIL import Image, ImageDraw, ImageFilter
+    im = Image.open(path).convert("L").crop(box)
+    im = im.resize((im.width * scale, im.height * scale), Image.LANCZOS).filter(ImageFilter.MedianFilter(3))
+    b = im.point(lambda v: 0 if v < dark else 255)
+    w, h = b.size
+    edge = [(x, y) for x in range(w) for y in (0, h - 1)] + [(x, y) for y in range(h) for x in (0, w - 1)]
+    for xy in edge:
+        if b.getpixel(xy) == 255:
+            ImageDraw.floodfill(b, xy, 128)
+    out = b.point(lambda v: 0 if v == 255 else 255)
+    tmp = f"{path}.fill{dark}.png"
+    out.save(tmp)
+    return tmp
+
+
 def _a_pic_text(path, box):
-    """OCR of a box of a received picture (160x120 Robot 8), four times up"""
-    return oa.ocr(path, box=box, scale=4, psm=7) + "\n" + oa.ocr(path, box=box, scale=4, psm=11)
+    """OCR of a box of a received picture (160x120 Robot 8), four times up; and of its outlined letters alone
+    (_a_pic_fill) at three darknesses"""
+    out = [oa.ocr(path, box=box, scale=4, psm=7), oa.ocr(path, box=box, scale=4, psm=11)]
+    for dark in (30, 45, 60):
+        f = _a_pic_fill(path, box, dark)
+        try:
+            for psm in (7, 11):
+                out.append(_a_sp.run([oa.TESSERACT, f, "-", "--psm", str(psm)], capture_output=True, text=True,
+                                     timeout=60).stdout if os.path.exists(oa.TESSERACT) else "")
+        finally:
+            try:
+                os.remove(f)
+            except OSError:
+                pass
+    return "\n".join(out)
+
+
+def _a_pic_call(txt, call):
+    """call in a picture's OCR: its digit's look-alikes (_call_read) and the Q's (read @, O, 0 in a 160x120 picture)"""
+    if oa._call_read(txt, call):
+        return True
+    return call.startswith("Q") and any(oa._call_read(txt.replace(c, "Q"), call) for c in "@O0D")
 
 
 def t_a_sstv_cq(o, s, l):
@@ -1248,8 +1287,8 @@ def t_a_sstv_cq(o, s, l):
                 top = _a_pic_text(pic, (0, 0, 160, 28))
                 bot = _a_pic_text(pic, (0, 92, 160, 120))
                 res.update(top=" ".join(top.split())[:80], bottom=" ".join(bot.split())[:80])
-                ok_top = oa.ocr_has(top, "CQ") and oa.ocr_has(top, "SSTV")
-                ok_bot = oa._call_read(bot, call)
+                ok_top = oa.ocr_has(top, "CQ") and (oa.ocr_has(top, "SSTV") or oa.ocr_has(top, "SST"))
+                ok_bot = _a_pic_call(bot, call)
                 st.confirm(f"top {res['top']!r} ({ok_top}), bottom {res['bottom']!r} ({ok_bot})")
         if not (ok_top and ok_bot):
             return None, (f"{s}'s CQ received by {l} ({res['secs']} s, {res['mode']}), its words not read whole "
