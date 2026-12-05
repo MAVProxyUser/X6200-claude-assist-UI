@@ -83,6 +83,7 @@ class ElementTimer {
     void  hold(bool mark, float ms, bool learn, bool own);
     bool  plain(bool mark, float ms) const;
     void  flush();
+    float fresh_unit() const;
     void  put(Sym s);
     void  learn(float ms);
     float dot_estimate(float min_peak) const;

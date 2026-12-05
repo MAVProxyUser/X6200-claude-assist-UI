@@ -27,6 +27,10 @@ void lcd_panel_set_strip(lv_obj_t *spectrum);
 /* Any thread: CW decoder text, shown in the strip's lower half (Amber Trey) */
 void lcd_panel_cw_text(const char *text);
 
+/* Any thread, for the remote's cfg? cw_tune_view: the CWT bars' area on the screen as last drawn, the lit bar (9..19,
+ * -1 none) and the lit segments' colour. False before the bar graph was first drawn */
+bool lcd_panel_cwt_view(lv_area_t *a, int *lit, lv_color_t *c);
+
 /* spectrum_view.c: the auto levels lifted for the short strip (the floor a quarter up, not on its edge) */
 void lcd_panel_levels(float *min, float *max);
 

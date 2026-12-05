@@ -140,6 +140,7 @@ static void on_rit_change(Subject *subj, void *user_data);
 static void on_split_change(Subject *subj, void *user_data);
 static void on_pwr_change(Subject *subj, void *user_data);
 static void on_train_hold_change(Subject *subj, void *user_data);
+static bool is_cw_mode(int32_t mode);
 static void on_band_hold_change(Subject *subj, void *user_data);
 static void band_settle_cb(void *arg);
 static void band_hold_set(bool hold);
@@ -1409,11 +1410,34 @@ static atomic_bool modem_on;    /* read on other threads (Winlink's on_air) whil
 static bool modem_moved;        /* the VFO in use on the TX frequency for the modem: back when it lets go. key_mux */
 static pthread_mutex_t key_mux = PTHREAD_MUTEX_INITIALIZER;     /* PTT from CAT's thread and the GUI's, the modem */
 
+/* KEY Train holds the base at 0 W (on_train_hold_change), and the bases' 0 W is not silent (bench, 2026-12-05): the
+ * X6200's PTT in split with the other VFO in CW went out in the VFO in use's AM 28 dB under 0.1 W, and the X6100's
+ * factory base leaks its carrier whenever it is in TX, at any power. Under the hold a PTT has nothing to send (the
+ * PTT key in CW keys the sidetone after it, ptt_key), so the GUI's is refused: said, at most every 5 s; the CW
+ * Trainer's quietly, as outside the bands. What the base keys by itself (the hand mic) stays held at 0 W */
+static bool train_ptt_refused(void) {
+    static uint64_t said;
+    bool            a     = param_i_get(cfg_band_current_vfo) == RADIO_VFO_A;
+    int32_t         mode  = param_i_get(a ? cfg_band_vfoa_mode : cfg_band_vfob_mode);
+    int32_t         other = param_i_get(a ? cfg_band_vfob_mode : cfg_band_vfoa_mode);
+
+    if (!param_i_get(cfg_key_train) || !(is_cw_mode(mode) || (param_i_get(cfg_band_split) && is_cw_mode(other)))) {
+        return false;
+    }
+    if (!cw_trainer_on() && get_time() - said > 5000) {
+        said = get_time();
+        msg_schedule_text_fmt("KEY Train: sidetone only, no PTT");
+    }
+    LV_LOG_USER("Radio PTT refused: KEY Train in CW (mode %i, split %i, other %i)", (int)mode,
+                (int)param_i_get(cfg_band_split), (int)other);
+    return true;
+}
+
 /* The X6200's base keys the VFO in use whatever split says, on Xiegu's firmware too (#201: PTT over CAT measured on VFO
  * A with the screen on B). So on the TX frequency for the key, as the modem goes (radio_set_modem), with the mode of
  * the VFO in use. The hand mic, VOX and the KEY jack the base keys by itself: those stay on the dial */
 bool radio_set_ptt(bool tx) {
-    if (tx && tx_refused(TX_BY_PTT)) {
+    if (tx && (tx_refused(TX_BY_PTT) || train_ptt_refused())) {
         return false;
     }
     if (tx) {

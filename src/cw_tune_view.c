@@ -12,6 +12,7 @@
 #include "cw_tune_view.h"
 
 #include "cw_strip_fit.h"
+#include "lcd_panel.h"
 #include "gui_styles.h"
 #include "theme.h"
 #include "params/params.h"
@@ -19,6 +20,7 @@
 #include "scheduler.h"
 
 #include <math.h>
+#include <stdio.h>
 #include <time.h>
 
 #define BARS        CW_STRIP_BARS
@@ -46,6 +48,10 @@ static lv_color_t           lit_color;
 static volatile uint8_t     lit_level;          /* 255 just lit .. 0 faded out */
 static volatile int         last_hz;
 static volatile int64_t     last_ms = -10000;
+
+/* Where the bars were last drawn and whether they show (LVGL thread), for cw_tune_view_text on the remote's */
+static volatile lv_coord_t  view_x1, view_y1, view_x2, view_y2;
+static volatile bool        view_shown;
 
 static int64_t now_ms(void) {
     struct timespec ts;
@@ -177,6 +183,10 @@ static void draw_cb(lv_event_t *e) {
         lit.bg_opa = rest.bg_opa + lit_level * (LV_OPA_COVER - rest.bg_opa) / 255;
     }
 
+    view_x1 = box->coords.x1;
+    view_y1 = box->coords.y1;
+    view_x2 = box->coords.x2;
+    view_y2 = box->coords.y2;
     for (int i = 0; i < BARS; i++) {
         lv_coord_t h = (box_h - 3) * 2 / (LV_ABS(i - BARS / 2) + 2);
 
@@ -192,10 +202,32 @@ static void draw_cb(lv_event_t *e) {
 static void show_cb(Subject *subj, void *user_data) {
     radio_mode_t mode = cparam_i_get(cfg_cur_mode);
 
-    if (param_i_get(cfg_cw_tune) && (mode == radio_mode_cw || mode == radio_mode_cwr) && !theme_amber)
+    view_shown = param_i_get(cfg_cw_tune) && (mode == radio_mode_cw || mode == radio_mode_cwr) && !theme_amber;
+    if (view_shown)
         lv_obj_clear_flag(box, LV_OBJ_FLAG_HIDDEN);
     else
         lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
+}
+
+void cw_tune_view_text(char *out, size_t n) {
+    lv_area_t  a = {view_x1, view_y1, view_x2, view_y2};
+    lv_color_t c = lit_color;
+    int        hz, lit = cw_tune_recent(&hz) ? lit_bar : -1;
+    int        level = lit >= 0 ? lit_level : 0;
+    const char *place = in_strip ? "strip" : "spectrum";
+
+    if (theme_amber) {
+        place = "amber";
+        if (!lcd_panel_cwt_view(&a, &lit, &c)) {
+            place = "hidden";
+        }
+        level = lit >= 0 ? 255 : 0;     /* its segments are lit or not, no fade */
+    } else if (!view_shown) {
+        place = "hidden";
+    }
+    lv_color32_t c32 = {.full = lv_color_to32(c)};
+    snprintf(out, n, "%s %d %d %d %d %d #%02X%02X%02X %d", place, (int)a.x1, (int)a.y1, (int)lv_area_get_width(&a),
+             (int)lv_area_get_height(&a), lit, c32.ch.red, c32.ch.green, c32.ch.blue, level);
 }
 
 void cw_tune_init(lv_obj_t *parent) {

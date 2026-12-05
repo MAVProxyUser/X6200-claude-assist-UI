@@ -124,5 +124,15 @@ case $out in
     *"text: 'TEST TEST "*) echo "ok   dahs through the AGC's deeper dip: $out" ;;
     *) echo "FAIL dahs through the AGC's deeper dip: $out"; bad=$((bad + 1)) ;;
 esac
+# A slower station after a fast speed (2026-12-05, orch cwp-dec-snr and cwp-key-train): the X6200's audio, AGC slow,
+# of the X6100's "TEST TEST" at 20 WPM (dits 78 ms, character gaps 160), the decoder at 45 WPM before it. Its character
+# gaps are over 45 WPM's word boundary: the hold was flushed at the first, its T alone too few to time, and the radio
+# printed "T T TTT T T TTT T". Held until they can be timed (ElementTimer::fresh_unit): both words
+n=$((n + 1))
+out=$(S16=1 ./cw_replay 300 1100 5 45 < x6100_slower_on_x6200.s16 2> /dev/null)
+case $out in
+    *"text: 'TEST TEST "*) echo "ok   a slower station after 45 WPM: $out" ;;
+    *) echo "FAIL a slower station after 45 WPM: $out"; bad=$((bad + 1)) ;;
+esac
 echo "cw_replay: $n checks, $bad failed"
 [ $bad -eq 0 ]

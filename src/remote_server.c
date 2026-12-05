@@ -147,7 +147,7 @@
 #include "beacons.h"
 #include "digi_qso.h"
 #include "dialog_cw_trainer.h"
-#include "cw_tune_view.h"     /* cfg? cw_tune_hz */
+#include "cw_tune_view.h"     /* cfg? cw_tune_hz, cw_tune_view */
 #include "rtl_spectrum.h"     /* cfg? rtl_over */
 #include "text_panel.h"
 #include "cluster/client.h"
@@ -1994,6 +1994,12 @@ static bool cfg_value(const char *name, char *out, size_t n) {
     }
     if (!strcmp(name, "cwt_heard")) {           /* read only: what the trainer heard of the answer ('*': not a character) */
         snprintf(out, n, "%s", dialog_cw_trainer_heard());
+        return true;
+    }
+    if (!strcmp(name, "cw_tune_view")) {        /* read only: where the tuning bars are drawn and the lit one's colour
+                                                 * (cw_tune_view_text): the bench reads the colour from here, not from
+                                                 * pixels the spectrum's own trace changes too */
+        cw_tune_view_text(out, n);
         return true;
     }
     if (!strcmp(name, "cw_tune_hz")) {          /* read only: the CW tuning bars' offset in Hz (cw_tune_set_freq's: in

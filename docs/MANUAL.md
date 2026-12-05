@@ -7182,7 +7182,15 @@ Train is for practice: the key, the paddle, the CW messages and the
   (issue #127). With Auto-L and Auto-R its keyer already sent nothing.
 - The screen shows ON AIR at 0.0 W while the key is down, and the first
   time the key goes down it says "KEY Train: sidetone only, 0 W" (not in
-  the CW Trainer).
+  the CW Trainer). The X6100's base is not keyed at all for the radio's
+  own CW (the messages, TCI's CW): it only sounds the sidetone.
+- PTT from the radio software (the PTT key, CAT, TCI, the remote) does
+  not transmit while Train holds: "KEY Train: sidetone only,
+  no PTT". The bases' 0 W is not silent: measured on the bench cable, the
+  X6200's PTT in split with the other VFO in CW still put out a carrier
+  28 dB under 0.1 W, and the X6100 leaks its carrier whenever it is in TX.
+  In CW the PTT key still sounds the sidetone, as the key does. The hand
+  mic's own PTT the base keys by itself: that one stays at 0 W.
 - A TUNE for an external tuner keeps its own power, and out of CW and CW-R
   (voice, the apps) the power is not held. To transmit CW, turn Train off.
 - Outside the amateur bands only the CW Trainer keeps sounding; Train with
@@ -7240,7 +7248,12 @@ every new mode cleared it, CW to CW-R and back excepted).
   printed (a few tenths of a second later than the rest); elements plain at
   the speed it had go out at once. Up to v0.3.12.49 the decoder learned the
   new speed only after eight elements, and the X6200's 15 WPM "VVV TEST"
-  came out "EEETVV TEST" or "EUVV TEST" on the X6100 after a quiet.
+  came out "EEETVV TEST" or "EUVV TEST" on the X6100 after a quiet. A much
+  slower station is held the same way until its speed shows, through its
+  letter gaps too (at the fast speed they look like word gaps). Up to
+  v0.3.12.49 a decoder left at some 45 WPM read the X6100's 20 WPM
+  "TEST TEST" as "T T TTT T T TTT T": the hold ended at the first letter
+  gap, with too little in it to time.
 - A strong station through the receiver's AGC keeps its dits: the AGC lets
   an element's first few milliseconds out louder than the rest and then
   dips, and the decoder now ends a mark in its first 40 ms only once it has
@@ -11333,7 +11346,7 @@ focus whose `text` is every tile's). `cfg font N` and `cfg theme_name NAME` set 
 DX call), `radio_caps` (what the base can do, a number), `a_tx_rows` (the rows A's history has drawn on the air),
 `cwt_target` and `cwt_state` (the CW Trainer's group or call, and where its round is: `closed`, `due`, `ready`,
 `playing`, `listen`, `result`), `cwt_hint` and `cwt_heard` (its hint line as shown, and what it heard of the
-answer, `*` for a sign that is no character), `cw_tune_hz` (the CW tuning bars' offset in Hz as they show it, positive with the bars to the left: in CW the dial above the station; empty when no bar was lit in the last second), `rtl_over` (the SDR channel listened to, dB over the noise of the stick's picture as the squelch takes it; empty when none) and `beacons_heard_20m` (each band's: the NCDXF beacons heard, `beacon:snr:slot`). `buttons?` answers `buttons ...`:
+answer, `*` for a sign that is no character), `cw_tune_hz` (the CW tuning bars' offset in Hz as they show it, positive with the bars to the left: in CW the dial above the station; empty when no bar was lit in the last second), `cw_tune_view` (where the tuning bars are drawn and the lit one: `PLACE X Y W H LIT #RRGGBB LEVEL`, PLACE `spectrum`, `strip`, `amber` for Amber Trey's CWT bars or `hidden`, the box on the screen, the lit bar or -1, its colour and how lit it still is, 255 to 0), `rtl_over` (the SDR channel listened to, dB over the noise of the stick's picture as the squelch takes it; empty when none) and `beacons_heard_20m` (each band's: the NCDXF beacons heard, `beacon:snr:slot`). `buttons?` answers `buttons ...`:
 the main screen's pages as the radio made them, split by `|`, each its page button then its buttons' names split by
 `; `, a greyed one (its base lacks the setting) marked `~` (`(MFK 2:4); AGC; Comp; ~IF shift; VOX` on an X6200). A
 setting the radio's base lacks is refused: `cfg comp`, `cfg cessb_on`, `cfg cw_peak_on`, `cfg agc_knee`... answer

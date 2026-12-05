@@ -363,6 +363,10 @@ static int s_bars(float db) {
     return LV_CLAMP(0, n, BARS);
 }
 
+/* The CWT bars' place on the screen as last drawn (bar_graph, LVGL thread), the lit one (-1 none): lcd_panel_cwt_view */
+static volatile lv_coord_t cwt_x1, cwt_y1, cwt_x2, cwt_y2;
+static volatile int8_t     cwt_lit = -1;
+
 static void bar_graph(const lcd_state_t *st) {
     static const struct { int bar; const char *s; } top[] = {
         {0, "S1"}, {2, "3"}, {4, "5"}, {6, "7"}, {8, "9"}, {12, "+20"}, {15, "40"}, {19, "60"}};
@@ -384,8 +388,16 @@ static void bar_graph(const lcd_state_t *st) {
             lit = st->cwt_on && (i == tune || (LV_ABS(st->cwt_hz) <= 10 && LV_ABS(i - CWT_MID) <= 1));
         else
             lit = i < (cwt ? LV_MIN(st->bars, 9) : st->bars);
+        if (i == 9) {
+            cwt_x1 = ox + UX(BAR_X(9));
+            cwt_y1 = oy + UY(108);
+        } else if (i == BARS - 1) {
+            cwt_x2 = ox + UX(BAR_X(i) + 11);
+            cwt_y2 = oy + UY(137);
+        }
         rect(BAR_X(i), 108, BAR_X(i) + 11, 137, lit);
     }
+    cwt_lit = cwt && st->cwt_on ? tune : -1;
     /* the TX scales: SWR and CMP under the first 7 bars, RF (the X6100's 0..10 W) and ALC under the last 11 */
     line(51, 150, BAR_X(6) + 11, 150, 2, true);
     line(BAR_X(9), 150, BAR_X(19) + 11, 150, 2, true);
@@ -665,6 +677,19 @@ void lcd_panel_set_strip(lv_obj_t *spectrum) {
 /* Any thread: the CW decoder's text, kept to the last line's worth. A cell is one byte: a letter of two in UTF-8
  * (the decoder's Å Ä Ö Ü É Ñ, U+00C0..U+00FF after 0xC3) goes in as its letter without the accent, as a
  * fourteen-segment display can draw it; so the line is ASCII and its oldest cut anywhere */
+bool lcd_panel_cwt_view(lv_area_t *a, int *lit, lv_color_t *c) {
+    if (cwt_x2 <= cwt_x1) {
+        return false;
+    }
+    a->x1 = cwt_x1;
+    a->y1 = cwt_y1;
+    a->x2 = cwt_x2;
+    a->y2 = cwt_y2;
+    *lit = cwt_lit;
+    *c   = ink(true);
+    return true;
+}
+
 void lcd_panel_cw_text(const char *text) {
     static const char plain[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPSaaaaaaaceeeeiiiidnooooo/ouuuuypy";
 

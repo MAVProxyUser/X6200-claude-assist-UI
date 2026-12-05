@@ -75,6 +75,10 @@ constexpr float FRESH_GAP_SPREAD = 2.0f;   /* and their element gaps, each withi
  * before the word boundary) */
 constexpr float END_K      = 5.0f;
 constexpr float END_MIN_MS = 200.0f;
+/* ... and while a fresh text's held elements cannot be timed yet, at least this: at 45 WPM the end came 227 ms into a
+ * gap, inside a 12 WPM station's character gap (300 ms), and each of its characters was a text of its own, too short
+ * to time (hold) */
+constexpr float END_FRESH_MS = 600.0f;
 
 } // namespace
 
@@ -293,7 +297,11 @@ void ElementTimer::put(Sym s) {
  * 15 WPM 'VVV TEST' reaches the X6100 with 64 ms dots and 104 ms element gaps: from a decoder at 20 WPM (a character
  * gap from 102 ms) its first V came out 'EEET', and the bench's recordings of the X6200's CW on the X6100 began
  * 'EEETVV', 'EUVV', 'UVV' (cw-text, 2026-11-25); the CW Trainer's answers after a quiet the same. Held, they are timed
- * together (flush) once FRESH_MAX are in, a gap reaches the word boundary, or the text ends
+ * together (flush) once FRESH_MAX are in, a gap reaches the word boundary and they can be timed (fresh_unit), or the
+ * text ends. A station slower than the speed held has its character gaps over that speed's word boundary: flushed at
+ * the first of them, its first character alone was held, too few to time, and the text went on at the old speed. The
+ * X6200's decoder at some 45 WPM read the X6100's 20 WPM 'TEST TEST' (dits 78 ms, character gaps 160) as
+ * 'T T TTT T T TTT T' (orch cwp-dec-snr, cwp-key-train, 2026-12-05)
  */
 bool ElementTimer::plain(bool mark, float ms) const {
     if (mark)   /* a mark of more than PLAIN_MARK_MAX dah boundaries (5 dots) is no element at the speed held */
@@ -321,7 +329,7 @@ void ElementTimer::hold(bool mark, float ms, bool learn_it, bool own) {
         return;
     }
     buf_[buf_n_++] = {mark, ms, learn_it, own};
-    if (buf_n_ >= FRESH_MAX || (!mark && ms >= word_from_))
+    if (buf_n_ >= FRESH_MAX || (!mark && ms >= word_from_ && fresh_unit() > 0.0f))
         flush();
 }
 
@@ -347,11 +355,8 @@ float median(float *v, int n) {
 
 } // namespace
 
-void ElementTimer::flush() {
-    if (!fresh_)
-        return;
-    fresh_ = false;
-
+/* The held elements' unit (the dot, ms), or -1 while they cannot be timed */
+float ElementTimer::fresh_unit() const {
     std::array<float, FRESH_MAX> marks{}, gaps{};
     int nm = 0, ng = 0, learnable = 0;
 
@@ -363,7 +368,7 @@ void ElementTimer::flush() {
         learnable++;        /* a station's, learned or not (a rewind gives the first ones again: unlearned) */
         if (r.mark)
             marks[nm++] = r.ms;
-        else if (r.ms < word_from_)
+        else        /* a character or word gap held too (a slower station's): the cut below leaves it out */
             gaps[ng++] = r.ms;
     }
     float unit = -1.0f;
@@ -394,6 +399,15 @@ void ElementTimer::flush() {
             }
         }
     }
+    return unit;
+}
+
+void ElementTimer::flush() {
+    if (!fresh_)
+        return;
+    fresh_ = false;
+
+    float unit = fresh_unit();
     if (unit > 0.0f) {
         unit = std::clamp(unit, DOT_MIN_MS, dot_max_);
         if (std::fabs(unit - dot_ms_) > NEW_SPEED * dot_ms_) {
@@ -468,7 +482,9 @@ Sym ElementTimer::step(int dir, float back_ms, bool strong) {
     if (held_ && run_ms_ >= word_from_) {
         held_ = false;
         if (held_strong_ && held_ms_ >= LONE_MIN * dot_ms_) {
-            if (fresh_ && buf_n_ > 0)
+            /* a fresh text's: held with what follows when the speed held cannot tell it (hold), as the first T of a
+             * slower station's 'TEST' with its character gap over the word boundary (2026-12-05) */
+            if (fresh_)
                 hold(true, held_ms_, false, held_own_);   /* after what is held, in order */
             else
                 put(close(true, held_ms_, false));
@@ -477,7 +493,8 @@ Sym ElementTimer::step(int dir, float back_ms, bool strong) {
 
     /* No mark after a long gap: end of the text, sent once so the last
      * character comes out */
-    if (!down_ && !ended_ && run_ms_ >= std::max({END_K * char_from_, END_MIN_MS, word_from_})) {
+    if (!down_ && !ended_ && run_ms_ >= std::max({END_K * char_from_, END_MIN_MS, word_from_}) &&
+        (run_ms_ >= END_FRESH_MS || !fresh_ || buf_n_ == 0 || fresh_unit() > 0.0f)) {
         ended_  = true;
         run_ms_ = 0.0f;
         flush();

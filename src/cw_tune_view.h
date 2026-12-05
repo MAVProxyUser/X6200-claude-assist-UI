@@ -10,6 +10,7 @@
 
 #include <lvgl/lvgl.h>
 #include <stdbool.h>
+#include <stddef.h>
 
 /* The bars on the main screen, shown in CW and CW-R with the tune setting on */
 void cw_tune_init(lv_obj_t *parent);
@@ -32,3 +33,8 @@ void cw_tune_set_strip(const lv_area_t *a, lv_coord_t bar_w, lv_coord_t gap);
 /* Any thread: the last offset (Hz, as cw_tune_set_freq() had it) when it came in the
  * last second, for the remote clients */
 bool cw_tune_recent(int *hz);
+
+/* Any thread, for the remote's cfg? cw_tune_view: "PLACE X Y W H LIT #RRGGBB LEVEL": where the bars are drawn
+ * (spectrum, strip, amber: Amber Trey's CWT bars in its display, hidden), their box on the screen as last drawn, the
+ * lit bar (-1 none in the last second), its colour as lit and how lit it is now (255 just lit .. 0 faded) */
+void cw_tune_view_text(char *out, size_t n);
