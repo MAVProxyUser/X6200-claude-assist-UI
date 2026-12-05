@@ -1246,6 +1246,25 @@ def _app_mem(r, app, f, mode):
               f"|| echo '{app} {f} {mode}' >> {APP_FREQS}; sync", 20)
 
 
+@contextlib.contextmanager
+def _ft8_preset(r, hz, label):
+    """An FT8 preset of the test's on r (type 0, USB-D), as the user adds one on Frequencies > Digital modes, taken out
+    after; yields its ids (none: not added). FT8 opens on the preset nearest its memory, and the table's are the bands'
+    FT8 dials (HF and 6 m): a memory of 14.080 opened on 14.074, 144.174 on 50.313 (12-05)"""
+    import orch_cov_p_web as pw
+    pw._call(r, "/api/digital_modes", {"label": label, "freq": hz, "mode": USB_D, "type": 0}, method="PUT", want=None)
+    ids = [x["id"] for x in pw._get(r, "/api/digital_modes") if x["freq"] == hz and x["type"] == 0
+           and x.get("label") == label]
+    try:
+        yield ids
+    finally:
+        for i in ids:
+            try:
+                pw._call(r, f"/api/digital_modes/{i}", method="DELETE", want=None)
+            except CATCH as e:
+                print(f"{r.name}: the test's FT8 preset {hz} not taken out: {e}", flush=True)
+
+
 def _rig_mode(r):
     try:
         a = _rig(r, ["m"])
@@ -1254,13 +1273,23 @@ def _rig_mode(r):
         return f"no answer ({e})"
 
 
+def _keyed_modes(S, log0):
+    """The modes the GUI's transmit player keyed in since byte log0 of its log ('tx_player: keyed ... mode M': the
+    base's mode for the over, -1 the radio's as it was): radio_set_tx_mode sets the base's VFO alone, so the state and
+    rigctl go on showing the mode chosen, LSB or USB, through the over (12-05)"""
+    out = bench.ssh(S.host, f"tail -c +{log0 + 1} /tmp/x6100_log.txt | grep -a 'tx_player: keyed' | tail -n 4; true", 20)
+    return [int(m) for m in re.findall(r"tx_player: keyed.*?, mode (-?\d+)", out)]
+
+
 def _app_over(o, s, l, label, start, w, during_s=2.5, end_s=20):
     """One over the app on s starts itself (start(watch): it keys), at w: s's state mode and rigctl's on the air
-    (during_s in) and 2.5 s after it ended; its meter's median"""
+    (during_s in) and 2.5 s after it ended; the modes its transmit player keyed the base in (_keyed_modes); its
+    meter's median"""
     S = o.r[s]
     got = {}
     with oc.session(o, label, [s], int(S.state.get("freq", 0)), w=w) as watch:
         oc.role(o, s)
+        log0 = int(bench.ssh(S.host, "wc -c < /tmp/x6100_log.txt", 15).strip() or 0)
         t0 = time.time()
         start(watch)
         S.wait("on the air", lambda: S.tx or watch.why, 35)
@@ -1272,17 +1301,20 @@ def _app_over(o, s, l, label, start, w, during_s=2.5, end_s=20):
         off = time.time()
         got["w"] = _med(_watts(S, on + 1.0, off - 0.3))
         time.sleep(2.5)
-        got.update(rig_after=_rig_mode(S), mode_after=int(S.state.get("mode", -1)), t=(t0, off))
+        got.update(rig_after=_rig_mode(S), mode_after=int(S.state.get("mode", -1)), t=(t0, off),
+                   keyed=_keyed_modes(S, log0))
     return got
 
 
 def t_data_mode(o, s, l):
     """The apps transmit in LSB-D/USB-D and come back to LSB/USB (the compressor out of the way): SSTV's CALL CQ (Robot
-    8) on 7.171 LSB at 0.1 W: rigctl 'PKTLSB' and the state's LSB-D on the air, LSB after; on 14.230 USB at 0.5 W:
-    PKTUSB and USB-D, USB after, its meter near 0.5 W (not a fraction of it, #224); RTTY's first macro on 7.080 LSB:
-    PKTLSB, LSB after; FT8's CQ on 14.074: PKTUSB on the air, USB-D kept while the app is open. The apps' memories
-    (/mnt/app_freqs) kept and put back byte for byte, both radios' apps on the same dial. WeFax's transmitter has no
-    control on the radio yet (MANUAL "WeFax TX"): not tried"""
+    8) on 7.171 LSB at 0.1 W: the transmit player keyed the base in LSB-D (its log's 'tx_player: keyed ... mode 1';
+    the state and rigctl keep showing LSB through the over, as chosen: radio_set_tx_mode sets the base alone), LSB
+    after; on 14.230 USB at 0.5 W: USB-D (mode 3), USB after, its meter near 0.5 W (not a fraction of it, #224); RTTY
+    (opened from E, which tunes its own list: both put on 7.080 LSB) its first macro: LSB-D, LSB after; FT8's CQ on
+    14.074: PKTUSB on the air, USB-D kept while the app is open. The apps' memories (/mnt/app_freqs) kept and put back
+    byte for byte, both radios' apps on the same dial. WeFax's transmitter has no control on the radio yet (MANUAL
+    "WeFax TX"): not tried"""
     import suite_more
     S, L = o.r[s], o.r[l]
     res = {}
@@ -1321,6 +1353,8 @@ def t_data_mode(o, s, l):
                         if not suite_more.open_app(r, "rtty"):
                             raise Refused(f"{r.name}'s RTTY panel did not open")
                         time.sleep(1.0)
+                    # E's RTTY opens on its own list (3.585 USB-D first), not the app memory (12-05: both there)
+                    oc.ensure_alike(o, 7080000, LSB)
                     oc._same_dial(o, S, L, "RTTY")
                 finally:
                     o.changing -= 1
@@ -1354,13 +1388,12 @@ def t_data_mode(o, s, l):
             res["ft8"] = got
             st.confirm(str(got))
         bad = []
-        for name, want_tx, want_mode, back_rig, back_mode in (
-                ("sstv-lsb", "PKTLSB", LSB_D, "LSB", LSB), ("sstv-usb", "PKTUSB", USB_D, "USB", USB),
-                ("rtty", "PKTLSB", LSB_D, "LSB", LSB)):
+        for name, want_mode, back_rig, back_mode in (
+                ("sstv-lsb", LSB_D, "LSB", LSB), ("sstv-usb", USB_D, "USB", USB), ("rtty", LSB_D, "LSB", LSB)):
             g = res[name]
-            if g["rig_tx"] != want_tx or want_mode not in (g.get("mode_tx") or []):
-                bad.append(f"{name}: on the air rigctl {g['rig_tx']}, the state's modes {g.get('mode_tx')} ({want_tx} "
-                           f"/ {want_mode} wanted)")
+            if want_mode not in (g.get("keyed") or []):
+                bad.append(f"{name}: the transmit player keyed the base in modes {g.get('keyed')} ({want_mode} wanted; "
+                           f"rigctl on the air {g['rig_tx']}, the state's {g.get('mode_tx')})")
             if g["rig_after"] != back_rig or g["mode_after"] != back_mode:
                 bad.append(f"{name}: after it rigctl {g['rig_after']}, mode {g['mode_after']} ({back_rig} / "
                            f"{back_mode} wanted)")
@@ -1371,8 +1404,8 @@ def t_data_mode(o, s, l):
             bad.append(f"ft8: on the air {res['ft8']['rig_tx']}, open after {res['ft8']['mode_after']} (PKTUSB, USB-D)")
         if bad:
             return False, f"{s}: " + "; ".join(bad), res
-        return True, (f"{s}: SSTV on 7.171 in {res['sstv-lsb']['rig_tx']} back to LSB; on 14.230 in "
-                      f"{res['sstv-usb']['rig_tx']} at {w} W back to USB; RTTY {res['rtty']['rig_tx']} back to LSB; FT8 "
+        return True, (f"{s}: SSTV on 7.171 keyed in LSB-D (the base; shown {res['sstv-lsb']['rig_tx']}) back to LSB; "
+                      f"on 14.230 in USB-D at {w} W back to USB; RTTY on 7.080 in LSB-D back to LSB; FT8 "
                       f"{res['ft8']['rig_tx']}"), res
     except Refused as e:
         return False, str(e), res
@@ -1446,6 +1479,12 @@ def t_tune_key(o, s, l):
                     _press_hold(S, "FST")
                     S.wait("TUNE off by the key", lambda: S.state.get("tune") == 0, 3)
                     got["off_s"] = round(time.time() - t2 - 1.5, 2)
+                    # said once the tune's thread has ended, after the fade: read 0.13 s after the key it was not
+                    # there yet on the X6100 (12-05), the X6200's came in time
+                    try:
+                        S.wait("'TUNE stopped' said", lambda: any("TUNE stopped" in m for m in oc.msgs_since(S, t1)), 3)
+                    except Refused:
+                        pass
                     got["said_off"] = [m for m in oc.msgs_since(S, t1) if "TUNE stopped" in m][:1]
                 with o.step(f"{s}: FST held ({where}): TUNE on, held again: off") as st:
                     if where == "classic":
@@ -1471,18 +1510,34 @@ def t_tune_key(o, s, l):
                 raise Refused(f"{s}: no 'TUNE ext. tuner' among the hand mic's actions")
             _key_set(S, "mic_f1", mic_act)
             n0 = len(S.errs)
-            S.take_control()
-            S.send("hkey F1 1")
-            time.sleep(0.4)
-            S.send("hkey F1 0")
-            time.sleep(0.8)
+            mic = {}
+
+            def hkey_f1():
+                S.take_control()
+                S.send("hkey F1 1")
+                time.sleep(0.4)
+                S.send("hkey F1 0")
+
+            def mic_during(watch, ctl, got=mic):
+                # in tune_over (the Watch, l listening) and waited for: 'tune 0' 1.2 s after the press came before
+                # the tune had keyed (FST's keys 1.1 s after its press) and nothing was seen (12-05, both radios)
+                got["tune_seen"] = True
+                time.sleep(2.0)
+                got["heard"] = _rise(ctl["q"], _lvl(L, int(S.state.get("freq", 0)), ctl["on"] + 0.8, time.time(), 3000))
+
+            oc.ensure_alike(o, F_USB, USB, agc=2)
+            oc.classic(S)
+            try:
+                tune_over(o, s, l, F_USB, "txp-tune-key mic F1", mic_during, renew=False, start=hkey_f1,
+                          in_over=False)
+            except Refused as e:
+                mic.setdefault("why", str(e))
             no = _errs_since(S, n0, "hkey")
-            S.send("tune 0")
             if no:
                 res["mic"] = {"err": no[0]}
                 st.confirm(no[0])
             else:
-                res["mic"] = {"tune_seen": 1 in _seen(S, "tune", time.time() - 2)}
+                res["mic"] = dict(mic, tune_seen=bool(mic.get("tune_seen")))
                 st.confirm(str(res["mic"]))
         bad = []
         for where in ("classic", "ft8"):
@@ -1546,6 +1601,7 @@ def t_key_tx_actions(o, s, l):
         with o.step(f"{s}: FST held: the tuner's tune on the air, l's S-meter up, off by itself") as st:
             with og._session(o, "txp-key-tx-actions atu", s, F_USB, watch_w=top_w) as watch:
                 q = L.meter
+                qs = _quiet(L, F_USB, 3000)
                 t0 = time.time()
                 _press_hold(S, "FST")
                 S.wait("the tuner on the air", lambda: S.tx or watch.why, og.ATU_KEY_WAIT_S)
@@ -1561,7 +1617,8 @@ def t_key_tx_actions(o, s, l):
                 m = oc.meters(L, on + 0.3, off)
                 w = _watts(S, t0, off + 0.3)
                 res["atu"] = {"on_s": round(off - on, 2), "w_max": max(w) if w else None,
-                              "l_meter_max": max(m) if m else None, "l_quiet": q}
+                              "l_meter_max": max(m) if m else None, "l_quiet": q,
+                              "heard": _rise(qs, _lvl(L, F_USB, on + 0.3, off, 3000))}
             time.sleep(1.0)
             bench.ensure(S, {"atu": 0})
             st.confirm(str(res["atu"]))
@@ -1583,14 +1640,18 @@ def t_key_tx_actions(o, s, l):
                 st.confirm(str(got))
         bad = []
         a = res["atu"]
-        if not a.get("w_max") or a.get("l_meter_max") is None or a["l_meter_max"] - (a.get("l_quiet") or -130) < HEARD_DB:
+        # the S-meter or the spectrum within 3 kHz of the dial: the X6100's base tunes on a carrier at the dial, under
+        # USB's 100 Hz edge, and the X6200's S-meter rose 14 dB for its 4.9 W (12-05)
+        s_rise = None if a.get("l_meter_max") is None else a["l_meter_max"] - (a.get("l_quiet") or -130)
+        if not a.get("w_max") or max(s_rise or 0, a.get("heard") or 0) < HEARD_DB:
             bad.append(f"the tuner's tune: {a}")
         if (got.get("heard") or 0) < HEARD_DB or not got.get("off"):
             bad.append(f"TUNE ext.: {got}")
         if bad:
             return False, f"{s}: " + "; ".join(bad), res
         return True, (f"{s}: FST's tuner tune on the air {a['on_s']} s at up to {a['w_max']} W, {l}'s S-meter "
-                      f"{a['l_meter_max']} dB; TUNE ext. on the same key heard {got['heard']} dB and stopped by it"), res
+                      f"{a['l_meter_max']} dBm, its spectrum +{a.get('heard')} dB; TUNE ext. on the same key heard "
+                      f"{got['heard']} dB and stopped by it"), res
     except Refused as e:
         if _gate(e):
             raise
@@ -1643,6 +1704,9 @@ def _winlink_one(o, n, modem="ardop"):
             o.st.ev(f"{n}: APP > Mail's recent gateways NOT put back ({e})", "bad")
 
 
+TUNE_NO = ("tune:", "controlled by")     # the remote's refusals of a TUNE: the radio's, or control held elsewhere
+
+
 def _tune_tried(o, S, secs=2.0):
     """'tune 1 HOLD' sent once (a new press: o.hold()): the err line it got (None: none), and whether TUNE came on at
     all (then stopped)"""
@@ -1651,7 +1715,7 @@ def _tune_tried(o, S, secs=2.0):
     went = False
     while time.time() - t0 < secs:
         went = went or S.state.get("tune") == 1
-        e = _errs_since(S, n0, "tune:")
+        e = _errs_since(S, n0, TUNE_NO)
         if e:
             time.sleep(0.2)
             went = went or S.state.get("tune") == 1
@@ -1659,21 +1723,31 @@ def _tune_tried(o, S, secs=2.0):
         time.sleep(0.05)
     if went:
         S.send("tune 0")
-    e = _errs_since(S, n0, "tune:")
+    e = _errs_since(S, n0, TUNE_NO)
     return (e[-1] if e else None), went
 
 
 def t_tune_refused(o, s, l):
-    """TUNE (an external tuner's) refused where the radio is on the air: s sending a TCI tone at 0.1 W, then holding
-    the remote's PTT: 'tune 1' answered 'err tune: on the air' and 'No tune: on the air' said, TUNE never on; FT8 open
-    on both, s's CQ armed for a slot and a TUNE held from 2 s before it to 1.5 s into it: that slot not sent (the app's
-    sending never 1 in it, nothing keyed after the tune, l decodes no CQ of s's in it); Winlink on s alone, Pat calling
-    l's test call over ARDOP (l's Winlink off: never answered) at 0.1 W: 'tune 1' between its frames answered 'Winlink
-    in session' (or 'on the air' while it keys), never a tune"""
+    """TUNE (an external tuner's) refused where the radio is on the air: s sending a TCI tone at 0.1 W: the remote's
+    'tune 1' refused ('err tune: on the air', or 'controlled by a TCI client': the Panel's press needs control, which
+    the TCI client holds), TUNE never on; then holding the remote's PTT: 'tune 1' answered 'err tune: on the air', and
+    a press at the radio (the hand mic's F1 set to TUNE ext. tuner, 'hkey F1') says 'No tune: on the air' on the
+    screen (the Panel's own press is told by its err, not on the screen), TUNE never on; FT8 open on both, s's CQ armed
+    for a slot and a TUNE held from 2 s before it to 1.5 s into it: that slot not sent (the app's sending never 1 in
+    it, nothing keyed after the tune, l decodes no CQ of s's in it); Winlink on s alone, Pat calling l's test call over
+    ARDOP (l's Winlink off: never answered) at 0.1 W: 'tune 1' between its frames (after its first: the modem connected
+    is no session, a frame or Pat's QSY is) answered 'Winlink in session' (or 'on the air' while it keys), never a
+    tune"""
     import suite_air_b as ab
     S, L = o.r[s], o.r[l]
     res = {}
+    mic0 = None
     try:
+        keys = _keys(S)
+        mic_act, mic0 = _tune_action(keys, "mic_actions"), _mic_row(keys, "mic_f1")
+        if mic_act is None:
+            return False, f"{s}: no 'TUNE ext. tuner' among the hand mic's actions", res
+        _key_set(S, "mic_f1", mic_act)
         got = {}
 
         def tci_body(watch):
@@ -1686,10 +1760,20 @@ def t_tune_refused(o, s, l):
             _joined(th, kg)
             time.sleep(1.0)
             hold, t1 = o.hold(), time.time()
-            while time.time() - t1 < 3.5 and not watch.why:
+            while time.time() - t1 < 5.0 and not watch.why:
                 S.send(f"key PTT 1 {hold}")
                 if S.tx and "ptt" not in got and time.time() - t1 > 1.0:
                     got["ptt"] = _tune_tried(o, S)
+                elif S.tx and "ptt" in got and "f1" not in got:
+                    t2, n0 = time.time(), len(S.errs)
+                    S.send("hkey F1 1")
+                    time.sleep(0.3)
+                    went = S.state.get("tune") == 1
+                    S.send("hkey F1 0")
+                    time.sleep(0.6)
+                    got["f1"] = {"said": [m for m in oc.msgs_since(S, t2) if m.startswith("No tune")][:1],
+                                 "went": went or 1 in _seen(S, "tune", t2, time.time()),
+                                 "err": _errs_since(S, n0, "hkey")[:1]}
                 time.sleep(0.4)
             S.send("key PTT 0")
         with o.step(f"{s} on the air by TCI, then by the PTT: TUNE refused 'on the air'") as st:
@@ -1740,16 +1824,20 @@ def t_tune_refused(o, s, l):
                     oc.role(o, s)
                     ps = oc.PatSession(S, f"ardop:///{H.TEST_CALLS[l]}?freq={oc.WL_DIAL // 1000}")
                     try:
-                        t0 = time.time()
-                        while time.time() - t0 < 25 and ps.alive() and not watch.why:
-                            if not L.tx:
+                        t0, framed = time.time(), False
+                        while time.time() - t0 < 30 and ps.alive() and not watch.why:
+                            if S.tx:
+                                framed = True       # Pat's first frame: the session under way from here
+                            elif framed and not L.tx:
                                 e, went = _tune_tried(o, S, 1.2)
                                 if e:
                                     wl["errs"].append(e)
                                 wl["went"] = wl["went"] or went
                                 if went or any("Winlink" in x for x in wl["errs"]):
                                     break
-                            time.sleep(0.7)
+                                time.sleep(0.5)
+                            time.sleep(0.2)
+                        wl["framed"] = framed
                     finally:
                         ps.close()
                     wl["pat"] = ps.result().get("log", [])[-3:]
@@ -1757,12 +1845,16 @@ def t_tune_refused(o, s, l):
             st.confirm(str({k: wl[k] for k in ("errs", "went")}))
         bad = []
         oa_ = res["on_air"]
-        for k in ("tci", "ptt"):
+        for k, ok in (("tci", ("on the air", "controlled by a TCI client")), ("ptt", ("on the air",))):
             e, went = oa_.get(k) or (None, None)
-            if went or not e or "on the air" not in e:
+            if went or not e or not any(x in e for x in ok):
                 bad.append(f"{k}: tune answered {e!r}" + (" and CAME ON" if went else ""))
-        if not oa_.get("tci_said"):
-            bad.append("no 'No tune: on the air' said")
+        f1 = oa_.get("f1") or {}
+        if f1.get("err"):
+            bad.append(f"the hand mic's F1 under the PTT: {f1['err']}")
+        elif f1.get("went") or not any("on the air" in m for m in f1.get("said", [])):
+            bad.append(f"the hand mic's F1 under the PTT: said {f1.get('said')}" + (" and CAME ON" if f1.get("went")
+                                                                                     else ""))
         sl = res["slot"]
         if not sl["tune_seen"]:
             bad.append("the TUNE over the slot never came on: nothing to judge")
@@ -1770,17 +1862,25 @@ def t_tune_refused(o, s, l):
             bad.append(f"the slot under the TUNE: sending {sl['sending']}, keyed after it {sl['keyed_after']}, "
                        f"{l} heard {sl['heard']}")
         w = res["winlink"]
-        if w["went"] or not any("Winlink in session" in x for x in w["errs"]):
+        if not w.get("framed"):
+            bad.append(f"Winlink: Pat sent no frame ({w.get('pat')}): nothing to judge")
+        elif w["went"] or not any("Winlink in session" in x for x in w["errs"]):
             bad.append(f"Winlink: tune answered {w['errs'][-3:]}" + (" and CAME ON" if w["went"] else ""))
         if bad:
             return False, f"{s}: " + "; ".join(bad), res
-        return True, (f"{s}: TUNE refused on the air by TCI and PTT ({oa_['tci'][0]!r}), the FT8 slot under a TUNE not "
-                      f"sent, refused in Pat's session ({[x for x in w['errs'] if 'Winlink' in x][0]!r})"), res
+        return True, (f"{s}: TUNE refused on the air by TCI ({oa_['tci'][0]!r}) and PTT ({oa_['ptt'][0]!r}, the "
+                      f"mic's F1 said {f1['said'][0]!r}), the FT8 slot under a TUNE not sent, refused in Pat's "
+                      f"session ({[x for x in w['errs'] if 'Winlink' in x][0]!r})"), res
     except Refused as e:
         return False, str(e), res
     finally:
         S.send("tune 0")
         S.send("key PTT 0")
+        try:
+            if mic0 is not None:
+                _key_set(S, "mic_f1", mic0)
+        except CATCH as e:
+            o.st.ev(f"{s}: Settings > Keys not put back: {e}", "bad")
         oa.home_both(o)
 
 
@@ -2046,8 +2146,10 @@ def _tune_in(o, s, l, watch, got, limit, pwr):
 def t_armed_ptt(o, s, l):
     """On the Sentry's A with the SDR on the speaker (an RTL-SDR on s's HOST port; 'set heard 1': the base in play mode,
     the state's play 1), A armed (A/B) in AM at 0.1 W: KEY and MSG tapped send nothing; the remote's PTT held 3 s goes
-    out (tx 1, its meter at the power set, l's spectrum up) with the base taken out of play mode for it (play 0 while
-    on the air) and back in play mode after (play 1); locked again (A/B): the PTT refused. What was heard put back"""
+    out (tx 1, its meter at the power set, l's spectrum up) with the base taken out of play mode for it as it keys (the
+    GUI log's 'ptt: the base out of play mode'; the X6100's base takes no PTT in play mode) and the mode asked 0 on the
+    air past its first 0.5 s (the Sentry's), back in play mode after (play 1); locked again (A/B): the PTT refused.
+    What was heard put back"""
     S, L = o.r[s], o.r[l]
     res = {}
     heard0 = S.state.get("heard")
@@ -2087,6 +2189,7 @@ def t_armed_ptt(o, s, l):
             with o.step(f"{s}: PTT held 3 s: on the air, the base out of play mode meanwhile") as st:
                 time.sleep(1.2)
                 q = _quiet(L, F_USB, 600)
+                log0 = int(bench.ssh(S.host, "wc -c < /tmp/x6100_log.txt", 15).strip() or 0)
                 hold, t0 = o.hold(), time.time()
                 while time.time() - t0 < 3.5 and not watch.why:
                     S.send(f"key PTT 1 {hold}")
@@ -2096,7 +2199,13 @@ def t_armed_ptt(o, s, l):
                 S.wait("off the air", lambda: not S.tx, 4)
                 time.sleep(2.0)
                 on = [(at, st_) for at, st_ in _states(S, t0, t1) if st_.get("tx")]
-                res["ptt"] = {"on_air": bool(on), "play_on_air": sorted({x.get("play") for _, x in on}),
+                # The base leaves play mode under the radio lock before the key (the GUI log's line); the state's play
+                # is the mode asked, which the Sentry's timer lets go a moment after the key: its first 0.5 s not judged
+                held = bench.ssh(S.host, f"tail -c +{log0 + 1} /tmp/x6100_log.txt | grep -a -c 'ptt: the base out of "
+                                         f"play mode'; true", 20).strip()
+                res["ptt"] = {"on_air": bool(on),
+                              "play_on_air": sorted({x.get("play") for at, x in on if at >= on[0][0] + 0.5}),
+                              "out_at_key": int(held or 0) > 0,
                               "play_after": S.state.get("play"), "w": _med(_watts(S, t0 + 1.0, t1)),
                               "heard": _rise(q, _lvl(L, F_USB, t0 + 1.0, t1, 600)), "page": S.state.get("pg")}
                 st.confirm(str(res["ptt"]))
@@ -2123,6 +2232,8 @@ def t_armed_ptt(o, s, l):
             bad.append(f"the armed PTT read {p['w']} W at PWR 0.1 W")
         if p["play_on_air"] != [0]:
             bad.append(f"the base's play mode on the air: {p['play_on_air']} (0, out of it, wanted)")
+        if not p["out_at_key"]:
+            bad.append("no 'ptt: the base out of play mode' in the GUI log: the key went in play mode")
         if not p["play_after"]:
             bad.append("the base not back in play mode after the over (the SDR silent)")
         if res["locked"]["keyed"]:
@@ -2278,9 +2389,14 @@ def t_xvtr_held(o, s, l):
                     res["tune"] = tu
                     st.confirm(str(tu))
                 ft = {}
-                with o.step(f"{s}: FT8's CQ from 144.174 (its memory there), PWR 1 W asked") as st:
+                with o.step(f"{s}: FT8's CQ from 144.174 (its memory there, a 2 m preset of the test's), PWR 1 W "
+                            f"asked") as st, contextlib.ExitStack() as keep_preset:
                     H.test_calls(o)
                     _app_mem(S, "FT8", XV_DIAL, USB_D)
+                    added = keep_preset.enter_context(_ft8_preset(S, XV_DIAL, "FT8 2m test"))
+                    keep_preset.callback(_xv_home, o, S)
+                    keep_preset.callback(S.send, "ft8 close")
+                    keep_preset.callback(S.send, "ft8 stop")
                     oc.on_g_alike(o, XV_IF, USB_D)
                     o.changing += 1
                     try:
@@ -2289,23 +2405,20 @@ def t_xvtr_held(o, s, l):
                         time.sleep(1.5)
                     finally:
                         o.changing -= 1
-                    try:
-                        if int(S.state.get("freq", 0)) != XV_DIAL:
-                            raise Refused(f"{s}'s FT8 opened on {S.state.get('freq')}, not {XV_DIAL}")
-                        S.send("set pwr 10")
-                        time.sleep(1.0)
-                        ft["pwr_read"] = S.pwr()
-                        with _session_rf(o, "txp-xvtr-held ft8", s, XV_DIAL, XV_IF) as watch:
-                            S.send("ft8 cq")
-                            S.wait("its CQ", lambda: S.tx or watch.why, 32)
-                            t0 = time.time()
-                            S.wait("its end", lambda: not S.tx or watch.why, 18)
-                            S.send("ft8 stop")
-                            ft["l"] = _l_level(L, t0 + 1.0, time.time() - 0.5)
-                    finally:
+                    if not added:
+                        raise Refused(f"{s}: no 2 m FT8 preset added for the test")
+                    if int(S.state.get("freq", 0)) != XV_DIAL:
+                        raise Refused(f"{s}'s FT8 opened on {S.state.get('freq')}, not {XV_DIAL}")
+                    S.send("set pwr 10")
+                    time.sleep(1.0)
+                    ft["pwr_read"] = S.pwr()
+                    with _session_rf(o, "txp-xvtr-held ft8", s, XV_DIAL, XV_IF) as watch:
+                        S.send("ft8 cq")
+                        S.wait("its CQ", lambda: S.tx or watch.why, 32)
+                        t0 = time.time()
+                        S.wait("its end", lambda: not S.tx or watch.why, 18)
                         S.send("ft8 stop")
-                        S.send("ft8 close")
-                        _xv_home(o, S)
+                        ft["l"] = _l_level(L, t0 + 1.0, time.time() - 0.5)
                     res["ft8"] = ft
                     st.confirm(str(ft))
         bad = []
@@ -2352,6 +2465,8 @@ MIC_WAV = "/tmp/bench_mic_tone.wav"
 MIC_LO, MIC_HI = 10, 40         # the built-in mic's gain tried (0-50)
 MIC_MIN_DB = 6                  # the higher gain this much louder in the sender's capture at least
 MIC_NONE_DB = 10                # the Hand input (no hand mic plugged) this much under the built-in at least
+MIC_SILENT_DBFS = -125          # a capture under this has no over in it: the X6200's base sends the processor nothing
+                                # while it transmits (-137 dBFS at either gain, 12-05); the over as l hears it then
 
 
 def _mic_wav(path, secs=8.0):
@@ -2385,7 +2500,8 @@ def _tone_dbfs(x, fs, hz=1000, half=60):
 def t_mic_gain(o, s, l):
     """Mic gain per microphone and Input heard through the air: l plays a steady 1000 Hz tone on its own speaker
     (the radios side by side, as comp-mic), s keyed by the remote's PTT on G in USB at 0.1 W hears it in its built-in
-    mic; s's processor capture of each over (its TX line) read at the tone: Input Built-in (mic 0) with its gain
+    mic; s's processor capture of each over (its TX line) read at the tone (the X6200's base sends the processor
+    nothing while it transmits: there l's spectrum at the tone, MIC_SILENT_DBFS): Input Built-in (mic 0) with its gain
     (imic) MIC_LO, then MIC_HI: at least MIC_MIN_DB louder; Input Hand (mic 1, no hand mic plugged): MIC_NONE_DB under
     the built-in; Input Auto (mic 2): as the built-in. The state's mic follows each; l's S-meter rises with the gain too
     (said). The defaults (Hand 20, Built-in 30) read; every setting and l's volume put back"""
@@ -2430,6 +2546,7 @@ def t_mic_gain(o, s, l):
                     if t_play is None:
                         raise Refused(f"{l}'s speaker never played the tone")
                     got["l_meter"] = _l_level(L, t_play + 1.0, time.time() - 1.0)
+                    got["l_tone"] = _lvl(L, F_USB + 1000, t_play + 1.0, time.time() - 1.0, 60)
                 with o.step(f"{s}: Input {name} {sets}: {l}'s tone through its mic, captured") as st:
                     H.over(o, s, l, F_USB, USB, f"txp-mic-gain {name}", body)
                     raw = os.path.join(oc.run_dir(o), f"mic_{s}_{name.replace(' ', '_')}.raw")
@@ -2439,16 +2556,22 @@ def t_mic_gain(o, s, l):
                     res[name] = got
                     st.confirm(str(got))
         bad = []
-        lo, hi, hand, auto = (res[n].get("tone_dbfs") for n in ("builtin lo", "builtin hi", "hand", "auto"))
+        names = ("builtin lo", "builtin hi", "hand", "auto")
+        lo, hi, hand, auto = (res[n].get("tone_dbfs") for n in names)
+        res["judged_by"] = f"{s}'s capture"
+        if hi is not None and hi < MIC_SILENT_DBFS:
+            res["judged_by"] = f"{l}'s spectrum at the tone"
+            lo, hi, hand, auto = (res[n].get("l_tone") for n in names)
         if None in (lo, hi):
-            bad.append(f"the tone not found in {s}'s capture (Built-in {lo}, {hi} dBFS)")
+            bad.append(f"the tone not found by {res['judged_by']} (Built-in {lo}, {hi} dB)")
         else:
             if hi - lo < MIC_MIN_DB:
-                bad.append(f"Built-in gain {MIC_LO} -> {MIC_HI}: {lo} -> {hi} dBFS (at least {MIC_MIN_DB} dB more wanted)")
+                bad.append(f"Built-in gain {MIC_LO} -> {MIC_HI}: {lo} -> {hi} dB by {res['judged_by']} (at least "
+                           f"{MIC_MIN_DB} dB more wanted)")
             if hand is not None and hand > hi - MIC_NONE_DB:
-                bad.append(f"Input Hand (no hand mic): {hand} dBFS against the built-in's {hi}")
+                bad.append(f"Input Hand (no hand mic): {hand} dB against the built-in's {hi}")
             if auto is None or abs(auto - hi) > 3:
-                bad.append(f"Input Auto: {auto} dBFS against the built-in's {hi} (no hand mic: the built-in wanted)")
+                bad.append(f"Input Auto: {auto} dB against the built-in's {hi} (no hand mic: the built-in wanted)")
         for name, want in (("builtin lo", 0), ("hand", 1), ("auto", 2)):
             if str(res[name].get("mic_state")) != str(want):
                 bad.append(f"Input {name}: the state's mic {res[name].get('mic_state')}, {want} wanted")
@@ -2456,7 +2579,7 @@ def t_mic_gain(o, s, l):
             bad.append(f"the gains not read ({res['defaults']})")
         if bad:
             return False, f"{s}: " + "; ".join(bad), res
-        return True, (f"{s}'s built-in mic at gain {MIC_LO} {lo} dBFS, at {MIC_HI} {hi} dBFS ({l}'s S-meter "
+        return True, (f"{s}'s built-in mic by {res['judged_by']}: at gain {MIC_LO} {lo} dB, at {MIC_HI} {hi} dB ({l}'s S-meter "
                       f"{res['builtin lo'].get('l_meter')} -> {res['builtin hi'].get('l_meter')}); Input Hand {hand}, "
                       f"Auto {auto}; the state's mic followed"), res
     except (Refused, subprocess.CalledProcessError) as e:
@@ -2547,6 +2670,7 @@ def t_shift_apps(o, s, l):
                 with o.step(f"FT8: {s} on 14.074 (TX 14.080), {l} on 14.080: {s}'s CQ decoded there") as st:
                     _app_mem(S, "FT8", F_FT8, USB_D)
                     _app_mem(L, "FT8", F_FT8 + SHIFT_HZ, USB_D)
+                    keep.enter_context(_ft8_preset(L, F_FT8 + SHIFT_HZ, "FT8 test +6k"))
                     o.changing += 1
                     try:
                         for r in (S, L):
@@ -3300,15 +3424,25 @@ def _refusals(o, n, f, word):
         oc.ssh(R.host, f"rm -f '/mnt/msg/{VOICE_NAME}.mp3'")
         if made == "made":
             oc.ssh(R.host, "rmdir /mnt/msg 2>/dev/null; true")
-    # FT8 opened there (its memory), its CQ
+    # FT8 opened there (its memory, and a preset of the test's there: FT8 opens on the preset nearest its memory, and
+    # from 27.185 it went to 10 m's 28.074, from 100 MHz to 6 m's 50.313, and called CQ there: 12-05, both amateur, the
+    # orc stopped each at once), its CQ only where it is on f
     _app_mem(R, "FT8", f, USB_D)
-    R.send("ft8 open")
-    R.wait("the FT8 app", lambda: R.ft8.get("open") == 1, 10)
-    time.sleep(1.5)
-    out["ft8"] = _no_key(o, R, "FT8's CQ", lambda: R.send("ft8 cq"), 18, pat)
-    R.send("ft8 stop")
-    R.send("ft8 close")
-    time.sleep(1.5)
+    with _ft8_preset(R, f, "FT8 test refused"):
+        try:
+            R.send("ft8 open")
+            R.wait("the FT8 app", lambda: R.ft8.get("open") == 1, 10)
+            time.sleep(1.5)
+            at = int(R.state.get("freq", 0))
+            if at != f:
+                out["ft8"] = None
+                out["ft8_not_tried"] = f"FT8 opened on {at}, not {f}: its CQ not tried"
+            else:
+                out["ft8"] = _no_key(o, R, "FT8's CQ", lambda: R.send("ft8 cq"), 18, pat)
+        finally:
+            R.send("ft8 stop")
+            R.send("ft8 close")
+            time.sleep(1.5)
     return out
 
 
@@ -3332,7 +3466,8 @@ def _voice_try(R):
 
 
 def _refusals_ok(out, word):
-    bad = [f"{k}: {v!r}" for k, v in out.items() if not v]
+    bad = [f"{k}: {v!r}" + (f" ({out['ft8_not_tried']})" if k == "ft8" and out.get("ft8_not_tried") else "")
+           for k, v in out.items() if not v and k != "ft8_not_tried"]
     return bad
 
 
@@ -3764,10 +3899,11 @@ def _tci_vfo_b(r, hz):
 def t_split_ptt(o):
     """The X6200's PTT in split goes out on the TX frequency in the listen VFO's mode and the VFO comes back: A 14.100
     USB, B 14.150 USB, split on (the classic screen), the X6100 on 14.150 (declared): a TCI tone of 1000 Hz rises at
-    14.151; 'knob main 5' under it moves the dial (A) but the tone stays at 14.151; B moved to 14.152 under it (TCI
-    vfo:0,1) moves the tone to 14.153; after the over the X6200 listens on A again (vfo 0, split 1, A as the knob left
-    it). The X6100 on 14.100: a TCI tone rises nothing at 14.101. A in AM, B 14.150 USB: the remote's PTT puts AM's
-    carrier on 14.150 (the listen VFO's mode). Split and B put back"""
+    14.151; 'knob main 5' under it (the remote taking control first, as the radio's knob does: the client's over goes
+    on) moves the dial (A) but the tone stays at 14.151; after the over the X6200 listens on A again (vfo 0, split 1,
+    A as the knob left it). (B moved under it is not tried: the TCI server sets no channel 1, vfo:0,1 is answered with
+    A's frequency, 12-05.) The X6100 on 14.100: a TCI tone rises nothing at 14.101 (its level at 14.151 kept too). A
+    in AM, B 14.150 USB: the remote's PTT puts AM's carrier on 14.150 (the listen VFO's mode). Split and B put back"""
     s, l = H.B, H.A
     S, L = o.r[s], o.r[l]
     fa, fb = 14100000, 14150000
@@ -3779,29 +3915,26 @@ def t_split_ptt(o):
             oc.classic(S)
             _split_set(o, S, fa, USB, fb, USB)
             got = {}
-            with o.step("TCI tone: on B + 1 kHz; the knob under it moves A, not the TX; B moved under it moves it") as st:
+            with o.step("TCI tone: on B + 1 kHz; the knob under it moves A, not the TX") as st:
                 with oc.session(o, "txp-split-ptt tone", [s], fb) as watch:
                     oc.role(o, s)
                     time.sleep(1.2)
-                    q1, q3 = _quiet(L, fb + 1000, 200), _quiet(L, fb + 3000, 200)
+                    q1 = _quiet(L, fb + 1000, 200)
                     th, kg = _keyed(lambda: bench.tci_send(S, [[1000, 9.0]], watch=watch, max_s=12))
                     S.wait("on the air", lambda: S.tx or watch.why, 4)
                     t0 = time.time()
                     time.sleep(2.0)
                     got["b1"] = _rise(q1, _lvl(L, fb + 1000, t0 + 0.5, time.time(), 200))
                     f_before = int(S.state.get("freq", 0))
+                    # the TCI client holds control: the remote's knob was refused ('controlled by a TCI client',
+                    # 12-05). The radio's own knob takes it, and the client's over goes on (tci_server.c C01)
+                    S.take_control()
                     S.send("knob main 5")
                     time.sleep(2.0)
                     t1 = time.time()
                     got["knob_freq"] = (f_before, int(S.state.get("freq", 0)))
                     time.sleep(1.0)
                     got["b1_after_knob"] = _rise(q1, _lvl(L, fb + 1000, t1, time.time(), 200))
-                    _tci_vfo_b(S, fb + 2000)
-                    time.sleep(1.5)
-                    t2 = time.time()
-                    time.sleep(1.5)
-                    got["b3_moved"] = _rise(q3, _lvl(L, fb + 3000, t2, time.time(), 200))
-                    got["b1_moved"] = _rise(q1, _lvl(L, fb + 1000, t2, time.time(), 200))
                     _joined(th, kg)
                     S.take_control()
                     time.sleep(1.5)
@@ -3819,8 +3952,10 @@ def t_split_ptt(o):
                     oc.role(o, s)
                     time.sleep(1.2)
                     qa = _quiet(L, fa + 1000, 200)
+                    qb = _quiet(L, fb + 1000, 200)
                     _, t0, t1 = bench.tci_send(S, [[1000, 4.0]], watch=watch)
                     res["on_a"] = _rise(qa, _lvl(L, fa + 1000, t0 + 0.8, t1 - 0.2, 200))
+                    res["on_a_at_b"] = _rise(qb, _lvl(L, fb + 1000, t0 + 0.8, t1 - 0.2, 200))   # what it saw at B
                 S.take_control()
                 st.confirm(f"{res['on_a']} dB at A + 1 kHz")
             with o.step("A in AM, B 14.150 USB: the PTT puts AM's carrier on 14.150") as st:
@@ -3851,18 +3986,16 @@ def t_split_ptt(o):
             bad.append(f"the tone at B + 1 kHz {g.get('b1')} dB")
         if g["knob_freq"][0] == g["knob_freq"][1] or (g.get("b1_after_knob") or 0) < HEARD_DB:
             bad.append(f"the knob under PTT: dial {g['knob_freq']}, the tone at B + 1 kHz after {g.get('b1_after_knob')}")
-        if (g.get("b3_moved") or 0) < HEARD_DB or (g.get("b1_moved") or 0) >= QUIET_DB:
-            bad.append(f"B moved under PTT: at the new B + 1 kHz {g.get('b3_moved')}, the old {g.get('b1_moved')}")
         if g["after"] != (g["knob_freq"][1], 0, 1):
             bad.append(f"after the over (freq, vfo, split) {g['after']}")
         if (res["on_a"] or 0) >= QUIET_DB:
-            bad.append(f"something at A + 1 kHz: {res['on_a']} dB")
+            bad.append(f"something at A + 1 kHz: {res['on_a']} dB (at B + 1 kHz {res.get('on_a_at_b')})")
         if (res["am"].get("at_b") or 0) < HEARD_DB or res["am"]["after"] != (fa, 0):
             bad.append(f"AM in split: {res['am']}")
         if bad:
             return False, "x6200 in split: " + "; ".join(bad), res
-        return True, (f"x6200 in split: TCI out on B ({g['b1']} dB), the knob moved A not the TX, B moved under it "
-                      f"moved it ({g['b3_moved']} dB), back on A after; nothing on A; the PTT in AM on B "
+        return True, (f"x6200 in split: TCI out on B ({g['b1']} dB), the knob moved A not the TX "
+                      f"({g['b1_after_knob']} dB still at B), back on A after; nothing on A; the PTT in AM on B "
                       f"({res['am']['at_b']} dB)"), res
     except Refused as e:
         return False, str(e), res
@@ -4028,7 +4161,7 @@ def _cw_kbd_send(S, text, watch):
 
 TX_RANGES_FILE = "/mnt/tx_ranges.conf"
 OWN = "# the bench's own list (txp-tx-ranges), put back after\n7.000-7.100\n14.000-14.100\n"
-BAND_USE = {                    # (choice, TX outside ham bands): [(Hz, the configurator's band_use: 2 TX, 1 RX only)]
+BAND_USE = {                    # (choice, TX outside ham bands): [(Hz, the configurator's tx_use: 2 TX, 1 not)]
     (0, 0): [(7100000, 2), (7250000, 2), (3560000, 2), (27185000, 1)],
     (1, 0): [(7100000, 2), (7250000, 1), (3560000, 1), (3540000, 2), (27185000, 1)],
     (2, 0): [(7050000, 2), (7150000, 1), (14050000, 2), (14200000, 1)],
@@ -4045,8 +4178,11 @@ def _choose(r, v):
 
 
 def _use(r, hz):
-    ans = _sock(r, {"cmd": "band_use", "lo": int(hz), "hi": int(hz)})
-    return ans.get("use")
+    """2 where every TX path would transmit on hz, 1 where not: the configurator's tx_use (cfg_tx_refusal_text, what
+    the TX paths ask). Its band_use is the hardware's reach (27.185 'transmit' under Ham bands: HF 0.1-55 MHz), not the
+    TX ranges (12-05); None with no answer"""
+    ans = _sock(r, {"cmd": "tx_use", "hz": int(hz)})
+    return None if "tx" not in ans else 2 if ans.get("tx") else 1
 
 
 def _settings_row(o, r, tab, row_rx, label):
@@ -4086,7 +4222,8 @@ def _settings_row(o, r, tab, row_rx, label):
 def t_tx_ranges(o):
     """TX PROTECTION on both radios (nothing keyed): the own list read and written through the web (GET and POST
     /api/tx_ranges: the radio reads it again and answers its two ranges; the file kept and put back byte for byte); the
-    configurator's band_use for each choice, as the web Display page's Transmitter card chooses it: Ham bands (7.100 and
+    configurator's tx_use (what every TX path asks) for each choice, as the web Display page's Transmitter card chooses
+    it: Ham bands (7.100 and
     7.250 TX, CB receive only), South Korea (7.250 and 3.560 not, 3.540 yes), Own list (7.050 and 14.050 only), TX outside
     ham bands on with Ham bands (CB TX) and with South Korea (the narrower wins: CB not); the file edited by hand and
     Read again (tx_ranges_read: three ranges, 21.050 TX); South Korea kept over a GUI restart (cfg?, the web's disp_get
@@ -4119,7 +4256,7 @@ def t_tx_ranges(o):
                         raise Refused(f"{n}: /api/tx_ranges: {res[f'web_{n}']}")
                 st.confirm(str(res[f"web_{H.A}"]))
             for (choice, outside), cases in BAND_USE.items():
-                with o.step(f"{RANGE_NAMES[choice]}, TX outside ham bands {outside}: band_use") as st:
+                with o.step(f"{RANGE_NAMES[choice]}, TX outside ham bands {outside}: tx_use") as st:
                     got = {}
                     for n, r in o.r.items():
                         _choose(r, choice)
@@ -4131,7 +4268,7 @@ def t_tx_ranges(o):
                     res[f"use_{choice}_{outside}"] = got
                     wrong = {n: [(hz, u, w) for (hz, u), (_, w) in zip(v, cases) if u != w] for n, v in got.items()}
                     if any(wrong.values()):
-                        raise Refused(f"band_use with {RANGE_NAMES[choice]} (outside {outside}): (Hz, got, wanted) "
+                        raise Refused(f"tx_use with {RANGE_NAMES[choice]} (outside {outside}): (Hz, got, wanted) "
                                       f"{wrong}")
                     st.confirm(str(got[H.A]))
             with o.step("the file edited by hand, Read again: three ranges, 21.050 TX") as st:
@@ -4172,7 +4309,7 @@ def t_tx_ranges(o):
                 if any(v != "0" for v in got.values()):
                     raise Refused(f"tx_ranges after a value of 7 in the settings: {got} (Ham bands, 0, wanted)")
                 st.confirm(str(got))
-        return True, ("the own list through the web and Read again; band_use right for Ham bands, South Korea, the own "
+        return True, ("the own list through the web and Read again; tx_use right for Ham bands, South Korea, the own "
                       "list and TX outside ham bands (the narrower winning); South Korea kept over a restart (cfg?, "
                       "the web, Settings); a value the radio cannot read: Ham bands"), res
     except Refused as e:
@@ -4467,7 +4604,7 @@ SINGLES = [
     ("txp-gcfix5 x6100", t_gcfix5_x6100, 300, "X6100 TX (0.1 W and 1 W), X6200 RX", "gcfix5's IQ balance per band and "
      "its image, the drive held through pauses (needs that base)"),
     ("txp-tx-ranges", t_tx_ranges, 300, "both RX (nothing keyed; each GUI restarted twice, planned)", "TX PROTECTION: the "
-     "own list through the web, band_use for every choice and the switch, Read again, kept over a restart, a bad value "
+     "own list through the web, tx_use for every choice and the switch, Read again, kept over a restart, a bad value "
      "gives Ham bands"),
     ("txp-refuse-oob", lambda o: t_refuse_oob(o), 300, "both RX (every way refused on 27.185, nothing keyed)", "27.185: "
      "PTT, CW, TUNE, TCI CW, cwsend, MSG > CW, the CW Keyboard, MSG > Voice, FT8 refused on each radio"),

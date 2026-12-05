@@ -4090,7 +4090,7 @@
    "x6200"
   ],
   "needs": "cable",
-  "how_to_confirm": "Pads on, pwr 1: 'set freq 27185000', 'key PTT 1' → state tx stays 0, no 't' frames, screenshot OCR the message, 'key PTT 0' (abort on any tx=1); SSH cfg socket /tmp/x6100_cfg.sock {\"cmd\":\"band_use\",\"lo\":27185000,\"hi\":27185000} returns use 1",
+  "how_to_confirm": "Pads on, pwr 1: 'set freq 27185000', 'key PTT 1' → state tx stays 0, no 't' frames, screenshot OCR the message, 'key PTT 0' (abort on any tx=1); SSH cfg socket /tmp/x6100_cfg.sock {\"cmd\":\"tx_use\",\"hz\":27185000} returns tx 0 (band_use is the hardware's reach: 2 on all of HF)",
   "suite_has": null,
   "manual_ref": "### Receiving outside the ham bands"
  },
@@ -6000,7 +6000,7 @@
    "x6200"
   ],
   "needs": "none",
-  "how_to_confirm": "GET/POST /api/tx_ranges; cfg socket {\"cmd\":\"band_use\",\"lo\":F,\"hi\":F} over SSH returns 2 inside the chosen ranges and 1 outside (7.1 MHz, 27.185 MHz, Korean edges); tx_ranges_read after editing the own list",
+  "how_to_confirm": "GET/POST /api/tx_ranges; cfg socket {\"cmd\":\"tx_use\",\"hz\":F} over SSH returns tx 1 inside the chosen ranges and 0 outside (7.1 MHz, 27.185 MHz, Korean edges); tx_ranges_read after editing the own list",
   "suite_has": null,
   "manual_ref": "### TX Cal tab"
  },
@@ -6940,7 +6940,7 @@
    "x6200"
   ],
   "needs": "cable",
-  "how_to_confirm": "SSTV CALL CQ on 7.171 LSB at 0.5 W: rigctl 'm' during TX -> PKTLSB, after -> LSB; 't' power near 0.5 W (not a fraction as in #224).",
+  "how_to_confirm": "SSTV CALL CQ on 7.171 LSB at 0.5 W: the GUI log's 'tx_player: keyed ... mode 1' (LSB-D: the base's mode for the over; the state and rigctl keep showing LSB as chosen), after -> LSB; 't' power near 0.5 W (not a fraction as in #224).",
   "suite_has": null,
   "manual_ref": "### Digital-mode TX level"
  },
