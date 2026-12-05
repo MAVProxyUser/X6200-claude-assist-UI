@@ -56,6 +56,11 @@ void backlight_settings_changed();
  * for it while the panel is dark, and no screensaver comes meanwhile. A screen recording
  * (screen_rec.c) counts as one */
 void backlight_viewers(bool any);
+/* The bench's 'dark 1' (remote_server.c): the panel dark as with screen_off_always and the remote's viewers not
+ * counted, so what runs only while the screen is seen (Flights', Weather's polls) can be judged with the bench
+ * connected; 'dark 0', the last remote client gone or 30 minutes: as before. GUI thread */
+void backlight_bench_dark(bool on);
+bool backlight_bench_dark_on(void);
 /* The panel is dark (POWER, the blank time or always off) */
 bool backlight_is_dark();
 /* Whether what is drawn is seen: the screen lit and no screensaver over it, a viewer from afar

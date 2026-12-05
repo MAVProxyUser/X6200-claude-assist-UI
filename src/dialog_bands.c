@@ -28,6 +28,7 @@
 #include "styles.h"
 #include "theme.h"
 
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -66,6 +67,12 @@ static struct {
     lv_obj_t *cell, *name, *bar, *word, *counts, *heard;
 } rows[FIELD_RBN_BANDS];
 
+/* The rows as drawn, for the bench's "bandsapp?" (remote_server.c): its OCR reads the pixel font's slashed 0 as 4,
+ * 8, H or @, so the counts the screen shows are not to be told from a picture (12-04). Written by fill() on the GUI's
+ * thread, read on the remote's */
+static pthread_mutex_t shown_mux = PTHREAD_MUTEX_INITIALIZER;
+static char            shown[640];
+
 static lv_obj_t *label(lv_obj_t *parent, const lv_font_t *font, lv_coord_t x, lv_coord_t w) {
     lv_obj_t *l = lv_label_create(parent);
 
@@ -81,7 +88,19 @@ static void fill(void) {
     field_bands_t fb;
     char          buf[32];
 
+    char          snap[sizeof(shown)];
+    int           k = 0;
+
     field_bands(&fb);
+    k = snprintf(snap, sizeof(snap), "{\"sel\":%d,\"best\":%d,\"rows\":[", sel, fb.best);
+    for (int b = 0; b < FIELD_RBN_BANDS && k < (int)sizeof(snap); b++)
+        k += snprintf(snap + k, sizeof(snap) - k, "%s[\"%s\",%d,%d,%d,%d,%d]", b ? "," : "",
+                      field_band_word(fb.level[b]), fb.level[b], fb.spots[b], fb.rbn[b], fb.heard[b], fb.best_snr[b]);
+    if (k < (int)sizeof(snap))
+        snprintf(snap + k, sizeof(snap) - k, "]}");
+    pthread_mutex_lock(&shown_mux);
+    snprintf(shown, sizeof(shown), "%s", snap);
+    pthread_mutex_unlock(&shown_mux);
     for (int b = 0; b < FIELD_RBN_BANDS; b++) {
         int      lv    = fb.level[b];
         uint32_t color = lv >= 4 ? theme_hex(TC_ok) : lv >= 2 ? theme_hex(TC_warn) : lv ? theme_hex(TC_err) : theme_hex(TC_text_faint);
@@ -260,4 +279,13 @@ static void destruct_cb(void) {
     }
     /* Not on the phone's data while the app is closed; the activity of the last minutes stays */
     field_rbn_stop();
+    pthread_mutex_lock(&shown_mux);
+    shown[0] = 0;
+    pthread_mutex_unlock(&shown_mux);
+}
+
+void dialog_bands_shown(char *out, size_t n) {
+    pthread_mutex_lock(&shown_mux);
+    snprintf(out, n, "%s", shown);
+    pthread_mutex_unlock(&shown_mux);
 }

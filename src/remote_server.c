@@ -174,6 +174,7 @@
 #include "tci_ws.h"
 #include "tx_meters.h"
 #include "update_watch.h"   /* "cfg? upd_state" */
+#include "dialog_bands.h"   /* "bandsapp?" */
 #include "knob_info.h"      /* "cfg? mfk_ctrl" */
 #include "waterfall_view.h" /* "cfg? wf_3d_peaks" */
 #include "wefax_window.h"
@@ -1211,6 +1212,11 @@ static bool mode_supported(int32_t m) {
 }
 
 /* LVGL thread */
+/* 'dark 0|1' on the GUI's thread (screen_light.h backlight_bench_dark) */
+static void dark_apply(void *arg) {
+    backlight_bench_dark(*(bool *)arg);
+}
+
 static void panel_apply(void *arg) {
     pcmd_t *p = (pcmd_t *)arg;
 
@@ -1970,6 +1976,10 @@ static bool cfg_value(const char *name, char *out, size_t n) {
             snprintf(out, n, "%.1f", db);
         else
             out[0] = 0;
+        return true;
+    }
+    if (!strcmp(name, "dark")) {                /* read only: the bench's 'dark 1' in force (screen_light.h) */
+        snprintf(out, n, "%d", backlight_bench_dark_on() ? 1 : 0);
         return true;
     }
     if (!strcmp(name, "upd_state")) {           /* read only: the update question's state (update_watch.h): idle,
@@ -3318,6 +3328,16 @@ static void handle_text(client_t *c, char *text) {
         scheduler_put(cfg_apply, &q, sizeof(q));
         return;
     }
+    if (!strcmp(text, "bandsapp?")) {      /* the Bands app's rows as drawn (the bench's): reading touches nothing */
+        char rows[700], out[720];
+
+        if (!allowed(c, ROLE_OPERATE, false))
+            return;
+        dialog_bands_shown(rows, sizeof(rows));
+        snprintf(out, sizeof(out), "bandsapp %s", rows[0] ? rows : "{}");
+        client_text(c, out);
+        return;
+    }
     if (!strcmp(text, "buttons?")) {        /* the main screen's pages (the bench's): reading touches nothing */
         char out[1600];
         if (!allowed(c, ROLE_OPERATE, false))
@@ -3714,6 +3734,12 @@ static void handle_text(client_t *c, char *text) {
             return;
         if (!knob_emit(a[1], atoi(a[2]), n >= 4 ? atoi(a[3]) : 0))
             client_textf(c, "err unknown knob %s", a[1]);
+    } else if (!strcmp(a[0], "dark") && n >= 2) {   /* the bench's: the panel dark, its viewers not counted */
+        if (!allowed(c, ROLE_OPERATE, true))
+            return;
+        bool on = atoi(a[1]) != 0;
+
+        scheduler_put(dark_apply, &on, sizeof(on));
     } else {
         client_textf(c, "err unknown command %s", a[0]);
     }
@@ -4326,6 +4352,8 @@ static void tick_cb(lv_timer_t *t) {
     if (any != had_viewers) {
         had_viewers = any;
         backlight_viewers(any);     /* drawn while dark for them */
+        if (!any)
+            backlight_bench_dark(false);    /* the bench gone: never left dark by its 'dark 1' */
     }
     if (pics != had_screen) {
         had_screen = pics;

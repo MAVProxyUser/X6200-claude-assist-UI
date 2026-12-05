@@ -46,6 +46,10 @@ static screen_idle_t  idle;                 /* the stage and its times */
 static screen_stage_t stage = SCREEN_LIT;   /* the stage shown */
 static bool           drawing = true;       /* LVGL's invalidation on (its count: one step a change) */
 static bool           viewers;              /* a remote viewer: drawn even when dark */
+static bool           bench_dark;           /* the bench's 'dark 1': dark, its viewers not counted */
+static uint64_t       bench_dark_ms;
+#define BENCH_DARK_MS (30 * 60 * 1000)      /* a bench that forgot its 'dark 0': lit again after so long (past
+                                             * Weather's 15-minute poll: the bench's dark watch is 16 minutes) */
 static int16_t        shown = -1;           /* backlight_level() */
 static lv_timer_t    *idle_timer;
 static uint64_t       knob_woke_ms;         /* a knob ended the screensaver then (backlight_knob_tick) */
@@ -90,7 +94,7 @@ static bool dark(void) {
 
 /* The screen watched from afar, or recorded: the GUI drawn for them, dark or not, and no screensaver */
 static bool watched(void) {
-    return viewers || screen_rec_is_on();
+    return (viewers && !bench_dark) || screen_rec_is_on();
 }
 
 /* Nothing of the GUI drawn while the panel is dark or under the screensaver, and nobody is watching from
@@ -204,6 +208,10 @@ static bool on_air(void) {
 }
 
 static void stage_cb(lv_timer_t *t) {
+    if (bench_dark && get_time() - bench_dark_ms >= BENCH_DARK_MS) {
+        backlight_bench_dark(false);
+    }
+
     bool air = on_air(), seen = watched();
 
     if (air != idle.tx) {
@@ -222,7 +230,7 @@ static void idle_settings(void) {
     idle.saver      = params.screen_saver.x <= SCREEN_SAVER_LAST ? params.screen_saver.x : SCREEN_SAVER_NONE;
     idle.saver_min  = LV_CLAMP(1, params.screen_saver_min.x, SCREEN_MIN_MAX);
     idle.off_min    = LV_MIN(params.screen_off_min, SCREEN_MIN_MAX);
-    idle.always_off = params.screen_off_always;
+    idle.always_off = params.screen_off_always || bench_dark;
 }
 
 void backlight_init() {
@@ -381,6 +389,21 @@ void backlight_viewers(bool any) {
     screen_idle_viewers(&idle, watched());
     stage_show();
     drawing_update();
+}
+
+void backlight_bench_dark(bool on) {
+    if (on == bench_dark) return;
+    bench_dark    = on;
+    bench_dark_ms = get_time();
+    idle_settings();
+    screen_idle_settings(&idle, bench_dark_ms);
+    screen_idle_viewers(&idle, watched());
+    stage_show();
+    drawing_update();
+}
+
+bool backlight_bench_dark_on(void) {
+    return bench_dark;
 }
 
 bool backlight_is_dark() {
