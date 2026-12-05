@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include <math.h>
+#include <liquid/liquid.h>
 
 #include "audio.h"
 #include "board.h"
@@ -283,25 +284,81 @@ static int interval_s(void) {
     return v < PERIOD_MIN ? PERIOD_MIN : (v > PERIOD_MAX ? PERIOD_MAX : v);
 }
 
+/* A file of another rate or more channels than the radio's own recordings (an MP3 put in /mnt/msg by hand: 16 or
+ * 48 kHz, stereo) is mixed down and resampled to the over's rate. Sent as it was, a 16 kHz file went out 2.76 times
+ * too fast and high (orch field-whole-cq-voice, 2026-12-05: 4.1 s of tones 1.5 s on the air, 600 Hz at 1654) */
+#define CONV_FRAMES 512
+#define CONV_CH_MAX 8
+#define CONV_RATE_MIN 8000
+#define CONV_OUT (CONV_FRAMES * (AUDIO_PLAY_RATE / CONV_RATE_MIN + 1) + 64)
+
+static void play_block(bool tx, int16_t *buf, int n) {
+    int gain = param_i_get(cfg_voice_msg_gain);   /* read each block: Field Ops changes it while the CQ plays */
+    if (gain) audio_gain_db(buf, n, gain, buf);
+    if (tx)
+        audio_play(buf, n);
+    else
+        audio_speaker_play(buf, n);
+}
+
+static void play_converted(bool tx, SNDFILE *f, const SF_INFO *info) {
+    static float   rd[CONV_FRAMES * CONV_CH_MAX], mono[CONV_FRAMES], out[CONV_OUT];
+    static int16_t pcm[CONV_OUT];
+    int            ch = info->channels;
+    float          r  = (float)AUDIO_PLAY_RATE / (float)info->samplerate;
+    msresamp_rrrf  rs = info->samplerate != AUDIO_PLAY_RATE ? msresamp_rrrf_create(r, 60.0f) : NULL;
+
+    while (!stop_req) {
+        int      n = (int)sf_readf_float(f, rd, CONV_FRAMES);
+        unsigned ny;
+
+        if (n <= 0) break;
+        for (int i = 0; i < n; i++) {
+            float m = 0.0f;
+            for (int c = 0; c < ch; c++) m += rd[i * ch + c];
+            mono[i] = m / (float)ch;
+        }
+        if (rs) {
+            msresamp_rrrf_execute(rs, mono, (unsigned)n, out, &ny);
+        } else {
+            memcpy(out, mono, (size_t)n * sizeof(float));
+            ny = (unsigned)n;
+        }
+        for (unsigned i = 0; i < ny; i++) {
+            float v = out[i] * 32767.0f;
+            pcm[i]  = (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : lrintf(v));
+        }
+        if (ny) play_block(tx, pcm, (int)ny);
+        play_pos += n;
+    }
+    if (rs) msresamp_rrrf_destroy(rs);
+}
+
 /* tx: the over's own audio (audio_play); else the preview, the speaker's (audio_speaker_play) */
 static bool play_file(bool tx) {
     SF_INFO info;
     memset(&info, 0, sizeof(info));
     SNDFILE *f = sf_open(play_path, SFM_READ, &info);
     if (!f) return false;
+    if (info.channels < 1 || info.channels > CONV_CH_MAX || info.samplerate < CONV_RATE_MIN) {
+        LV_LOG_ERROR("voice message: %s: %d channels at %d Hz, not played", play_path, info.channels, info.samplerate);
+        sf_close(f);
+        return false;
+    }
 
     play_total = info.frames;
     play_pos   = 0;
-    while (!stop_req) {
-        int n = (int)sf_read_short(f, samples_buf, PLAY_CHUNK);
-        if (n <= 0) break;
-        int gain = param_i_get(cfg_voice_msg_gain);   /* read each block: Field Ops changes it while the CQ plays */
-        if (gain) audio_gain_db(samples_buf, n, gain, samples_buf);
-        if (tx)
-            audio_play(samples_buf, n);
-        else
-            audio_speaker_play(samples_buf, n);
-        play_pos += n;
+    if (info.channels == 1 && info.samplerate == AUDIO_PLAY_RATE) {     /* the radio's own recordings, as they are */
+        while (!stop_req) {
+            int n = (int)sf_read_short(f, samples_buf, PLAY_CHUNK);
+            if (n <= 0) break;
+            play_block(tx, samples_buf, n);
+            play_pos += n;
+        }
+    } else {
+        LV_LOG_USER("voice message: %d channels at %d Hz, sent at %d Hz in one", info.channels, info.samplerate,
+                    AUDIO_PLAY_RATE);
+        play_converted(tx, f, &info);
     }
     sf_close(f);
 

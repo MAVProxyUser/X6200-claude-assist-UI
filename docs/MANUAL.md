@@ -5682,6 +5682,10 @@ receiving and turns it on only when transmitting.
   > MICROPHONE), also in Walkie Talkie mode.
 - The recording keeps 250-3000 Hz, what SSB sends, without the radio's own
   hum and whistles.
+- An MP3 you put in `/mnt/msg` yourself may be of any rate from 8 kHz and
+  mono or stereo: the radio sends it at its own 44.1 kHz in one channel, at
+  its pitch and length. Up to v0.3.12.49 a file of another rate went out at
+  the wrong speed (a 16 kHz file 2.76 times too fast and high).
 
 ### PA bias (X6200)
 
