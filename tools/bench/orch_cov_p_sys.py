@@ -1826,7 +1826,7 @@ UPD_KEEP = f"{BK}/x6100-update-state"
 TEST_FILE = "/usr/share/x6100/bench_rollback_test.txt"
 
 MK_BUNDLE = r'''
-import hashlib, io, json, os, tarfile, time
+import hashlib, io, json, os, subprocess, tarfile, time
 model = "x6200" if b"xiegu,x6200" in open("/proc/device-tree/compatible", "rb").read() else "x6100"
 run = open("/usr/share/x6100/app-version").read().strip()
 ver = run + "-bench"
@@ -1834,10 +1834,13 @@ files = {"%(test)s": b"bench rollback test\n", "/usr/share/x6100/app-version": (
 ent = [{"path": p, "sha256": hashlib.sha256(d).hexdigest(), "size": len(d), "mode": "644"} for p, d in files.items()]
 man = {"product": "GoldCorpHF", "model": model, "version": ver, "files": ent}
 os.makedirs("/tmp/bench_upd", exist_ok=True)
-with tarfile.open("/tmp/bench_upd/bundle.tar.gz", "w:gz") as t:
+with tarfile.open("/tmp/bench_upd/bundle.tar", "w") as t:     # no zlib in the radios' python: the system's gzip
     for name, data in [("manifest.json", json.dumps(man).encode())] + [("files" + p, d) for p, d in files.items()]:
         ti = tarfile.TarInfo(name); ti.size = len(data); ti.mode = 0o644; ti.mtime = int(time.time())
         t.addfile(ti, io.BytesIO(data))
+with open("/tmp/bench_upd/bundle.tar.gz", "wb") as f:
+    subprocess.run(["gzip", "-c", "/tmp/bench_upd/bundle.tar"], stdout=f, check=True)
+os.remove("/tmp/bench_upd/bundle.tar")
 print("RESULT " + json.dumps({"from": run, "version": ver, "model": model}))
 ''' % {"test": TEST_FILE}
 
@@ -2249,7 +2252,7 @@ def t_upd_daily(o):
 
 
 UPD_SANDBOX = r'''
-import hashlib, importlib.machinery, importlib.util, io, json, os, shutil, tarfile, tempfile, time
+import hashlib, importlib.machinery, importlib.util, io, json, os, shutil, subprocess, tarfile, tempfile, time
 spec = importlib.util.spec_from_loader("upd", importlib.machinery.SourceFileLoader("upd", "/usr/sbin/x6100-update"))
 u = importlib.util.module_from_spec(spec); spec.loader.exec_module(u)
 T = tempfile.mkdtemp(prefix="bench_upd_", dir="/tmp")
@@ -2277,10 +2280,14 @@ try:
         if boot:
             man["boot"] = boot
         path = os.path.join(T, name)
-        with tarfile.open(path, "w:gz") as t:
+        plain = path + ".plain"           # the radios' python has no zlib: compressed by the system's gzip, as the
+        with tarfile.open(plain, "w") as t:   # updater decompresses (12-05: 'gzip module is not available')
             for nm, data in [("manifest.json", json.dumps(man).encode())] + \
                             [("files" + p, (corrupt if p == files[-1][0] and corrupt else d)) for p, d, m in files]:
                 ti = tarfile.TarInfo(nm); ti.size = len(data); ti.mode = 0o644; t.addfile(ti, io.BytesIO(data))
+        with open(path, "wb") as f:
+            subprocess.run(["gzip", "-c", plain], stdout=f, check=True)
+        os.remove(plain)
         return path
 
     def install(path, *flags):

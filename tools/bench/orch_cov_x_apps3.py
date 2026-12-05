@@ -918,8 +918,8 @@ def _cb_mode(p, ch, want=None):
     return CB_PLANS[p][4] if CB_PLANS[p][4] in m else next(k for k in "AFUL" if k in m)
 
 
-def _cb_at(p, hz):
-    return next((ch for ch in range(1, CB_PLANS[p][1] + 1) if abs(hz - _cb_freq(p, ch)) <= 1000), 0)
+def _cb_at(p, hz, tol=1000):
+    return next((ch for ch in range(1, CB_PLANS[p][1] + 1) if abs(hz - _cb_freq(p, ch)) <= tol), 0)
 
 
 def _cb_tune(o, plan, ch, mode_letter, said=None):
@@ -1037,7 +1037,9 @@ def t_cb(o):
             res["free"] = _each(o, free)
             for n, g in res["free"].items():
                 f, a, b = g["free"]
-                if not re.search(r"Free", g["label"][1]) or not 0 < a - f <= 10000 or _cb_at(0, a) or b != f:
+                # exactly on no channel: a 1 kHz step lands 1 kHz off one, which the 1 kHz tolerance took for it
+                # (27.226 as channel 22, 12-05)
+                if not re.search(r"Free", g["label"][1]) or not 0 < a - f <= 10000 or _cb_at(0, a, tol=0) or b != f:
                     raise Refused(f"{n}: Knob Free: {g}")
             for r in o.r.values():
                 r.send("set lock 1")
@@ -1225,6 +1227,62 @@ def _words_y(path, box, calls):
         for c in calls:
             if c not in out and oa.squash(c).replace("Q", "O") in t:
                 out[c] = w.get("y", 0)
+    if len(out) < len(calls):
+        out.update({c: y for c, y in _filled_rows_y(path, box, [c for c in calls if c not in out]).items()})
+    return out
+
+
+def _col_khz(path, box=(20, 165, 150, 395)):
+    """The kHz of the list's rows in sight, top down (its frequency column, '14.290.0' and the VFO row's
+    '14.290.00'), both polarities (the selected row is filled); the slashed 0 of the units may read 8"""
+    from PIL import Image, ImageOps
+    if not path or not os.path.exists(path):
+        return []
+    words = _mod("orch_cov_p_apps")._b_tsv(path, box, psm=6, scale=3)
+    got = {}
+    for w in words:
+        m = re.search(r"(\d{1,2})[.,](\d{3})", w.get("text", ""))     # '14,258.': the .0 lost, the 0 read 8
+        if m:
+            y = w.get("y", 0) // 8
+            got.setdefault(y, int(m.group(1)) * 1000 + int(m.group(2)))
+    return [got[y] for y in sorted(got)]
+
+
+def _filled_rows_y(path, box, calls):
+    """{call: y} from the list's filled rows (the one selected, dark text on the theme's fill), each read alone: a
+    whole list's read skips them (Q7TST in the selected row, 12-05)"""
+    from PIL import Image, ImageOps
+    if not path or not os.path.exists(path):
+        return {}
+    im = Image.open(path).convert("L")
+    x0, y0, x1, y1 = box
+    rows, top = [], None
+    for y in range(y0, y1):
+        line = sorted(im.getpixel((x, y)) for x in range(x0 + 20, x1 - 20, 4))
+        filled = line[len(line) // 2] > 100
+        if filled and top is None:
+            top = y
+        elif not filled and top is not None:
+            if 15 <= y - top <= 50:
+                rows.append((top, y))
+            top = None
+    out = {}
+    tmp = f"{path}.row.png"
+    try:
+        for a, b in rows:
+            c = im.crop((x0, a, x1, b))
+            c = c.resize((c.width * 3, c.height * 3), Image.LANCZOS)
+            for pic in (c, ImageOps.invert(c)):
+                pic.save(tmp)
+                t = oa.squash(oa.ocr(tmp, psm=7)).replace("Q", "O")
+                for call in calls:
+                    if call not in out and oa.squash(call).replace("Q", "O") in t:
+                        out[call] = a
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
     return out
 
 
@@ -1300,7 +1358,8 @@ def t_cluster_toggles(o):
                     l2, v2 = oa._label(r, k), str(oa.cfg(r, "cluster_order"))
                     yf = _words_y(p_freq, CL_LIST_BOX, ("Q5TST", "Q7TST"))
                     yt = _words_y(p_time, CL_LIST_BOX, ("Q5TST", "Q7TST"))
-                    return {"labels": [l0, l1, l2], "order": [v1, v2], "freq_y": yf, "time_y": yt}
+                    return {"labels": [l0, l1, l2], "order": [v1, v2], "freq_y": yf, "time_y": yt,
+                            "freq_col": _col_khz(p_freq)}
                 res["order"] = _each(o, order)
                 for n, g in res["order"].items():
                     if g["labels"] != ["Order / Freq", "Order / Time", "Order / Freq"] or g["order"] != ["1", "0"]:
@@ -1308,8 +1367,16 @@ def t_cluster_toggles(o):
                     yt, yf = g["time_y"], g["freq_y"]
                     if len(yt) < 2 or yt["Q7TST"] >= yt["Q5TST"]:
                         raise Refused(f"{n}: by Time the rows read {yt}: Q7TST (the newest) not above Q5TST")
-                    if len(yf) < 2 or yf["Q5TST"] >= yf["Q7TST"]:
-                        raise Refused(f"{n}: by Freq the rows read {yf}: Q5TST (14.250) not above Q7TST (14.330)")
+                    # Q7TST (14.330) below the rows in sight when other spots lie between the VFO and it (the
+                    # activator spots, live: 12-05): the frequencies in sight rising and all under 14.330 say so
+                    col = g["freq_col"]
+                    rising = len(col) >= 3 and all(b >= a - 9 for a, b in zip(col, col[1:]))   # the units' 0 reads 8
+                    below = "Q5TST" in yf and "Q7TST" not in yf and rising and max(col) < 14330
+                    # the list held on the VFO (14.290): both test spots out of sight, above and below (12-05)
+                    between = not yf and rising and min(col) > 14250 - 9 and max(col) < 14330
+                    if not (below or between) and (len(yf) < 2 or yf["Q5TST"] >= yf["Q7TST"]):
+                        raise Refused(f"{n}: by Freq the rows read {yf} (kHz in sight {col}): Q5TST (14.250) not above "
+                                      f"Q7TST (14.330)")
                 s.confirm(str(res["order"][H.A]))
         return True, (f"the Cluster's Band/All {res['band'][H.A]['labels']} and Order {res['order'][H.A]['labels']} on "
                       f"both, the shared settings flipped and put back, the rows ordered by time and by frequency"), res
@@ -1350,10 +1417,27 @@ def _birdie_open(o):
     _each(o, lambda n, r: oa.settled(r, quiet=1.0))
 
 
+def _birdie_where(r, timeout=3.0):
+    """Where Birdie Cal's scan is, the remote's "birdie?" ({scan, band, hz, found}): the scan tunes the receiver only,
+    the dial (r.freqs) never shows it"""
+    t0 = time.time()
+    r.send("birdie?")
+    while time.time() - t0 < timeout:
+        with r.lock:
+            got = [x for when, x in list(r.lines) if when >= t0 and x.startswith("birdie ")]
+        if got:
+            return json.loads(got[-1][len("birdie "):])
+        time.sleep(0.05)
+    raise Refused(f"{r.name}: no answer to 'birdie?' (a GUI from before it)")
+
+
 def _scan(o, stop_after=None, limit=1200):
-    """Start on both, then (stop_after s) Stop, or the scan's own end: {name: {the dials it went to (bands), secs,
-    the status it ended with}}"""
-    seen0 = {n: set(r.freqs) for n, r in _both(o)}
+    """Start on both, then (stop_after s) Stop, or the scan's own end, followed by "birdie?" about each second:
+    {name: {bands (HAM indexes it tuned in), names (the band rows it went through), secs (to its end), the status it
+    ended with, the dial}}"""
+    tuned = {n: set() for n, _ in _both(o)}
+    names = {n: set() for n, _ in _both(o)}
+    ended = {}
     t0 = time.time()
 
     def start(n, r):
@@ -1365,14 +1449,27 @@ def _scan(o, stop_after=None, limit=1200):
     try:
         with bench.apart({"freq": bench.STEPPED}, "Birdie Cal's scan steps each radio's receiver by itself, each its "
                          "own pace (the two compared once it ends)"):
-            if stop_after:
-                time.sleep(stop_after)
+            stopped = not stop_after
+            while len(ended) < len(o.r):
                 for n, r in _both(o):
-                    oa.press_if(r, "F1", r"^Stop$", BDN, rest=0.5)
+                    if n in ended:
+                        continue
+                    w = _birdie_where(r)
+                    if w.get("hz"):
+                        tuned[n].add(int(w["hz"]))
+                        names[n].add(w.get("band", ""))
+                    if not w.get("scan"):
+                        ended[n] = round(time.time() - t0)
+                if not stopped and time.time() - t0 >= stop_after:
+                    for n, r in _both(o):
+                        oa.press_if(r, "F1", r"^Stop$", BDN, rest=0.5)
+                    stopped = True
+                if time.time() - t0 > limit:
+                    raise Refused(f"{sorted(set(o.r) - set(ended))}: the scan did not end within {limit} s")
+                time.sleep(0.7)
             for n, r in _both(o):
-                left = max(10.0, limit - (time.time() - t0))
-                if not _until(lambda r=r: _label_of(r, r"^(Start|Stop)$") == "Start", left, 3.0):
-                    raise Refused(f"{n}: the scan did not end within {limit} s")
+                if not _until(lambda r=r: _label_of(r, r"^(Start|Stop)$") == "Start", 10, 1.0):
+                    raise Refused(f"{n}: the scan ended ('birdie?' says so), the button does not read Start")
             for r in o.r.values():
                 bench.settled(r, still=1.5, timeout=10)
     finally:
@@ -1381,12 +1478,26 @@ def _scan(o, stop_after=None, limit=1200):
                 oa.press(r, "F1", BDN, rest=0.5)
     out = {}
     for n, r in _both(o):
-        new = set(r.freqs) - seen0[n]
-        bands = sorted({i for f in new for i, (a, b) in enumerate(HAM) if a <= f <= b})
+        bands = sorted({i for f in tuned[n] for i, (a, b) in enumerate(HAM) if a <= f <= b})
         p, txt = oa.shot_text(o, r, "birdie cal status", box=oa.WINDOW_BOX, psm=6)
-        out[n] = {"bands": bands, "secs": round(time.time() - t0), "status": " ".join(txt.split())[:200],
-                  "dial": _fm(r)}
+        flat = " ".join(txt.split())
+        # the status paragraph under the help text ("Done: 2 found, ... List full at 2048 ..."): a cut of the whole
+        # window at 200 characters ended in the help and lost it (12-05)
+        m = re.search(r"\b(Done|Stopped|Scanning|[0-9A-Za-z ]+: \d+ (found|new))\b.*", flat)
+        out[n] = {"bands": bands, "names": sorted(names[n]), "secs": ended.get(n, round(time.time() - t0)),
+                  "status": (m.group(0) if m else flat)[:300], "dial": _fm(r)}
     return out
+
+
+def _band_rows(r):
+    """The radio's band list as {name: (start, stop)} (params.db: the scan goes through its transmit rows)"""
+    out = oa.ssh(r, "sqlite3 -readonly /mnt/params.db 'select name, start_freq, stop_freq from bands' 2>/dev/null; true")
+    rows = {}
+    for line in out.splitlines():
+        parts = line.split("|")
+        if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+            rows[parts[0]] = (int(parts[1]), int(parts[2]))
+    return rows
 
 
 def _band_list(r):
@@ -1400,7 +1511,8 @@ def _band_list(r):
 def t_birdie(o):
     """Birdie Cal (open 125) on both, the birdies file and the Marks setting kept (the GUIs restarted to read the list
     back after): Clear, Start: the receiver steps through every amateur band of the band list, the dial given back,
-    /mnt/birdies.txt written, one frequency a line, sorted, at most 2048, inside the bands (the two lists compared);
+    /mnt/birdies.txt written, one frequency a line, sorted, at most 2048, inside the band rows it went through (the
+    remote's birdie? followed: the dial never shows the scan; the two lists compared);
     Start again and Stop 15 s in: ended at once, what was found kept; with 2046 birdies known (a test list) a scan that
     finds three or more says 'List full at 2048' and keeps 2048; Clear: the list and the file empty; Marks + notch with
     one test birdie at 14.1015: the DNF on it 1500 Hz into USB (14.100) and LSB (14.103), 1000 Hz in USB-D (14.1005),
@@ -1421,8 +1533,11 @@ def t_birdie(o):
                     want = _band_list(r)
                     vals, nums = _birdies(r)
                     mt = int(oa.ssh(r, f"date -r {BIRDIES} +%s 2>/dev/null || echo 0").strip() or 0)
+                    rows = _band_rows(r)            # inside the rows it went through (CB A-D on the X6100 too)
+                    went = [rows[k] for k in g["names"] if k in rows]
                     g.update(want=want, lines=len(vals), written=mt >= t_file - 2, sorted=nums == sorted(nums),
-                             inside=all(any(a <= x <= b for a, b in HAM) for x in nums))
+                             inside=bool(went) and all(any(a <= x <= b for a, b in went) for x in nums),
+                             outside=[x for x in nums if not any(a <= x <= b for a, b in went)][:8])
                     g["list"] = nums
                     if set(want) - set(g["bands"]):
                         raise Refused(f"{n}: the scan did not reach the bands {sorted(set(want) - set(g['bands']))} "
@@ -1431,11 +1546,12 @@ def t_birdie(o):
                         raise Refused(f"{n}: after the scan the dial {g['dial']}, not 14.200 USB")
                     if not g["written"] or len(nums) != len(vals) or not g["sorted"] or len(nums) > 2048 or \
                             not g["inside"]:
-                        raise Refused(f"{n}: the birdies file: {({k: g[k] for k in ('lines', 'written', 'sorted', 'inside')})}")
+                        raise Refused(f"{n}: the birdies file: {({k: g[k] for k in ('lines', 'written', 'sorted', 'inside', 'outside')})} "
+                                      f"(the scan went through {g['names']})")
                 a, b = set(res["full"][H.A]["list"]), set(res["full"][H.B]["list"])
                 res["compare"] = {"x6100": len(a), "x6200": len(b),
                                   "within 150 Hz": sum(1 for x in a if any(abs(x - y) <= 150 for y in b))}
-                s.confirm(f"{ {n: (g['bands'], g['lines'], g['secs']) for n, g in res['full'].items()} }; the lists "
+                s.confirm(f"{ {n: (g['names'], g['lines'], g['secs']) for n, g in res['full'].items()} }; the lists "
                           f"compared {res['compare']}")
             with o.step("Start again, Stop 15 s in: ended at once, what was found kept") as s:
                 n_before = {n: len(_birdies(r)[1]) for n, r in _both(o)}
@@ -1460,7 +1576,8 @@ def t_birdie(o):
                     vals, nums = _birdies(r)
                     said[n] = {"status": full[n]["status"], "lines": len(nums), "found_first": found[n]}
                     if found[n] >= 3:
-                        if not oa.ocr_has(full[n]["status"], "List full at 2048") or len(nums) != 2048:
+                        # the slashed zero reads 4 ('2448', 12-05): lookalikes
+                        if not oa.ocr_alike(full[n]["status"], "List full at 2048") or len(nums) != 2048:
                             raise Refused(f"{n}: 2046 known, the scan (which found {found[n]} before): {said[n]}")
                     elif len(nums) > 2048:
                         raise Refused(f"{n}: {len(nums)} birdies kept, more than 2048")
@@ -1976,7 +2093,7 @@ def t_digi_freqs(o):
     1.8255 R2 else 1.8375), PSK opened on 40 m on that dial; own frequencies from the web (PUT /api/digital_modes, on
     both): PSK 14.072 'BENCH' asked in USB and 5.3665 'BENCH60' on 60 m (no built-in one there): the lists show them,
     14.070 gone from 20 m, both rows in params.db; PSK on 20 m opens on 14.072 in USB-D (always USB-D), the band keys
-    reach 60 m's 5.3665 with its label on the frequency strip; deleted: the lists as before, PSK on 14.070 again"""
+    reach 60 m's 5.3665, its label said in PSK's message; deleted: the lists as before, PSK on 14.070 again"""
     res = {}
     mine = {}
     try:
@@ -2027,26 +2144,31 @@ def t_digi_freqs(o):
                             len(rows) != 2 or len(mine[n]) != 2:
                         raise Refused(f"{n}: own dials: the list {ls}, params.db {rows}, ids {mine[n]}")
                 s.confirm(str({k: v for k, v in res.items() if k.startswith("web")}))
-            with o.step("PSK on 20 m: 14.072 USB-D; BAND_DOWN to 60 m's 5.3665, 'BENCH60' on the strip") as s:
+            with o.step("PSK on 20 m: 14.072 USB-D; BAND_DOWN to 60 m's 5.3665, 'BENCH60' said") as s:
                 g = _psk_open_on(o, 14070000)
                 if any(v != (14072000, USBD) for v in g.values()):
                     raise Refused(f"PSK on 20 m with the own dial: {g}, not 14.072 USB-D")
                 seen = []
                 for _ in range(4):
+                    t_key = time.time()
                     got = _band_key(o, "BAND_DOWN", PSKN)
                     seen.append(got[H.A])
                     if got[H.A] == 5366500:
                         break
                 if seen[-1] != 5366500:
                     raise Refused(f"BAND_DOWN from 14.072 went {seen}, never 5.3665")
-                strip = {}
-                for n, r in _both(o):
-                    p, txt = oa.shot_text(o, r, "psk own dial label", box=(0, 0, 800, 70), psm=6)
-                    strip[n] = oa.ocr_has(txt, "BENCH6") or oa.ocr_has(txt, "BENCHG")
+                said = {}            # PSK says a dial's label in its message ('PSK31 BENCH60  5.366 MHz'), the strip
+                for n, r in _both(o):           # keeps the mode and band name
+                    try:
+                        said[n] = oa.wait_msg(r, t_key, r"BENCH60", 4)
+                    except Refused:
+                        said[n] = None
+                    oa.shot(o, r, "psk own dial label")
                 oa.close_both(o)
-                res["own"] = {"open": g[H.A], "down": seen, "label": strip}
-                if not all(strip.values()):
-                    raise Refused(f"the own dial's label not on the frequency strip: {strip}")
+                res["own"] = {"open": g[H.A], "down": seen, "said": said}
+                if not all(said.values()):
+                    raise Refused(f"the own dial's label not said at the band key: {said} (its messages: "
+                                  f"{ {n: oa.msgs_since(r, t_key)[-3:] for n, r in _both(o)} })")
                 s.confirm(str(res["own"]))
             with o.step("deleted on the web: the lists as before, PSK on 14.070 again") as s:
                 for n, r in _both(o):
@@ -2160,8 +2282,10 @@ def t_rade_listener(o):
                 def speech(n, r):
                     oa.settled(r, quiet=1.0)
                     p, txt = oa.shot_text(o, r, "rade speech to", box=oa.WINDOW_BOX, psm=6)
-                    return {"win": oa.win(r), "speech_tci": oa.ocr_has(txt, "Speech to") and
-                            oa.ocr_has(txt, "TCI / browser (1)")}
+                    row = [ln for ln in txt.splitlines() if re.search(r"peech\s+to", ln, re.I)]
+                    return {"win": oa.win(r), "speech_tci": any(re.search(r"T\S{1,2}\s*/\S?\s*browser\s*\([1lI47]\)",
+                                                                          ln, re.I) for ln in row),
+                            "row": row[:1]}     # 'TCI / browser (1)' read 'TC! /# browser (1)' (12-05)
                 res["open"] = _each(o, speech)
                 for n, g in res["open"].items():
                     if g["win"] != "RADE" or not g["speech_tci"]:
@@ -2203,12 +2327,33 @@ def _gn_popup(o, r, label):
     return txt
 
 
+def _gn_walk(r, want, most=45):
+    """The open GhostNet popup's rows walked down with the MFK from its Reminder row, each one's text from focus?, till
+    one holds want or the list ends (the same row three reads running): [texts]. The own net is a row of the week's
+    schedule, below the first screenful (Wednesday's, read on a Saturday, 12-05)"""
+    texts, last, same = [], None, 0
+    for _ in range(most):
+        f = oa.focus(r)
+        t = f.get("text") or ""
+        texts.append(t)
+        if want.lower() in t.lower():
+            break
+        key = (f.get("id"), t)
+        same = same + 1 if key == last else 0
+        if same >= 2:
+            break
+        last = key
+        oa.turn(r, "mfk", 1, oa.JS8_NAMES, rest=0.35)
+    return texts
+
+
 def t_ghostnet_web(o):
     """The web GhostNet page and its API on both (ghostnet.conf and ghostnet_nets.txt kept aside; the country setting
     put back): the page answers with its parts (UTC and local times, reminder, own net, groups, translation, messages,
     stations); the reminder changed to 20 min, in the file, and JS8 open on the radio (GhostNet's popup) shows it within
     seconds; an own net (Wednesday 21:00, 30 min, 7107 kHz JS8) listed once in the schedule with its local time and in
-    the popup; department 01: the group @GN + the country's code + 01, in the popup's groups; a typed @GNTEST1 wins;
+    the popup; department 01 with the country FR (a test value): the group @GNFRA01 (@GN + the alpha-3 + 01), in the
+    popup's groups; a typed @GNTEST1 wins;
     neither (no country set, nothing typed): no regional group, the popup's groups @GHOSTNET @GSTFLASH alone; the
     image's schedule copied to /mnt/ghostnet_nets.txt with every net renamed BENCH TEST NET: the page and the popup list
     it, gone again when the file is"""
@@ -2231,6 +2376,9 @@ def t_ghostnet_web(o):
             with o.step("reminder 20 min, an own net, department 01: in the file and the API") as s:
                 own = {"own_on": True, "own_name": "BENCH NET", "own_day": 3, "own_time": "21:00", "own_min": 30,
                        "own_khz": 7107, "own_mode": "JS8"}
+                for r in o.r.values():          # a test country (put back after): the group needs one, and the
+                    bench.cfg_set(r, "country", "FR")       # radios may have none set
+                time.sleep(bench.DB_SETTLE_S + 0.5)         # the page reads params.db
                 for n, r in _both(o):
                     _gn(r, {"remind_min": 20})
                     d = _gn(r, own)
@@ -2240,16 +2388,20 @@ def t_ghostnet_web(o):
                     gen = d.get("region", "")
                     res[f"conf {n}"] = {"remind": "remind_min=20" in conf, "own": rows[:1], "region": gen}
                     if "remind_min=20" not in conf or len(rows) != 1 or rows[0].get("name") != "BENCH NET" or \
-                            rows[0].get("khz") != 7107 or not (gen.startswith("@GN") and gen.endswith("01")):
+                            rows[0].get("khz") != 7107 or gen != "@GNFRA01":
                         raise Refused(f"{n}: {res[f'conf {n}']} (region why {d.get('region_why')!r})")
                 s.confirm(str({k: v for k, v in res.items() if k.startswith("conf")}))
             with o.step("JS8 open, GhostNet's popup: 20 min, BENCH NET, the regional group") as s:
                 oa._js8_open(o, 7078000)
 
                 def popup(n, r):
+                    # the group from the picture (its heading is a note, no focus), lookalikes allowed; the reminder
+                    # and the own net from the rows' own texts (focus?): the own net is further down the list
                     txt = _gn_popup(o, r, "ghostnet popup after the web")
-                    return {"20 min": oa.ocr_has(txt, "20 min"), "own": oa.ocr_has(txt, "BENCH NET"),
-                            "group": oa.ocr_has(txt, res[f"conf {n}"]["region"])}
+                    rows = _gn_walk(r, "BENCH NET")
+                    return {"20 min": any("Reminder 20 min" in t for t in rows[:1]) or oa.ocr_has(txt, "20 min"),
+                            "own": any("BENCH NET" in t for t in rows),
+                            "group": oa.ocr_alike(txt, res[f"conf {n}"]["region"])}
                 with _changes(o):
                     res["popup"] = oa.each(o, popup, wait=120)
                 for n, g in res["popup"].items():
@@ -2641,6 +2793,8 @@ def t_digi_log(o):
                         steps += 1
                     _log_press(r, OLN, hold=True)
                     c = (_adif_calls(r, path) or [{}])[-1]
+                    # Log QSO's press left the app on Log QSO's page (F4 there reads 'Log QSO Q9TST'): Mode found again
+                    k = _find_label(r, r"^Mode", OLN)
                     while oa._label(r, k) != first and steps < 48:
                         oa.press_if(r, k, r"^Mode", OLN, rest=0.9)
                         steps += 1

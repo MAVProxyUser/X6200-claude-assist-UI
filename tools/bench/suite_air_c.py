@@ -2315,7 +2315,7 @@ def c_log_back(r, h, before, said):
     now = [ln for ln in log_text(h).splitlines() if ln.strip()]
     new = [i for i, ln in enumerate(now) if ln.split("\t")[0] not in old]
     if not new:
-        return now == keep
+        return _log_same(now, keep, said)
     said.append(f"C LOG put back: {len(new)} entries out of {len(now)} ({[now[i].split(chr(9))[0] for i in new]})")
     bench.open_page(r, "C")
     time.sleep(1.0)
@@ -2332,13 +2332,26 @@ def c_log_back(r, h, before, said):
     t = radio_now(h)
     log_saved(h, t)
     after = [ln for ln in log_text(h).splitlines() if ln.strip()]
-    if after != keep:                       # what differs said (as found False in some runs, 0/7 to 2026-11-28)
+    return _log_same(after, keep, said)
+
+
+def _log_fixed(ln):
+    """A C LOG line without what the radio keeps up to date by itself (hz, mode, ?, first, LAST, COUNT, LEVEL, name):
+    an entry heard again during a test (B's SDR on an FM station of the list) moves its last time, count and level,
+    and that is the log working, not the test's change (12-05)"""
+    f = ln.split("\t")
+    return tuple(v for i, v in enumerate(f) if i not in (4, 5, 6))
+
+
+def _log_same(after, keep, said):
+    if [_log_fixed(x) for x in after] != [_log_fixed(x) for x in keep]:     # what differs said
         ka, kk = {ln.split("\t")[0]: ln for ln in after}, {ln.split("\t")[0]: ln for ln in keep}
-        changed = [k for k in ka if k in kk and ka[k] != kk[k]]
+        changed = [k for k in ka if k in kk and _log_fixed(ka[k]) != _log_fixed(kk[k])]
         both = [k for k in ka if k in kk]
         said.append(f"C LOG not as found: missing {sorted(set(kk) - set(ka))}, extra {sorted(set(ka) - set(kk))}, "
                     f"changed {[(kk[k], ka[k]) for k in changed][:4]}, order kept {both == [k for k in kk if k in ka]}")
-    return after == keep
+        return False
+    return True
 
 
 def near(v, hz, within=1500):

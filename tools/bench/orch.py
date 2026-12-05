@@ -85,6 +85,7 @@ STORE = os.path.join(bench.STATE, "orch_results.json")
 # The run's state as the console shows it, written every second: the console (orch.py console) is a process of its own
 # that serves it, up between runs (the owner, 2026-11-24: "ensure http://127.0.0.1:8765 stays up!")
 SNAPSHOT = os.path.join(bench.STATE, "orch_status.json")
+SNAP_LOCK = threading.Lock()
 SNAPSHOT_STALE_S = 10       # older than this: no run is writing it
 
 # Failures that cannot be put right from here (or not found yet): said with each, not run again until --all (or the
@@ -239,11 +240,15 @@ class Status:
             say(text)
 
     def snapshot(self):
-        """to_json() into SNAPSHOT, whole (a new file renamed over the old)"""
-        tmp = SNAPSHOT + ".tmp"
-        with open(tmp, "w") as fh:
-            fh.write(self.to_json())
-        os.replace(tmp, SNAPSHOT)
+        """to_json() into SNAPSHOT, whole (a new file renamed over the old): one writer at a time, its own temporary
+        file (12-05: two writers shared 'orch_status.json.tmp' and the second's rename found it gone: a traceback
+        after a run's END)"""
+        data = self.to_json()
+        with SNAP_LOCK:
+            tmp = f"{SNAPSHOT}.{os.getpid()}.{threading.get_ident()}.tmp"
+            with open(tmp, "w") as fh:
+                fh.write(data)
+            os.replace(tmp, SNAPSHOT)
 
     def to_json(self):
         with self.lock:

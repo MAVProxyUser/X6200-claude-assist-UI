@@ -38,6 +38,35 @@ FAIL (all transmit, from 11-28, held for the cable word), 7 LOOK, 61 NOT RUN (th
   servers); the test itself transmits, so it stays NOT RUN.
 - Open: the owner's force-push decision on fcc2f5c7 (its message quotes a DX station's call).
 
+**2026-12-05 morning: chunk E's failures rerun (E1-E9) and chunk F (the receive tests never run).** Fixed in the GUI,
+each found by a test that agreed with the manual: keyboard modes' Log QSO goes into a running activation's log
+(9fb33b6e, it went to the day's log); JS8 ends a decode under way when closed (7c948688); Digital QSO's RST steps the
+strength digit (33fb1bf3); Cluster says why a node closed (36d96468); rigctld leaves the screen asleep for a set to
+the same frequency (d7d23025); C's channel scan stops on the channel itself (d04fa8fa); the Sentry theme's encoder
+LED (2e1f1320). Read-only remote keys for the bench: `birdie?` (Birdie Cal's scan tunes the receiver only, 8ebcef06)
+and `rds?` (22079ffd). Test-side, each checked on its saved pictures or by hand on the radios:
+- Real signals on the X6100's antenna held scans by design (a 40 m net; 20 m SSTV on 14.230, quiet when measured and
+  busy a minute later): walks add a held talker's time; C LOG's seeds are measured quiet on the radio's own spectrum
+  and kept off the calling frequencies.
+- RDS: the FM station is one whose name would stick by the GUI's rule (steady 10 s, or a call among its words). The
+  X6100's stick (a short whip) hears FM 17-20 dB over its noise against the X6200's 23-32 and gives a whole name
+  rarely, and no ADS-B at all by day (0.0 MSG/S, the X6200 3-8): c-log-seeded and airspace-forget judge the GUI on
+  the X6200 and say LOOK for the X6100 with the evidence.
+- A planned GUI restart within 2 s of F4 off brought B's scan back on (gui_state.conf not yet written), and the next
+  test's B preset scanned away from its channel: c-log-seeded waits for the saved state; sy3-dmr-presets stops a
+  running scan first.
+- Readers: AIRSPACE's head with the slashed zero ('@ HISTORY' had hidden 4 aircraft for 3 minutes), G's channel
+  figure by look-alikes; the updater checks build their bundles with the system's gzip (the radios' Python has no
+  zlib, as the updater already knew); the orc's status file written by one writer at a time.
+- Earlier the same morning: the X6200's FM chooser, RADE's listener, C LOG's put-back without the fields the radio
+  updates itself, status lines read whole, popup lists walked by focus.
+- A +13 dB line 0.2-0.5 kHz above the X6200's dial seen once on 20 m did not come back on any band (160 m-6 m).
+- The tally at 12-05 11:30, every test's latest result: 1441 tests, 926 PASS, 6 FAIL (the five transmit tests
+  of 11-28, held for the owner's word on the cable, and sentry-b-meteor, which needs a Meteor pass recording
+  downloaded), 9 LOOK, 83 NOT RUN (the owner's gear or word: Bluetooth, GPS, hands, the HackRF), 417 never run
+  (315 transmit or are keyed; most of the other 102 need the owner's gear or hands, arm the transmitter or
+  post to a service).
+
 **2026-11-27: the night's runs, the owner asleep** ("start all of the tasks ... do em without stopping"). The X6100
 read control "local" from 04:29 with nobody at it, and the bench takes control from no operator, so nothing ran till
 10:52 (the owner's "do whatever you want"); claims at the radio are now logged with what made them (2a9860dc, orch

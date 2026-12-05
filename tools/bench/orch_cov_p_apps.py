@@ -6208,8 +6208,26 @@ def _c_fs_put_back(o, keep):
                     else:
                         bench.cfg_set(r, k, keep[n][k])
             bench.cfg_set(r, "first_start_done", keep[n]["first_start_done"] or 1)
+            _c_fs_saved(r, keep[n])
         except (Refused, OSError, subprocess.SubprocessError) as e:
             o.st.ev(f"{n}: the first-start settings not all put back: {e}", "bad")
+
+
+def _c_fs_saved(r, kept, wait=15.0):
+    """params.db holding the callsign, locator and country put back. The GUI saves params 3 s after a change
+    (params/common.c PARAMS_SAVE_TIMEOUT): the time zone's restart 2 s after the put-back dropped them, and the
+    walk's F/Q1TST stayed the X6100's call, seen by the next run as the one to keep (2026-12-05)"""
+    q = ("sqlite3 -readonly /mnt/params.db \"select name||'='||val from params where name in "
+         "('callsign','qth','country')\" || true")
+    t0 = time.time()
+    while True:
+        rows = dict(x.split("=", 1) for x in oa.ssh(r, q).splitlines() if "=" in x)
+        off = [k for k in ("callsign", "qth", "country") if rows.get(k, "").strip() != str(kept[k] or "").strip()]
+        if not off:
+            return
+        if time.time() - t0 > wait:
+            raise Refused(f"params.db not saved within {wait:.0f} s: {', '.join(off)}")
+        time.sleep(1.0)
 
 
 def t_c_first_start(o):
@@ -6906,7 +6924,8 @@ def t_d_channels_edit(o):
                 oa.press_label(r, r"^Edit$", names, rest=1.0)
                 p = oa.shot(o, r, "channels edit keyboard")
                 txt = oa.ocr(p, box=_d_TEXT_BOX, psm=6, stretch=True) + "\n" + oa.ocr(p, psm=11)
-                out["placeholder"] = oa.ocr_has(txt, "Channel name")
+                # the text cursor's block sits on its first letter: 'Bhannel name' (12-05); the rest is the word
+                out["placeholder"] = oa.ocr_has(txt, "Channel name") or bool(re.search(r"\whannel\s+name", txt, re.I))
                 if not out["placeholder"]:
                     raise Refused(f"{n}: Edit: no 'Channel name' keyboard on the screen ({' '.join(txt.split())[:140]!r})")
                 n0 = len(r.errs)
@@ -6971,9 +6990,9 @@ def _d_hm_step(o, r, key, want_f, label):
     within its second): (freq, mode, name read)"""
     f0 = oa._st(r, "freq")
     _d_hkey(r, key)
-    r.wait(f"{key}: {want_f}", lambda: oa._st(r, "freq") == want_f, 4)
-    time.sleep(0.25)
-    p = oa.shot(o, r, label)
+    time.sleep(0.1)         # the overlay's second runs from the key: the picture at once, the dial read after it
+    p = oa.shot(o, r, label)    # (a named channel's name stays on the strip, 'CH <name>'; an unnamed one's 'CHANNEL
+    r.wait(f"{key}: {want_f}", lambda: oa._st(r, "freq") == want_f, 4)     # N' is the overlay alone, 12-05)
     txt = oa.ocr(p, box=_d_OVERLAY_BOX, psm=7) + "\n" + oa.ocr(p, box=_d_OVERLAY_BOX, psm=6, stretch=True)
     name, mode = _d_HM_AT[want_f]
     r.wait(f"mode {mode}", lambda: oa._st(r, "mode") == mode, 3)
@@ -6986,13 +7005,16 @@ def _d_hm_step(o, r, key, want_f, label):
 def t_d_channels_handmic(o):
     """The hand mic's keys on both through the remote's hkey (as the base reports them; Hand mic UP/DOWN on Channels,
     a file of three, the middle one with no name, kept and put back): V/M opens the CHANNELS window on the classic
-    screen, its third row tuned by the MFK; UP then tunes the channel after the last one tuned (the first, round the
-    end), DOWN the one before (the third), DOWN again the second: each its frequency and mode, its name shown for a
-    moment ('CHANNEL 2' for the one with none); with LOCK on UP still tunes; over FT8 (it holds the frequency) UP
+    screen, its third row tuned by the MFK; DOWN then tunes the channel after the last one tuned (the first, round
+    the end), UP the one before (the third, round the start), UP again the second: each its frequency and mode, its
+    name shown for a moment ('CHANNEL 2' for the one with none); with LOCK on UP still tunes (the first); over FT8 (it
+    holds the frequency) UP
     tunes nothing, 'Channel not tuned: the app holds the frequency', and V/M opens the window there; over WeFax,
-    NavTex, SSTV, JS8, PSK, Olivia, JTTY and RADE V/M opens nothing"""
+    NavTex, SSTV, JS8, PSK, Olivia, JTTY and RADE V/M opens nothing (RADE with a TCI client taking its audio: it
+    opens only with a listener, and never with its Reporter on)"""
     import orch_cable as oc
     res = {}
+    listeners = {}
     doc = _d_ch_doc(_d_HM_ROWS)
     try:
         with _d_ch_kept(o), contextlib.ExitStack() as st:
@@ -7022,16 +7044,18 @@ def t_d_channels_handmic(o):
                 finally:
                     o.changing -= 1
                 s.confirm(str(res["window"]))
-            with o.step("UP: the first (after the last tuned, round the end); DOWN: the third; DOWN: the second, "
-                        "'CHANNEL 2'; LOCK on, UP: the third") as s:
+            with o.step("DOWN: the first (after the last tuned, round the end); UP: the third (round the start); UP: "
+                        "the second, 'CHANNEL 2'; LOCK on, UP: the first") as s:
                 def updown(n, r):
-                    seen = [_d_hm_step(o, r, "UP", 14210000, "handmic up 1"),
-                            _d_hm_step(o, r, "DOWN", 14250000, "handmic down 3"),
-                            _d_hm_step(o, r, "DOWN", 14230000, "handmic down 2")]
+                    # UP goes up the list (the channel before), DOWN down it, round the ends (mic_updown.h; the
+                    # test had them the other way round till 12-05)
+                    seen = [_d_hm_step(o, r, "DOWN", 14210000, "handmic down 1"),
+                            _d_hm_step(o, r, "UP", 14250000, "handmic up 3"),
+                            _d_hm_step(o, r, "UP", 14230000, "handmic up 2")]
                     r.send("set lock 1")
                     r.wait("LOCK on", lambda: bool(r.state.get("ulock")), 4)
                     try:
-                        seen.append(_d_hm_step(o, r, "UP", 14250000, "handmic up with lock"))
+                        seen.append(_d_hm_step(o, r, "UP", 14210000, "handmic up with lock"))
                     finally:
                         r.send("set lock 0")
                         r.wait("LOCK off", lambda: not r.state.get("ulock"), 4)
@@ -7075,6 +7099,15 @@ def t_d_channels_handmic(o):
                             r.take_control()
                             if (r.state.get("win") or "Sentry") == "Sentry" and r.state.get("pg") != "A":
                                 bench.open_page(r, "A")
+                            if act == 128:      # RADE opens only with a listener (12-05): a TCI client's audio
+                                rep = oa.ssh(r, "sqlite3 -readonly /mnt/params.db \"select val from params where "
+                                                "name='rade_report'\"").strip()
+                                if rep == "1":
+                                    raise Refused(f"{n}: RADE's Reporter is on: opening RADE would put the station "
+                                                  f"on qso.freedv.org")
+                                listeners[n] = H.tci_open(r.host)[0]
+                                listeners[n].send("audio_start:0;")
+                                time.sleep(1.5)
                             r.send(f"open {act}")
                             r.wait(f"the {wins[0]} window", lambda: _d_in_win(r, wins), 12)
                             bench.settled(r, still=1.0, timeout=5.0)
@@ -7098,6 +7131,7 @@ def t_d_channels_handmic(o):
                                 bench.close_apps(r)
                         finally:
                             o.changing -= 1
+                            _d_listeners_close(listeners)
                 oa.align(o, 14200000, 2)
                 s.confirm(str(res["not_over"]))
         return True, (f"the hand mic on both: V/M opens Channels; UP/DOWN after/before the last tuned with its name "
@@ -7106,6 +7140,7 @@ def t_d_channels_handmic(o):
     except Refused as e:
         return _err(e, res)
     finally:
+        _d_listeners_close(listeners)
         for r in o.r.values():
             try:
                 r.send("set lock 0")
@@ -7113,6 +7148,15 @@ def t_d_channels_handmic(o):
                 pass
         oa._ft8_close(o)
         oa.home_both(o)
+
+
+def _d_listeners_close(listeners):
+    for t in list(listeners.values()):
+        try:
+            t.close()
+        except Exception:  # noqa: BLE001
+            pass
+    listeners.clear()
 
 
 # ---- CB, HF Air Band, On the Air: their channel into Channels; Scan into the Scanner ----
@@ -7227,7 +7271,9 @@ def t_d_hfair_save_scan(o):
                     oa.press_label(r, r"^Save channel", names, rest=0.8)
                     name, e = _d_saved(o, n, r, t0, r"Saved channel ", f)
                     stations = [x[0] for x in gp._entries_at(r, f)]
-                    m = re.fullmatch(r"([A-Z0-9]{2,6}) (\d{3,5})", name)
+                    # the row's family code and kHz (dialog_aero.c save_cb): VOLMET's codes have a space in them
+                    # ('VOLMET CAR 2950', 12-05), the routes' not ('NAT 8891')
+                    m = re.fullmatch(r"([A-Z0-9]{2,6}(?: [A-Z0-9]{2,6})?) (\d{3,5})", name)
                     if not (name in stations or (m and int(m.group(2)) == f // 1000)):
                         raise Refused(f"{n}: saved {name!r} on {f}: neither a station of the list there ({stations[:4]}) "
                                       f"nor '<route> {f // 1000}'")
@@ -7297,6 +7343,9 @@ def t_d_onair_save(o):
                             raise Refused(f"{n}: named {name!r}, no station of the list on {f1} ({rows1[:3]})")
                         return {"from": f0, "saved": e}
                     res["save"] = oa.each(o, one, wait=120)
+                    # each left on the row it saved (9.660 and 9.670 on 12-05: OUT OF SYNC once the step ended):
+                    # both on the first's again while the difference is still declared
+                    o.both({"freq": int(res["save"][H.A]["saved"]["frequency"]), "mode": gp.AM})
                 s.confirm(str(res["save"]))
         return True, f"On the Air's F5 on both: {res['save'][H.A]}", res
     except Refused as e:
@@ -8208,7 +8257,7 @@ def tests_d(Test, A, B):
         Test("channels-whole-edit", "both RX", "the window's Add (the VFO's freq, mode, AGC, PRE, ATT at the end), Edit "
              "('Channel name', typed), Drag/MFK/Drop (moved up one), Delete under the cursor, Close",
              vk(t_d_channels_edit), 120),
-        Test("channels-whole-handmic", "both RX", "hkey V/M opens Channels, UP/DOWN after/before the last tuned with "
+        Test("channels-whole-handmic", "both RX", "hkey V/M opens Channels, UP/DOWN before/after the last tuned with "
              "its name (CHANNEL 2 for none), LOCK lets them through, FT8 holds them, V/M not over the decoders",
              vk(t_d_channels_handmic), 300),
         Test("cb-whole-save-scan", "both RX (CB receive only)", "CB on 27.185: Save channel 'CB 19' last in the list; "

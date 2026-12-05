@@ -2681,7 +2681,7 @@ def t_scroll_bars(o):
                 ws._ask(o, r, "click the bottom of the thin bar at the right of d's list",
                         _slow(lambda: (_gs(r).get("s.bsel") or 0) >= cb.BANDS_N - 8, 2.0), 180, "D's band near the end")
                 ws._ask(o, r, "drag the bright part of that bar up to its top",
-                        _slow(lambda: (_gs(r).get("s.bsel") or 99) <= 7, 2.0), 180, "D's band near the start")
+                        _slow(lambda: (lambda v: 99 if v is None else v)(_gs(r).get("s.bsel")) <= 7, 2.0), 180, "D's band near the start")
                 res["D"] = _gs(r).get("s.bsel")
                 s.confirm(f"s.bsel {res['D']}")
             with o.step(f"{n}: the mouse on E's TYPE bar and EMERGENCY's rows' bar: a click low each") as s:

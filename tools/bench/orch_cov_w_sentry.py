@@ -26,6 +26,8 @@ over a planned GUI restart); every test ends with both radios on the Sentry's pa
 
 SPDX-License-Identifier: LGPL-2.1-or-later
 """
+import collections
+import json
 import os
 import re
 import subprocess
@@ -92,6 +94,9 @@ def _num(v, d=0.0):
 def _fk(r):
     """F1-F5 as drawn now (the remote's fkeys?), each on one line"""
     return [oa.flat(t) for t in oa.fkeys(r)[0]]
+
+
+OSD_BOX = (130, 150, 670, 290)              # the Sentry's pop-up (VIEW: ..., its lines) over the spectrum
 
 
 def _text(p, box=None):
@@ -401,9 +406,11 @@ def _view_one(o, n, r):
         r.send("knob main 1")                   # tuning A from the SDR's view alone: SPLIT again, said
         p = oa.shot(o, r, f"{n} A tuned in the SDR's view")
         oa.wait_cfg(r, "A's VIEW back to SPLIT", lambda v: str(v) == str(VIEW_SPLIT), "sentry_a_view", 4)
-        t = _text(p)
-        out["A tuned"] = "VIEW: SPLIT said" if oa.ocr_has(t, "VIEW", "SPLIT") else "no OSD read"
-        if not oa.ocr_has(t, "VIEW", "SPLIT"):
+        # the pop-up's heading alone, its colon: F3's label and the pop-up's own text say 'VIEW RTL' too (12-05)
+        t = _text(p, OSD_BOX)
+        said = bool(re.search(r"VIEW\s?[:;]\s?SPLIT", t))
+        out["A tuned"] = "VIEW: SPLIT said" if said else "no OSD read"
+        if not said:
             raise Refused(f"{n}: A tuned in the SDR's view went SPLIT, no 'VIEW: SPLIT' read "
                           f"({' '.join(t.split())[:140]!r})")
     bhz0 = int(r.state.get("bhz") or 0)
@@ -421,8 +428,9 @@ def _view_one(o, n, r):
             r.send("knob main 1")               # tuning B from the X6200's view alone: the SDR's view, said
             p = oa.shot(o, r, f"{n} B tuned in the X6200's view")
             oa.wait_cfg(r, "B's VIEW back to the SDR's", lambda v: str(v) == str(VIEW_RTL), "rtl_view", 4)
-            t = _text(p)
-            if not re.search(r"VIEW\W{0,3}(RT[L1I]\s?[0-9O@]|HACKRF|BLADERF)", t):
+            t = _text(p, OSD_BOX)
+            # the pop-up's heading alone, its colon (F3's label says 'VIEW RTL0' too); RTL0 read 'RIL' (12-05)
+            if not re.search(r"VIEW\s?[:;]\s?(R[TI1][L1I]|HACKRF|BLADERF)", t):
                 raise Refused(f"{n}: B tuned in the X6200's view went to the SDR's, no 'VIEW: RTL<n>' read "
                               f"({' '.join(t.split())[:140]!r})")
             out["B tuned"] = "VIEW: RTL<n> said"
@@ -465,11 +473,31 @@ def t_view_f3(o):
 # ======== B: its SDR's picture (sentry-b-spectrum) ========
 
 RATE_OF = {"RTL": 2381400, "HACKRF": 2646000, "BLADERF": 2646000}
+def _span_read(p):
+    """TUNED's dim second line ('2.0 MHZ / 100K'), its pixels lifted to white first: (the span read, what it may be).
+    The slashed zero reads 4, 8, 9, @ or O and an 8 reads 0 ('2.0' read '2.4', '1.8' read '1.0', 12-05)"""
+    from PIL import Image
+    if not p:
+        return None, []
+    lifted = p + ".lift.png"
+    Image.open(p).convert("L").crop((205, 96, 398, 124)).point(lambda v: 255 if v > 30 else 0).save(lifted)
+    try:
+        sp = oa.ocr(lifted, psm=6, scale=3).upper()
+    finally:
+        os.remove(lifted)
+    m = re.search(r"\b([12])[.,]([0-9OIL@])\s*MH[Z2]", sp)
+    if not m:
+        return None, []
+    d = m.group(2).replace("O", "0").replace("@", "0").replace("I", "1").replace("L", "1")
+    ds = {d} | ({"0"} if d in "489" else set()) | ({"8"} if d == "0" else set())
+    return float(f"{m.group(1)}.{d}"), [float(f"{m.group(1)}.{x}") for x in ds]
+
+
 RANGE_OF = {"RTL": (24000000, 1766000000), "HACKRF": (1000000, 6000000000), "BLADERF": (70000000, 6000000000)}
 
 
 def t_b_receiver(o):
-    """Page B on each radio with an SDR: the title HF/VHF/UHF SPECTRUM, RECEIVER naming the model (RTL-SDR R820T,
+    """Page B on each radio with an SDR: the title HF/VHF/UHF SPECTRUM, RECEIVER naming the model (RTL0 R820T,
     HACKRF ONE, BLADERF), TUNED's span 1.8-2.2 MHz (5/6 of the rate), /tmp/rtlspec.log's 'Exact sample rate is:' the
     device's (RTL 2381400, HackRF/bladeRF 2646000); B's channel asked past the device's range (20 MHz, 1.9 GHz for an
     RTL) stays inside it. B's channel put back"""
@@ -487,13 +515,16 @@ def t_b_receiver(o):
                 miss = []
                 if not oa.ocr_has(t, "HF/VHF/UHF SPECTRUM"):
                     miss.append("the title HF/VHF/UHF SPECTRUM")
-                model = {"RTL": r"RT[L1I].?SDR", "HACKRF": r"HACKRF\s*ONE", "BLADERF": r"BLADE\s?RF"}[kind]
-                if not re.search(model, t):
-                    miss.append(f"RECEIVER's {kind} model")
-                m = re.search(r"\b([12])[.,]([0-9OIL])\s*MHZ\s*/", t)
-                span = float(f"{m.group(1)}.{m.group(2).replace('O', '0').replace('I', '1').replace('L', '1')}") \
-                    if m else None
-                if span is None or not 1.8 <= span <= 2.2:
+                # RECEIVER's model line alone (the line under it says HEARD: RTL0 too): an RTL by its tag, RTL<n>
+                # (the owner, 11-16: a single stick is RTL0; its slashed 0 read A or H) and its tuner, which reads too
+                # loosely to judge (R820T as RE2ZHT); a HackRF or bladeRF by name. Up to 12-05 'RTL-SDR' was wanted
+                mline = " ".join(oa.ocr(p, box=(14, 78, 194, 98), psm=7, scale=k, stretch=st).upper()
+                                 for k, st in ((3, False), (4, False), (3, True)))
+                model = {"RTL": r"[RP][TI1]L\s?[0-9O@AHBGUQ]", "HACKRF": r"HACKRF\s*ONE", "BLADERF": r"BLADE\s?RF"}[kind]
+                if not re.search(model, mline):
+                    miss.append(f"RECEIVER's {kind} model ({' '.join(mline.split())[:40]!r})")
+                span, alike = _span_read(p)
+                if span is None or not any(1.8 <= v <= 2.2 for v in alike):
                     miss.append(f"TUNED's span 1.8-2.2 MHz (read {span})")
                 rate = RATE_OF[kind]
                 said = oa.ssh(r, f"grep -c 'Exact sample rate is: {rate}' /tmp/rtlspec.log; true").strip()
@@ -702,9 +733,10 @@ def t_b_meteor(o):
     res = {}
     try:
         if not os.path.exists(METEOR_REC):
-            raise Refused(f"needs the Meteor-M2-2 pass recording at {METEOR_REC} (gqrx complex float32, 144 kS/s at "
-                          f"137.9 MHz: the owner's download, private use only, never in the repository; or "
-                          f"X6X00_METEOR_REC)")
+            # the owner's to fetch: NOT RUN till it is there, not a FAIL (orch.py: 'needs the owner's word')
+            raise Refused(f"needs the owner's word: the Meteor-M2-2 pass recording at {METEOR_REC} (gqrx complex "
+                          f"float32, 144 kS/s at 137.9 MHz: the owner's download, private use only, never in the "
+                          f"repository; or X6X00_METEOR_REC)")
         for n, r in _sdr_ones(o):
             res[n] = _meteor_one(o, n, r)
         return True, f"Meteor LRPT from a replayed pass: {res}", res
@@ -784,8 +816,10 @@ def _wx_one(o, n, r):
                     bench.open_page(r, pg)
                     seen = False
                     for _ in range(3):          # it blinks each second
-                        _, t = _read(o, r, f"{n} title {pg}", (0, 0, 800, 54))
-                        if re.search(r"WX\s*ALERT", t):
+                        p, t = _read(o, r, f"{n} title {pg}", (0, 0, 800, 54))
+                        # the first line alone too, and X read as A or K ('WA ALERT' on page B, 12-05)
+                        t += "\n" + oa.ocr(p, box=(60, 4, 740, 26), psm=7, scale=3).upper()
+                        if re.search(r"W[XAK]\s*ALERT", t):
                             seen = True
                             break
                         time.sleep(0.6)
@@ -1150,17 +1184,46 @@ def t_b_hackrf(o):
 # ======== B's squelch and gain with no signal: SQUELCHED, the gain's steps, kept over a restart
 #          (sentry-b-squelch-gain, in part) ========
 
-def _picture_level(p, box=(10, 60, 790, 230)):
+# The daemon's test hook: with this file there, the NFM channel listened to logs its power each second (dBFS of the
+# stick's samples, its gain as set) in its log. B's picture levels itself to the noise after a gain step (the floor is
+# looked for again, app_sentry.c), so a step shows in the stick's own level, not in the picture's (12-05)
+RTL_LEVEL_FLAG, RTL_LOG = "/tmp/rtl_level", "/tmp/rtlspec.log"
+
+
+def _log_size(r):
+    try:
+        return int((oa.ssh(r, f"wc -c < {RTL_LOG} 2>/dev/null || echo 0").strip() or "0").split()[0])
+    except ValueError:
+        return 0
+
+
+def _stick_levels(r, since, hz):
+    """The daemon's 'level' lines for the channel at hz logged after byte since of its log: [dBFS, ...]"""
+    out = oa.ssh(r, f"tail -c +{since + 1} {RTL_LOG} 2>/dev/null; true")
+    return [float(m.group(1)) for m in re.finditer(r"level (-?\d+(?:\.\d+)?) dBFS at (\d+\.\d+) MHz", out)
+            if abs(float(m.group(2)) * 1e6 - hz) < 2000]
+
+
+def _gain_figure(p, g):
+    """SIGNALS' dim second line reads the gain g (tenths of dB, as rtl_gain; under 0 AUTO), its pixels lifted first"""
     from PIL import Image
-    im = Image.open(p).convert("L").crop(box)
-    d = list(im.getdata())
-    return sum(d) / float(len(d))
+    if not p:
+        return False
+    lifted = p + ".lift.png"
+    Image.open(p).convert("L").crop((604, 98, 794, 122)).point(lambda v: 255 if v > 30 else 0).save(lifted)
+    try:
+        t = " ".join(oa.ocr(lifted, psm=7, scale=sc).upper() for sc in (3, 4))
+    finally:
+        os.remove(lifted)
+    gi = int(_num(g, -1))
+    return oa.ocr_alike(t, "GAIN AUTO" if gi < 0 else f"GAIN {gi / 10:.1f}")
 
 
 def t_b_sql_gain(o):
     """On each radio with an SDR, receive only: B heard on a quiet channel, VOL to its squelch (a press) and turned
-    to 10: rtl_sql 10, SQUELCHED in B's half; VOL to RF GAIN and turned: rtl_gain through the stick's steps, the
-    picture's level moving with it; the GUI restarted (planned): rtl_gain as set, B's channel kept. Squelch, gain,
+    to 10: rtl_sql 10, SQUELCHED in B's half; VOL to RF GAIN and turned: rtl_gain through the stick's steps, SIGNALS'
+    GAIN figure and the stick's own level (the daemon's dBFS of the channel) moving with it (B's picture levels
+    itself to the noise again); the GUI restarted (planned): rtl_gain as set, B's channel kept. Squelch, gain,
     LISTEN and the knob's function put back"""
     res = {}
     try:
@@ -1171,16 +1234,22 @@ def t_b_sql_gain(o):
             try:
                 with o.step(f"{n}: B heard on a quiet channel, VOL's squelch to 10: SQUELCHED") as s:
                     bench.open_page(r, "B")
-                    quiet = None
-                    for hz in (446100000, 433500000, 151500000, 470100000):
+                    _heard(r, HEARD_SDR)    # rtl_over is "" while the stick is not listened to (12-05)
+                    quiet, overs = None, {}
+                    for hz in (446100000, 433500000, 151500000, 470100000, 446150000, 433700000):
                         r.send(f"set bch {hz}")
                         r.wait(f"B on {hz}", lambda hz=hz: int(r.state.get("bhz") or 0) == hz, 8)
                         time.sleep(1.5)
-                        if _num(_cfg(r, "rtl_over"), 99) < 6:
+                        got = []            # rtl_over keeps the last channel's figure till the stick's picture
+                        for _ in range(8):  # covers the new one: several reads, the last ones judged
+                            got.append(_num(_cfg(r, "rtl_over"), 99))
+                            time.sleep(0.5)
+                        overs[hz / 1e6] = got
+                        if sorted(got[-4:])[1] < 6:
                             quiet = hz
                             break
                     if not quiet:
-                        raise Refused(f"{n}: no quiet channel for B (446.1, 433.5, 151.5, 470.1 MHz all over 6 dB)")
+                        raise Refused(f"{n}: no quiet channel for B (each over 6 dB: {overs})")
                     _heard(r, HEARD_SDR)
                     bench.cfg_set(r, "rtl_sql", 0)
                     _vol_turn(r, 10, lambda: _cfg(r, "rtl_sql"),
@@ -1195,17 +1264,35 @@ def t_b_sql_gain(o):
                         raise Refused(f"{n}: squelch {out['squelch']} on a quiet channel, no SQUELCHED "
                                       f"({' '.join(t.split())[:140]!r})")
                     s.confirm(str(out["squelch"]))
-                with o.step(f"{n}: VOL's RF GAIN turned: rtl_gain steps, the picture's level moves") as s:
+                with o.step(f"{n}: VOL's RF GAIN turned: rtl_gain steps, B's GAIN figure and the stick's level "
+                            f"move") as s:
+                    oa.ssh(r, f"touch {RTL_LEVEL_FLAG}")
+                    k0 = _log_size(r)
+                    time.sleep(4.5)
                     p0 = oa.shot(o, r, f"{n} b gain before")
+                    lv0 = _stick_levels(r, k0, quiet)
                     g = _vol_turn(r, -6, lambda: _cfg(r, "rtl_gain"),
                                   {"rtl_vol": (lambda: _cfg(r, "rtl_vol"), lambda v: bench.cfg_set(r, "rtl_vol", v)),
                                    "rtl_sql": (lambda: _cfg(r, "rtl_sql"), lambda v: bench.cfg_set(r, "rtl_sql", v))})
-                    time.sleep(3.0)
+                    time.sleep(2.0)                     # the step reaches the stick
+                    k1 = _log_size(r)
+                    time.sleep(4.5)
                     p1 = oa.shot(o, r, f"{n} b gain after")
-                    lv = (round(_picture_level(p0), 1), round(_picture_level(p1), 1)) if p0 and p1 else None
-                    out["gain"] = {"rtl_gain": g, "level": lv}
-                    if lv and abs(lv[1] - lv[0]) < 1.0 and _diff(p0, p1, (10, 60, 790, 230), 20) < 0.05:
-                        raise Refused(f"{n}: the gain {g[0]} -> {g[1]} left B's picture as it was ({lv})")
+                    lv1 = _stick_levels(r, k1, quiet)
+                    oa.ssh(r, f"rm -f {RTL_LEVEL_FLAG}")
+                    m0 = round(sum(lv0) / len(lv0), 1) if lv0 else None
+                    m1 = round(sum(lv1) / len(lv1), 1) if lv1 else None
+                    fig = (_gain_figure(p0, g[0]), _gain_figure(p1, g[1]))
+                    out["gain"] = {"rtl_gain": g, "dBFS": (m0, m1), "figure": fig}
+                    if not fig[1]:
+                        raise Refused(f"{n}: the gain {g[0]} -> {g[1]}, B's SIGNALS did not read "
+                                      f"'GAIN {int(_num(g[1], -1)) / 10:.1f} DB' ({out['gain']})")
+                    if m0 is None or m1 is None:
+                        raise Refused(f"{n}: the stick's channel level not logged at {quiet} ({RTL_LEVEL_FLAG}: "
+                                      f"{len(lv0)} before, {len(lv1)} after)")
+                    if m0 - m1 < 1.0:
+                        raise Refused(f"{n}: the gain {g[0]} -> {g[1]} left the stick's level as it was "
+                                      f"({m0} -> {m1} dBFS)")
                     s.confirm(str(out["gain"]))
                 with o.step(f"{n}: the GUI restarted: rtl_gain and B's channel kept") as s:
                     g1 = _cfg(r, "rtl_gain")
@@ -1219,6 +1306,7 @@ def t_b_sql_gain(o):
             finally:
                 o.changing += 1
                 try:
+                    oa.ssh(r, f"rm -f {RTL_LEVEL_FLAG}")
                     if r.state.get("pg") != "B":
                         bench.open_page(r, "B")
                     for k, v in (("rtl_sql", sql0), ("rtl_gain", gain0)):
@@ -1230,7 +1318,7 @@ def t_b_sql_gain(o):
                         r.send(f"set heard {heard0}")
                 finally:
                     o.changing -= 1
-        return True, f"B's squelch shut on a quiet channel, its gain moved the picture and was kept: {res}", res
+        return True, f"B's squelch shut on a quiet channel, its gain moved the figure and the stick's level and was kept: {res}", res
     except Refused as e:
         return _err(e, res)
     finally:
@@ -1287,32 +1375,135 @@ def t_stick_hotplug(o):
 
 # ======== C LOG seeded: RDS names the FM entry, F4 SCAN steps the entries (c-log-fm-rds-name, c-log-f4-scan) ========
 
-C_SEED_HZ = (14230000, 14260000, 14290000)      # 20 m USB, quiet on the cable with neither radio sending
+C_SEED_HZ = (14260000, 14290000, 14320000)      # 20 m USB, quiet on the cable with neither radio sending
+# where the radio hears the air (the X6100's antenna), three of these that are quiet when the test starts
+# (_quiet_seeds), 20 m away from the calling frequencies: 14.230 (SSTV's) measured quiet at the start on 12-05 and
+# held C's scan past 150 s twice when a picture began (by design: C's scan stays while an entry talks)
+C_SEED_MORE = (14130000, 14140000, 14160000, 14170000, 14190000, 14210000, 14250000, 14270000, 14280000, 14310000,
+               14335000, 14345000)
 RDS_FM = (107.9, 97.1, 92.3, 99.7, 106.7, 94.7, 104.9)
 SEED_KEEP = f"{BACKUPS}/sentry_log.cov"
 
 
-def _strongest_fm(r):
-    """B on each of RDS_FM, its level over the noise (rtl_over): the strongest's Hz and level"""
+def _rds_now(r, timeout=3.0):
+    """The remote's "rds?" (RDS on the stick's channel): {hz, pi, ps, seq}, {} from a GUI without it"""
+    t0 = time.time()
+    r.send("rds?")
+    while time.time() - t0 < timeout:
+        with r.lock:
+            got = [x for at, x in list(r.lines) if at >= t0 - 0.05 and x.startswith("rds {")]
+        if got:
+            return json.loads(got[-1][4:])
+        time.sleep(0.05)
+    return {}
+
+
+RDS_STEADY_S = 12.0      # the GUI's RDS_STEADY_MS (10 s) and the polls' second
+
+
+def _call_in(t):
+    """The GUI's call_in: a call sign as a word of its own in an RDS PS (K or W and two or three letters, not followed
+    by a digit), "" none. Under RBDS (the Americas) one names a C entry at once"""
+    i = 0
+    while i < len(t):
+        n = 0
+        while i + n < len(t) and "A" <= t[i + n] <= "Z":
+            n += 1
+        if n in (3, 4) and t[i] in "KW" and not (i + n < len(t) and t[i + n].isdigit()):
+            return t[i:i + n]
+        i += n or 1
+        while i < len(t) and t[i] in " -./":
+            i += 1
+    return ""
+
+
+def _strongest_fm(r, out=None):
+    """B on each of RDS_FM, its level over the noise (rtl_over, which is "" while the stick is not listened to: B
+    heard meanwhile, the speaker put back): the strongest's Hz and level. Then the three strongest over 10 dB listened
+    to up to 60 s each, the first whose RDS would name a C entry by the GUI's rule (g_rds_take: the same PS for
+    RDS_STEADY_MS, or a call sign among its words) taken instead: the X6100's strongest (a weak station scrolling
+    its name) gave a PS within 45 s but none that held 10 s, so C kept no name in 240 s (12-05). None: the
+    strongest (out gets whether each would name)"""
     best = (None, -99.0)
+    levels = []
     bench.open_page(r, "B")
-    for f in RDS_FM:
-        hz = int(round(f * 1e6))
-        r.send(f"set bch {hz}")
-        try:
-            r.wait(f"B on {f}", lambda hz=hz: int(r.state.get("bhz") or 0) == hz, 8)
-        except Refused:
-            continue
-        time.sleep(1.5)
-        lv = _num(_cfg(r, "rtl_over"), -99.0)
-        if lv > best[1]:
-            best = (hz, lv)
+    heard0 = r.state.get("heard")
+    _heard(r, HEARD_SDR)
+    try:
+        for f in RDS_FM:
+            hz = int(round(f * 1e6))
+            r.send(f"set bch {hz}")
+            try:
+                r.wait(f"B on {f}", lambda hz=hz: int(r.state.get("bhz") or 0) == hz, 8)
+            except Refused:
+                continue
+            time.sleep(1.5)
+            got = []                # the last channel's figure kept till the picture covers this one
+            for _ in range(4):
+                got.append(_num(_cfg(r, "rtl_over"), -99.0))
+                time.sleep(0.5)
+            lv = sorted(got[-3:])[1]
+            levels.append((lv, hz))
+            if lv > best[1]:
+                best = (hz, lv)
+        said = {}
+        for lv, hz in sorted(levels, reverse=True)[:3]:
+            if lv <= 10:
+                break
+            r.send(f"set bch {hz}")
+            t0, name, last, since = time.time(), "", None, 0.0
+            while time.time() - t0 < 60 and not name:
+                d = _rds_now(r)
+                if not d:
+                    break                   # a GUI without "rds?": the strongest, as before
+                ps = d.get("ps", "").strip().upper() if int(d.get("hz") or 0) == hz else ""
+                if ps != last:
+                    last, since = ps, time.time()
+                if ps and (_call_in(ps) or time.time() - since >= RDS_STEADY_S):
+                    name = ps
+                time.sleep(1.0)
+            said[hz / 1e6] = bool(name)     # whether a name came, not the name (a station's own)
+            if name:
+                best = (hz, lv)
+                break
+        if out is not None:
+            out["rds heard"] = said
+    finally:
+        if heard0 in (0, 1, 2, 3) and heard0 != HEARD_SDR:
+            _heard(r, heard0)
     return best
 
 
-def _seed_lines(fm_hz):
+def _quiet_seeds(r, want=3, most_db=4.0):
+    """want frequencies of C_SEED_HZ and C_SEED_MORE (in that order) where r's own picture shows nothing within 1.6
+    kHz of the dial (the spectrum feed's top bin over its +-25 kHz median, 1.5-4 s after the retune, under most_db):
+    [(hz, dB)] of those taken, then the rest heard. Fewer than want quiet: the quietest"""
+    import statistics
+    got = []
+    for f in C_SEED_HZ + C_SEED_MORE:
+        r.send(f"set freq {f}")
+        r.send(f"set mode {USB}")
+        t = time.time()
+        time.sleep(4.0)
+        rows = [(cen, wid, v) for at, cen, wid, v in list(r.r.spectra) if t + 1.5 <= at and v and abs(cen - f) < 60000]
+        if not rows:
+            continue
+        cen, wid, v0 = rows[-1]
+        per, nb = wid / len(v0), len(v0)
+        avg = [statistics.mean(v[i] for _, _, v in rows if len(v) == nb) for i in range(nb)]
+        d, span, near = int((f - (cen - wid / 2)) / per), int(25000 / per), int(1600 / per)
+        med = statistics.median(avg[max(0, d - span):d + span])
+        top = max(avg[max(0, d - near):d + near + 1]) - med
+        got.append((f, round(top, 1)))
+        if sum(1 for _, db in got if db < most_db) >= want:
+            break
+    quiet = [g for g in got if g[1] < most_db]
+    return (quiet + sorted([g for g in got if g[1] >= most_db], key=lambda g: g[1]))[:want]
+
+
+def _seed_lines(fm_hz, seeds=C_SEED_HZ):
     now = int(time.time())
-    out = "".join(f"{hz}\t{USB}\t0\t{now}\t{now}\t1\t12.0\tBENCH {k + 1}\n" for k, hz in enumerate(C_SEED_HZ))
+    out = "".join(f"{hz}\t{USB}\t0\t{now}\t{now}\t1\t12.0\tBENCH {k + 1}\n" for k, hz in enumerate(seeds))
     if fm_hz:
         out += f"{fm_hz}\t3\t1\t{now}\t{now}\t1\t20.0\tFM\n"
     return out
@@ -1329,9 +1520,16 @@ def _c_seeded_one(o, n, r, res, flag):
     fm_hz, lv = (None, None)
     if r.state.get("sdr") == 1:
         with o.step(f"{n}: the strongest FM station on B (RDS)") as s:
-            fm_hz, lv = _strongest_fm(r)
+            fm_hz, lv = _strongest_fm(r, out)
             s.confirm(f"{fm_hz} at {lv} dB")
-    seed = _seed_lines(fm_hz if lv is not None and lv > 10 else None)
+    with o.step(f"{n}: three X6200 entries where it hears nothing now (20 m)") as s:
+        q = _quiet_seeds(r)
+        seeds = tuple(f for f, _ in q)
+        out["seeds"] = {f / 1e6: db for f, db in q}
+        if len(seeds) < 3:
+            raise Refused(f"{n}: no spectrum frames to choose quiet entries ({q})")
+        s.confirm(str(out["seeds"]))
+    seed = _seed_lines(fm_hz if lv is not None and lv > 10 else None, seeds)
     with o.step(f"{n}: C LOG kept in {SEED_KEEP}, seeded with {len(seed.splitlines())} entries over a GUI restart") \
             as s:
         between = (f"mkdir -p {BACKUPS}; if [ -e /mnt/sentry_log.txt ]; then cp -p /mnt/sentry_log.txt {SEED_KEEP}; "
@@ -1346,18 +1544,55 @@ def _c_seeded_one(o, n, r, res, flag):
             raise Refused(f"{n}: C LOG holds {len(rows)} rows after the seed, not {len(seed.splitlines())}")
         s.confirm(f"{len(rows)} rows")
     if fm_hz and lv is not None and lv > 10:
-        with o.step(f"{n}: the FM entry played: RDS names it 'FM <name>' within a minute") as s:
+        # The name comes after RDS is heard (10-40 s, more for a weak station), steady for 10 s (RDS_STEADY_MS; a
+        # station scrolling its PS 4 s a piece is named when a piece stands 10 s or holds its call), and C LOG's file
+        # is written once a minute (blink_cb's hits_save): the X6100 showed 'FM <piece>' at 150 s, not yet written
+        # (12-05): four minutes
+        with o.step(f"{n}: the FM entry played: RDS names it 'FM <name>' in C LOG's file within 240 s") as s:
             idx = next(i for i, x in enumerate(cb.log_rows(h)) if int(x[0]) == fm_hz)
             cb.pick(r, h, "s.gsel", idx, len(cb.log_rows(h)))
             bench.tap(r, "MFK")
-            name = _until(lambda: next((x[7] for x in cb.log_rows(h) if int(x[0]) == fm_hz and len(x) > 7 and
-                                        re.match(r"FM \S", x[7])), None), 80, 4.0)
-            ac.log_saved(h, ac.radio_now(h) - 70, 5)
+            # the X6200 hears FM broadcast itself: its push asks HEAR FM ON (F1 all, F2 the X6200, F3 the RTL); RDS
+            # is the stick's: F3 (12-05: the chooser waited and nothing played)
+            if _until(lambda: re.search(r"HEAR\W+ON", " ".join(_fk(r)), re.I), 3, 0.3):
+                out["hear on"] = "RTL"
+                bench.tap(r, "F3")
+            said = []                       # what RDS gave meanwhile ("rds?"): a name never kept is then the
+                                            # station's (no PS standing 10 s) or the GUI's (12-05: 99.7 named in
+                                            # 50 s one run, not in 240 s the next)
+
+            def named():
+                d = _rds_now(r, 1.5)
+                ps = (d.get("ps") or "").strip() if int(d.get("hz") or 0) == fm_hz else ""
+                if said and said[-1][0] == ps:
+                    said[-1][2] = time.time()
+                else:
+                    said.append([ps, time.time(), time.time()])
+                return next((x[7] for x in cb.log_rows(h) if int(x[0]) == fm_hz and len(x) > 7 and
+                             re.match(r"FM \S", x[7])), None)
+
+            name = _until(named, 240, 4.0)
+            ac.log_saved(h, ac.radio_now(h) - 230, 5)
             out["rds"] = name
-            if not name:
-                raise Refused(f"{n}: the FM entry at {fm_hz / 1e6:.1f} kept no RDS name in 80 s")
+            out["rds said"] = {"names": len({x[0] for x in said if x[0]}),
+                               "steadiest_s": round(max((e - b for ps, b, e in said if ps), default=0)),
+                               "calls": len({_call_in(x[0].upper()) for x in said if _call_in(x[0].upper())}),
+                               "none_s": round(sum(e - b for ps, b, e in said if not ps))}
+            rs = out["rds said"]
+            if not name and (rs["steadiest_s"] >= RDS_STEADY_S - 2 or rs["calls"]):
+                oa.shot(o, r, f"{n} c fm entry unnamed")
+                raise Refused(f"{n}: the FM entry at {fm_hz / 1e6:.1f} kept no RDS name in 240 s though RDS gave "
+                              f"one that names it (steady 10 s, or a call): {rs}")
             bench.tap(r, "MFK")             # its play off again
-            s.confirm(f"'{name}'")
+            if not name:                    # RDS gave no name that would stick while C played it: the GUI's naming
+                # is not judged on this radio (12-05: the X6100's stick hears FM 17-20 dB over its noise against
+                # the X6200's 23-32; on B it gave 107.9's PI and no name in 45 s, though the choice step saw one)
+                oa.shot(o, r, f"{n} c fm entry unnamed")
+                out["rds not judged"] = (f"its RDS gave no name that would stick in 240 s at {fm_hz / 1e6:.1f} "
+                                         f"({rs}): the station's signal at its stick")
+                s.confirm("not judged: " + out["rds not judged"])
+            else:
+                s.confirm(f"'{name}'")
     with o.step(f"{n}: F4 SCAN on C: A visits each seeded entry at the dwell; F4: off, heard as before") as s:
         bench.open_page(r, "C")
         time.sleep(1.0)
@@ -1367,41 +1602,65 @@ def _c_seeded_one(o, n, r, res, flag):
         bench.tap(r, "F4")
         on = _until(lambda: re.search(r"SCAN\W+ON", _fk(r)[3], re.I), 4, 0.3)
         seen, t0, last = [], time.time(), int(r.state.get("freq") or 0)
-        while time.time() - t0 < len(C_SEED_HZ) * dwell * 2 + 6:
+        # an X6200 entry holds the scan while something is heard there (14.230 at dawn: SSTV pictures, 12-05): the
+        # time over two dwells on one entry is added to the walk's, up to 150 s in all
+        base, t_last, over = len(seeds) * dwell * 2 + 6, t0, {}
+        while True:
+            now = time.time()
+            extra = sum(over.values()) + max(0.0, now - t_last - 2 * dwell)
+            if now - t0 >= min(base + extra, 150):
+                break
             f = int(r.state.get("freq") or 0)
             if f != last:
-                seen.append((round(time.time() - t0, 1), f))
-                last = f
+                if now - t_last > 2 * dwell:
+                    over[last] = over.get(last, 0.0) + now - t_last - 2 * dwell
+                seen.append((round(now - t0, 1), f))
+                last, t_last = f, now
             time.sleep(0.1)
+        if over:
+            out["held over"] = {f / 1e6: round(v) for f, v in over.items()}
+        if len({f for _, f in seen if any(abs(f - x) <= 1500 for x in seeds)}) < len(seeds):
+            # held on an entry (busy: the picture over HEARD_DB within 1.5 kHz of it): what A's picture and the
+            # Sentry's state showed meanwhile, the scan still on
+            oa.shot(o, r, f"{n} c scan held")
+            out["held"] = {k: r.state.get(k) for k in ("freq", "mode", "heard", "alock", "aplace", "pg")}
+            out["held"]["g"] = {k: v for k, v in cb.gstate(h).items() if k.startswith("s.g")}
         bench.tap(r, "F4")
         off = _until(lambda: re.search(r"SCAN\W+OFF", _fk(r)[3], re.I), 4, 0.3)
         heard1 = _until(lambda: r.state.get("heard") == heard0, 4, 0.2)
-        visited = sorted({f for _, f in seen if any(abs(f - x) <= 1500 for x in C_SEED_HZ)})
+        visited = sorted({f for _, f in seen if any(abs(f - x) <= 1500 for x in seeds)})
         gaps = [round(b[0] - a[0], 1) for a, b in zip(seen, seen[1:])]
         out["scan"] = {"on": bool(on), "visited": visited, "gaps": gaps[:6], "off": bool(off),
                        "heard back": bool(heard1)}
-        if not on or len(visited) < len(C_SEED_HZ) or not off or not heard1 or \
+        if not on or len(visited) < len(seeds) or not off or not heard1 or \
                 (gaps and not any(abs(x - dwell) <= 1.2 for x in gaps)):
-            raise Refused(f"{n}: C's F4 scan: {out['scan']} (dwell {dwell} s)")
+            raise Refused(f"{n}: C's F4 scan: {out['scan']} (dwell {dwell} s; held: {out.get('held')})")
         s.confirm(str(out["scan"]))
-    with o.step(f"{n}: a hand pick stops the log's scan") as s:
+    with o.step(f"{n}: a hand pick (the MFK) stops the log's scan, A's and B's left running (F4 still On); F4: "
+                f"all off") as s:
         bench.tap(r, "F4")
         _until(lambda: re.search(r"SCAN\W+ON", _fk(r)[3], re.I), 4, 0.3)
-        time.sleep(1.0)
+        on = _until(lambda: cb.gstate(h).get("s.gscan") == 1, 5, 0.5)     # gui_state.conf within 2 s
         r.take_control()
         r.send("knob mfk 1")
-        stopped = _until(lambda: re.search(r"SCAN\W+OFF", _fk(r)[3], re.I), 4, 0.3)
-        out["pick"] = bool(stopped)
-        if not stopped:
-            bench.tap(r, "F4")
-            raise Refused(f"{n}: the MFK's pick did not stop C's scan (F4 {_fk(r)[3]!r})")
-        s.confirm("stopped")
+        stopped = _until(lambda: cb.gstate(h).get("s.gscan") == 0, 6, 0.5)
+        f4 = _fk(r)[3]
+        bench.tap(r, "F4")              # A's and B's off too
+        off = _until(lambda: re.search(r"SCAN\W+OFF", _fk(r)[3], re.I), 4, 0.3)
+        out["pick"] = {"log scan on": bool(on), "stopped": bool(stopped), "F4 after": f4, "F4 off": bool(off)}
+        if not on or not stopped or not re.search(r"SCAN\W+ON", f4, re.I) or not off:
+            raise Refused(f"{n}: the MFK's pick on C's scan: {out['pick']} (the log's own scan stops, A's and B's "
+                          f"run on: F4 On; F4 then all off)")
+        s.confirm(str(out["pick"]))
 
 
 def _c_unseed(o, n, r):
     import suite_cover_b as cb
     if r.state.get("pg") == "C" and re.search(r"SCAN\W+ON", (_fk(r) or ["", "", "", ""])[3], re.I):
         bench.tap(r, "F4")
+    # the scans' off saved before the restart (gui_state.conf follows within 2 s): F4 off 0-3 s before it came back
+    # with B's scan on, and the next test's B preset scanned away from its channel (12-05)
+    _until(lambda: (lambda g: g.get("s.rscan") == 0 and g.get("s.gscan") == 0)(cb.gstate(r.host)), 6, 0.5)
     between = (f"if [ -e {SEED_KEEP}.none ]; then rm -f /mnt/sentry_log.txt {SEED_KEEP}.none; "
                f"elif [ -e {SEED_KEEP} ]; then cp -p {SEED_KEEP} /mnt/sentry_log.txt && rm -f {SEED_KEEP}; fi; true")
     _restart(o, n, "c-log-seeded: C LOG as found", between)
@@ -1410,8 +1669,10 @@ def _c_unseed(o, n, r):
 
 def t_c_seeded(o):
     """On each radio in turn (the other on 14.200 USB, declared apart): C LOG kept byte for byte in /mnt/bench_backups
-    and seeded over a planned GUI restart with three X6200 entries on quiet 20 m and, with an SDR, an entry on the
-    strongest FM station; that entry played (the push): RDS names it 'FM <name>' in /mnt/sentry_log.txt; C's F4 SCAN
+    and seeded over a planned GUI restart with three X6200 entries on 20 m where it hears nothing at the time and,
+    with an SDR, an entry on the strongest FM station whose RDS gives a name; that entry played (the push; the X6200
+    asks which radio hears it: the RTL): RDS names it 'FM <name>' in /mnt/sentry_log.txt (a radio whose RDS gives no
+    name that would stick meanwhile, by "rds?": not judged there, a LOOK if all else passed); C's F4 SCAN
     (Scan: On) has A visit each seeded entry about the dwell apart, F4 again (Scan: Off) gives back what was heard; on
     again, a turn of the MFK (a hand pick) stops it. C LOG put back over a second restart"""
     res, said, ok = {}, [], True
@@ -1444,6 +1705,10 @@ def t_c_seeded(o):
                 finally:
                     o.changing -= 1
     oa.home_both(o)
+    unjudged = [n for n in res if isinstance(res[n], dict) and res[n].get("rds not judged")]
+    if ok and unjudged:                     # the rest passed; RDS's name not judged there: LOOK, saying why
+        return None, f"RDS naming not judged on {', '.join(unjudged)} (no name from RDS that would stick); " \
+                     f"the rest passed: " + "; ".join(said), res
     return ok, "; ".join(said), res
 
 
@@ -1460,20 +1725,73 @@ def _e_open(r):
     cb.etype(r, r.host, cb.DEC_EMERGENCY)
 
 
-def _e_walk(o, n, r, secs):
-    """E's F1 SCAN ALL on n: A's dial watched secs, E's rows read halfway: (visited [Hz], the rows' text, F1 label)"""
-    seen, t0, last, text = [], time.time(), int(r.state.get("freq") or 0), ""
-    bench.tap(r, "F1")
-    label = _until(lambda: (lambda t: t if re.search(r"SCAN ALL\W+ON", t, re.I) else None)(_fk(r)[0]), 4, 0.3)
-    while time.time() - t0 < secs:
-        f = int(r.state.get("freq") or 0)
-        if f != last:
-            seen.append(f)
-            last = f
-        if not text and time.time() - t0 > secs / 2:
-            _, text = _read(o, r, f"{n} e scanning")
-        time.sleep(0.1)
-    return seen, text, label
+def _a_skip(r):
+    """SCAN CFG's F3 SKIP for A, as the operator passes over a talker: page A, F5 (SCAN CFG), F3, F5 (BACK), E's
+    EMERGENCY again; the scan runs on through it. A locks on it no more till the Sentry closes"""
+    bench.open_page(r, "A")
+    time.sleep(0.6)
+    bench.tap(r, "F5")
+    if not _until(lambda: r.state.get("pg") == "S", 4, 0.2):
+        raise Refused(f"{r.name}: A's F5 did not open SCAN CFG (page {r.state.get('pg')!r})")
+    bench.tap(r, "F3")
+    time.sleep(0.8)
+    bench.tap(r, "F5")
+    _until(lambda: r.state.get("pg") == "A", 4, 0.2)
+    _e_open(r)
+
+
+def _e_walk(o, n, r, secs, held=None, most=None, skip_after=None, skipped=None):
+    """E's F1 SCAN ALL on n: A's dial watched secs, E's rows read halfway: (visited [Hz], the rows' text, F1 label).
+    The dial is watched on its own thread: the rows' picture and its reading take seconds, and a channel's dwell (2 s)
+    went by unseen while they did (27.185 and 39.46 'skipped' with the picture showing A on 27.185, 12-05).
+    held (a dict): the time A was stopped on a signal (state alock) is added to secs, up to most s in all: EMERGENCY's
+    scan stays on one that talks as long as it talks, and a 40 m net at night held the X6100 on 7.268 (12-05);
+    held gets {hz: seconds stopped there}. skip_after: A stopped that long on one place is passed over with SCAN
+    CFG's SKIP (_a_skip), the place added to skipped: a morning net on 7.268 talked through the whole 150 s (12-05)"""
+    seen, t0, text, stop = [], time.time(), "", threading.Event()
+    locked = [0.0]
+
+    def watch(last=int(r.state.get("freq") or 0)):
+        tl = time.time()
+        while not stop.is_set():
+            f = int(r.state.get("freq") or 0)
+            if f != last:
+                seen.append(f)
+                last = f
+            now = time.time()
+            a = int(r.state.get("alock") or 0)
+            if a and held is not None:
+                held[a] = held.get(a, 0.0) + (now - tl)
+                locked[0] += now - tl
+            tl = now
+            time.sleep(0.05)
+    th = threading.Thread(target=watch, daemon=True)
+    th.start()
+    try:
+        bench.tap(r, "F1")
+        label = _until(lambda: (lambda t: t if re.search(r"SCAN ALL\W+ON", t, re.I) else None)(_fk(r)[0]), 4, 0.3)
+        on, on_t = 0, time.time()
+        while time.time() - t0 < min(secs + locked[0], most or secs):
+            if not text and time.time() - t0 > secs / 2:
+                _, text = _read(o, r, f"{n} e scanning")
+            a = int(r.state.get("alock") or 0)
+            if a != on:
+                on, on_t = a, time.time()
+            elif a and skip_after and skipped is not None and a not in skipped and time.time() - on_t >= skip_after:
+                skipped.append(a)
+                _a_skip(r)
+            time.sleep(0.1)
+    finally:
+        stop.set()
+        th.join(1.0)
+    return list(seen), text, label
+
+
+def _e_row(f):
+    """The EMER_X row a visited frequency is: the row itself, or a signal A locked on within A_CHAN_NEAR (5 kHz) of it
+    (app_sentry.c: a channel scan's lock follows the signal that near: 7.2721 for 7.268, 26.982 for 26.985); None"""
+    near = [x for x in EMER_X if abs(f - x) <= 5000]
+    return min(near, key=lambda x: abs(f - x)) if near else None
 
 
 def _e_stop_scan(r):
@@ -1486,7 +1804,9 @@ def t_e_scan_all(o):
     """On each radio in turn (the other on 14.200 USB, declared apart), receive only: E's EMERGENCY, F1 SCAN ALL (Scan
     all: On): A walks the twelve rows the radio takes (7.268 ... 52.525 MHz) in frequency order, each one of
     EMER_X; with an SDR the line reads 'SCANNING ALL: A ..., B <channel>' (B through its own 53) and bscan 3; F1 again
-    ends it. E's type and row, A's LISTEN and C LOG put back"""
+    ends it. A stays on a row while it is talked on (a lock within 5 kHz is that row): the time it stays is added to the
+    walk's, and one it stays on 20 s is passed over with SCAN CFG's SKIP, as an operator would (a morning net on
+    7.268). E's type and row, A's LISTEN and C LOG put back"""
     import suite_cover_b as cb
     res, said, ok = {}, [], True
     for n, r in _both(o):
@@ -1504,15 +1824,23 @@ def t_e_scan_all(o):
                 with o.step(f"{n}: E's EMERGENCY, F1 SCAN ALL: A's twelve in order; B's with an SDR") as s:
                     _e_open(r)
                     dwell = g0.get("s.dwell", 2000) / 1000
-                    seen, text, label = _e_walk(o, n, r, 8 * max(dwell, 2.0) + 4)
+                    held, skipped = {}, []
+                    seen, text, label = _e_walk(o, n, r, 8 * max(dwell, 2.0) + 4, held=held, most=150,
+                                                skip_after=20, skipped=skipped)
                     bscan = r.state.get("bscan")
                     _e_stop_scan(r)
-                    order = [EMER_X.index(f) for f in seen if f in EMER_X]
-                    stray = [f for f in seen if f not in EMER_X]
+                    rows = [_e_row(f) for f in seen]
+                    order = []
+                    for x in rows:                  # a lock near the row it came from is that row again
+                        if x is not None and (not order or EMER_X.index(x) != order[-1]):
+                            order.append(EMER_X.index(x))
+                    stray = [f for f, x in zip(seen, rows) if x is None]
                     skips = [(a, b) for a, b in zip(order, order[1:]) if b != (a + 1) % len(EMER_X)]
                     b_line = re.search(r"SCANNING\s*ALL.*\bB\s+[A-Z0-9]", " ".join(text.split()))
-                    out = res[n] = {"label": label, "visited": [f / 1e6 for f in seen][:10], "stray": stray,
-                                    "skips": skips, "bscan": bscan, "B on the line": bool(b_line)}
+                    out = res[n] = {"label": label, "visited": [f / 1e6 for f in seen][:12], "stray": stray,
+                                    "skips": skips, "bscan": bscan, "B on the line": bool(b_line),
+                                    "held": {f / 1e6: round(t) for f, t in held.items() if t >= 1},
+                                    "skipped": [f / 1e6 for f in skipped]}
                     bad = not label or len(order) < 4 or stray or skips
                     if r.state.get("sdr") == 1 and (bscan != 3 or not b_line):
                         bad = True
@@ -1730,8 +2058,8 @@ def _gps_reports(r):
 
 
 def t_gps_no_gps(o):
-    """On each radio with no GPS reporting (the X6100 by default): F SYSTEM > GPS: 'LINK NONE' and USES naming the
-    locator (or nothing); the phone's position given (pos, a test place): USES names the phone's position; then
+    """On each radio with no GPS reporting (the X6100 by default): F SYSTEM > GPS: 'LINK NONE' (or, a paired Bluetooth
+    GPS off or away, 'LINK BLUETOOTH, TRYING') and USES naming the locator (or nothing); the phone's position given (pos, a test place): USES names the phone's position; then
     forgotten (a position the radio ignores). F's choice as found"""
     import suite_cover_b as cb
     res = {}
@@ -1747,7 +2075,10 @@ def t_gps_no_gps(o):
                     cb.sys_open(r, r.host, "GPS")
                     time.sleep(2.0)
                     _, t = _read(o, r, f"{n} gps panel")
-                    out["link none"] = bool(re.search(r"LINK\s+NONE", t))
+                    # no GPS set up: LINK NONE; a paired Bluetooth GPS off or away: LINK BLUETOOTH, TRYING (the
+                    # X6200's GLO 2 is paired, 12-05): either way no fix and the locator used
+                    out["link none or trying"] = bool(re.search(r"LINK\s+(NONE|BLUETOOTH\W+TRYING)",
+                                                                " ".join(t.split())))
                     out["uses before"] = bool(re.search(r"USES\s+NONE\s+YET.*(LOCATOR|NOTHING)", " ".join(t.split())))
                     r.send(f"pos {TEST_POS[0]:.6f} {TEST_POS[1]:.6f} 20")
                     time.sleep(2.5)
@@ -1792,7 +2123,9 @@ def t_airspace_centre(o):
                 _, t2 = _read(o, r, f"{n} airspace head qth again", (0, 0, 800, 50))
                 sq = oa.squash
                 out["qth"] = bool(qth) and sq(qth[:4]) in sq(t0)
-                out["phone"] = "PHONE" in t1 and bool(re.search(r"10[.,]1[0-9]{2}", t1))
+                # the head's figures in the pixel font: the slashed zero reads 4/6/8, a 3 reads 5 ('PHONE 10.1235
+                # 20.6543' read 'PHONE 16.1255 26.6545', 12-05): matched with the look-alikes
+                out["phone"] = oa.ocr_alike(t1, f"PHONE {TEST_POS[0]:.4f} {TEST_POS[1]:.4f}")
                 out["qth again"] = bool(qth) and sq(qth[:4]) in sq(t2)
                 bench.close_apps(r)
                 if not all(out.values()):
@@ -1924,6 +2257,10 @@ def t_g_sdr_rx(o):
                         raise Refused(f"{n}: G on an SDR channel: {out['on']}")
                     s.confirm(str(out["on"]))
                 with o.step(f"{n}: the GUI restarted: G on the SDR's channel again") as s:
+                    # the GUI keeps its place in memory and writes it every 2 s (gui_state.c): the click in the file
+                    # first, or a restart within those 2 s finds 446.000 (12-05)
+                    import suite_cover_b as cb
+                    cb.gwait(r.host, lambda g: g.get("s.gsdr") == 446005, 8)
                     _restart(o, n, "g-sdr-rx: G's SDR channel kept over a restart")
                     bench.open_page(r, "G")
                     time.sleep(2.0)
@@ -2420,35 +2757,67 @@ def t_airspace_kraken(o):
 
 # ======== AIRSPACE: forgetting the list; ACARS (airspace-f5-held-forget, acars-view) ========
 
+AS_ZERO = str.maketrans("@OoDQ", "00000")
+
+
+def _airspace_head(t):
+    """AIRSPACE's head (LIVE, HISTORY) from its OCR passes, the most common pair, None unread. The pixel font's
+    slashed zero reads '@', 'O' or 'D' (12-05: '1 LIVE @ HISTORY' just after F5 held, one pass '981 LIVE')"""
+    got = [(int(a.translate(AS_ZERO)), int(b.translate(AS_ZERO)))
+           for a, b in re.findall(r"(?<![\w@])([\d@OoDQ]{1,3})\s*LIVE\s+([\d@OoDQ]{1,3})\s*HISTORY", t)]
+    return collections.Counter(got).most_common(1)[0][0] if got else None
+
+
 def _airspace_counts(o, r, label):
-    _, t = _read(o, r, label, (0, 0, 800, 50))
-    m = re.search(r"(\d+)\s*LIVE\s+(\d+)\s*HISTORY", t)
-    return (int(m.group(1)), int(m.group(2))) if m else None
+    return _airspace_head(_read(o, r, label, (0, 0, 800, 50))[1])
 
 
 def t_airspace_forget(o):
-    """AIRSPACE on each radio with an SDR: aircraft listed (LIVE and HISTORY in the head, up to 2 minutes); F5 held:
-    the list forgotten (0 HISTORY at once), filling again (LIVE again within 2 minutes)"""
+    """AIRSPACE on each radio with an SDR, both listening at once: aircraft listed (LIVE and HISTORY in the head, up to
+    4 minutes); F5 held: the list forgotten (0 HISTORY at once), filling again (LIVE again within 2 minutes). A radio
+    that hears no aircraft in those 4 minutes has nothing to forget: LOOK, saying whether the other heard any (12-05
+    05:08: the X6200 heard none, 0.0 MSG/S, the internet's feed had one aircraft within 100 km an hour before: the sky,
+    not the receiver, is judged by running it again by day)"""
     res = {}
     try:
-        for n, r in _sdr_ones(o):
-            with o.step(f"{n}: AIRSPACE: aircraft listed, F5 held: forgotten, filling again") as s:
-                r.send("open sentry H")
-                r.wait("AIRSPACE", lambda: r.state.get("win") == "Airspace", 10)
-                c0 = _until(lambda: (lambda c: c if c and sum(c) > 0 else None)(
-                    _airspace_counts(o, r, f"{n} airspace counts")), 120, 6.0)
-                if not c0:
-                    raise Refused(f"{n}: AIRSPACE heard no aircraft in 2 minutes (its 1090 MHz antenna?)")
+        ones = _sdr_ones(o)
+        for n, r in ones:
+            r.send("open sentry H")
+        for n, r in ones:
+            r.wait("AIRSPACE", lambda r=r: r.state.get("win") == "Airspace", 10)
+        heard, end = {}, time.time() + 240
+        with o.step(f"{'/'.join(n for n, _ in ones)}: AIRSPACE: aircraft listed within 4 minutes") as s:
+            while time.time() < end and len(heard) < len(ones):
+                for n, r in ones:
+                    if n not in heard:
+                        c = _airspace_counts(o, r, f"{n} airspace counts")
+                        if c and sum(c) > 0:
+                            heard[n] = c
+                if len(heard) < len(ones):
+                    time.sleep(10.0)
+            s.confirm(f"heard {heard}" if heard else "none heard")
+        quiet = [n for n, _ in ones if n not in heard]
+        for n, r in ones:
+            if n not in heard:
+                res[n] = {"heard": None}
+                continue
+            with o.step(f"{n}: AIRSPACE: F5 held: forgotten, filling again") as s:
                 _hold(r, "F5", 1.6)
                 time.sleep(0.6)
                 c1 = _airspace_counts(o, r, f"{n} airspace forgot")
                 c2 = _until(lambda: (lambda c: c if c and c[0] > 0 else None)(
                     _airspace_counts(o, r, f"{n} airspace again")), 120, 6.0)
-                res[n] = {"before": c0, "forgot": c1, "again": c2}
-                bench.close_apps(r)
+                res[n] = {"before": heard[n], "forgot": c1, "again": c2}
                 if not c1 or c1[1] != 0 or not c2:
                     raise Refused(f"{n}: F5 held: {res[n]}")
                 s.confirm(str(res[n]))
+        for _, r in ones:
+            bench.close_apps(r)
+        if quiet:
+            others = [n for n in heard]
+            return None, (f"{', '.join(quiet)}: no aircraft heard in 4 minutes at {time.strftime('%H:%M')} "
+                          f"({'the other heard some: ' + ', '.join(others) if others else 'neither radio heard one'}"
+                          f"): nothing to forget; run again by day. {res}"), res
         return True, f"AIRSPACE's list forgotten and filled again: {res}", res
     except Refused as e:
         return _err(e, res)
@@ -2476,7 +2845,8 @@ def t_acars(o):
                 bench.tap(r, "F5")
                 time.sleep(2.0)
                 _, t2 = _read(o, r, f"{n} adsb again")
-                back = bool(re.search(r"1090\s*MHZ", t2))
+                # the scope's figures in the pixel font: '1090 MHZ' read '1898 MHZ' and 'I090 MH2' (12-05)
+                back = oa.ocr_alike(t2, "1090 MHZ")
                 res[n] = {"ACARS view": head, "messages": msgs, "ADS-B again": back}
                 bench.close_apps(r)
                 if not head or not msgs or not back:
@@ -2622,7 +2992,8 @@ def t_df_cal(o):
                         time.sleep(0.5)
                     out["cal"] = {"cals": (st0.get("cals"), st1.get("cals")), "age": (st0.get("cal_age"),
                                   st1.get("cal_age")), "states": sorted(x for x in seen if x)}
-                    if st1.get("cals", 0) <= st0.get("cals", 0) or (st1.get("cal_age") or 99) > 10:
+                    age = st1.get("cal_age")            # 0 just calibrated ('or 99' took it for none, 12-05)
+                    if st1.get("cals", 0) <= st0.get("cals", 0) or (99 if age is None else age) > 10:
                         raise Refused(f"{n}: F4 on page I: {out['cal']}")
                     _hold(r, "F4", 1.6)
                     cal1 = cb.df_get(ip)["cfg"].get("cal")
@@ -2645,6 +3016,12 @@ def t_df_cal(o):
         oa.home_both(o)
 
 
+def _antcal_lines(r):
+    """The antenna side's entries in /mnt/df_antcal.txt: its lines but the '#' header the daemon writes with them (a
+    whole count went 0 -> 4 -> 3 for one taken and forgotten, and the forgetting read as not done, 12-05)"""
+    return int((oa.ssh(r, "grep -v '^#' /mnt/df_antcal.txt 2>/dev/null | grep -c .; true").strip() or "0").split()[0])
+
+
 def t_df_antcal_source(o):
     """Page I on both with its test source: the antenna side taken on it (/api/df/set acal at its bearing now): the
     daemon's state TAKING then IN USE, /mnt/df_antcal.txt gains a line; Forget (acal_forget): the line gone. The file
@@ -2664,13 +3041,11 @@ def t_df_antcal_source(o):
                             raise Refused(f"{n}: page I's daemon not connected")
                         _until(lambda: cb.df_get(ip).get("do", {}).get("bearing") is not None, 10, 0.5)
                         brg = cb.df_get(ip).get("do", {}).get("bearing")
-                        n0 = int(oa.ssh(r, "cat /mnt/df_antcal.txt 2>/dev/null | wc -l").strip() or 0)
+                        n0 = _antcal_lines(r)
                         cb.df_set(ip, "acal", round(float(brg or 0), 1))
-                        took = _until(lambda: int(oa.ssh(r, "cat /mnt/df_antcal.txt 2>/dev/null | wc -l").strip()
-                                                  or 0) > n0, 20, 1.0)
+                        took = _until(lambda: _antcal_lines(r) > n0, 20, 1.0)
                         cb.df_set(ip, "acal_forget", 1)
-                        gone = _until(lambda: int(oa.ssh(r, "cat /mnt/df_antcal.txt 2>/dev/null | wc -l").strip()
-                                                  or 0) <= n0, 10, 1.0)
+                        gone = _until(lambda: _antcal_lines(r) <= n0, 10, 1.0)
                         out.update(bearing=brg, kept=bool(took), forgotten=bool(gone))
                         if not took or not gone:
                             raise Refused(f"{n}: the antenna side on the test source {out}")
@@ -2706,19 +3081,17 @@ def t_df_antcal_hackrf(o):
                 r.wait("page I", lambda: r.state.get("win") == "Direction finder", 10)
                 cb.df_set(ip, "target", 433920000)
                 time.sleep(8.0)
-                n0 = int(oa.ssh(r, "cat /mnt/df_antcal.txt 2>/dev/null | wc -l").strip() or 0)
+                n0 = _antcal_lines(r)
                 with _hackrf_send(o, "df-antcal-hackrf", 433920000, 20) as hk:
                     time.sleep(4.0)
                     cb.df_set(ip, "acal", brg)
-                    took = _until(lambda: int(oa.ssh(r, "cat /mnt/df_antcal.txt 2>/dev/null | wc -l").strip() or 0)
-                                  > n0, 14, 1.0)
+                    took = _until(lambda: _antcal_lines(r) > n0, 14, 1.0)
                     _, t = _read(o, r, f"{n} antcal")
                     hk.done(2)
                 m = re.search(r"FIT\D+(\d+)\s*%\s*->\s*(\d+)\s*%", t)
                 res["taken"] = {"line": bool(took), "fit": m.groups() if m else None}
                 cb.df_set(ip, "acal_forget", 1)
-                gone = _until(lambda: int(oa.ssh(r, "cat /mnt/df_antcal.txt 2>/dev/null | wc -l").strip() or 0)
-                              <= n0, 10, 1.0)
+                gone = _until(lambda: _antcal_lines(r) <= n0, 10, 1.0)
                 res["forgotten"] = bool(gone)
                 if not took or not gone or (m and int(m.group(2)) < int(m.group(1))):
                     raise Refused(f"{n}: ANT CAL on the HackRF's carrier {res}")
@@ -3439,14 +3812,14 @@ def tests(Test, A, B):
              "the squelch opening and shutting; B's F1 scan in SCANNER stopping there, C LOG gaining it",
              t_b_hackrf, 240),
         Test("sentry-b-sql-gain", "both RX", "B's squelch SQUELCHED on a quiet channel, the gain's steps moving the "
-             "picture, the gain kept over a restart (planned)", t_b_sql_gain, 240),
+             "GAIN figure and the stick's level, the gain kept over a restart (planned)", t_b_sql_gain, 240),
         Test("sentry-stick-hotplug", "X6200 RX", "the owner pulls B's stick and plugs it back: RECEIVER says why, "
              "what is heard unchanged, heard again", t_stick_hotplug, 420),
         Test("c-log-seeded", "both, one at a time", "C LOG seeded over a restart (planned): RDS names the FM entry; "
              "F4 SCAN visits the entries at the dwell, off gives back LISTEN, a pick stops it; put back over a "
-             "restart", t_c_seeded, 600),
+             "restart", t_c_seeded, 1100),
         Test("e-scan-all", "both, one at a time", "E's EMERGENCY SCAN ALL: A's twelve in order, B's on the line with "
-             "an SDR; C LOG put back", t_e_scan_all, 120),
+             "an SDR; C LOG put back", t_e_scan_all, 400),
         Test("e-listen-f5", "both RX", "E's F5 LISTEN round: Auto, X6200, the SDR, All (TCI audio) and Auto giving "
              "back what was heard", t_e_listen, 60),
         Test("sentry-scroll-bars", "both RX", "E's and D's scroll bars: the thumb down with the MFK and back",
@@ -3477,7 +3850,7 @@ def tests(Test, A, B):
         Test("airspace-kraken", "X6200 RX", "the Kraken: the pool's rows, AIRSPACE's spares (five streams), one left "
              "closed, page I's rows, the pool panel's keys", t_airspace_kraken, 400),
         Test("airspace-forget", "both RX", "AIRSPACE: F5 held forgets the list, it fills again", t_airspace_forget,
-             300),
+             480),
         Test("acars-view", "both RX", "AIRSPACE F5: ACARS with messages, F5: ADS-B again", t_acars, 700),
         Test("airspace-auto-open", "X6200 RX", "the GNS 5890 alone (the owner): AIRSPACE opens at the start, not "
              "again after page A", t_airspace_auto_open, 400),

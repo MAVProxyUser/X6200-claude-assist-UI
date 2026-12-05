@@ -244,10 +244,12 @@ def _walk(o, r, words, most=60, step=1, nth=1, label=None):
 
 
 def _choose(r, steps, settle=1.2):
-    """The focused dropdown opened by the MFK's press, steps options on, chosen by the press"""
+    """The focused dropdown opened by the MFK's press, steps options on, chosen by the press. An open list moves one
+    line per read of the MFK (mfk_device.c collapses a fast turn): a detent at a time ('-2' in one turn moved Font one
+    line, 12-05)"""
     oa.press(r, "MFK", SET, rest=0.8)
-    if steps:
-        oa.turn(r, "mfk", steps, SET, rest=0.6)
+    for _ in range(abs(steps)):
+        oa.turn(r, "mfk", 1 if steps > 0 else -1, SET, rest=0.3)
     oa.press(r, "MFK", SET, rest=settle)
 
 
@@ -615,9 +617,11 @@ def t_saver_wake(o):
 # ---- display-screensaver-activity ----
 
 def t_saver_activity(o):
-    """On each radio at once, with no remote client: Screensaver 1 min; a TCI client's 'vfo:0,0,F;' (the dial as it
-    is) every 30 s for 2 min, then rigctl's 'F' every 30 s for 1 min: no rain in those 3 min (dumps every 8 s); both
-    stopped: the rain within 50-95 s. Put back as found"""
+    """On each radio at once, with no remote client: Screensaver 1 min; a TCI client's 'vfo:0,0,F;' every 30 s for 2
+    min, then rigctl's 'F' every 30 s for 1 min, each a NEW frequency (100 Hz up, then back: the MANUAL's use is a new
+    frequency; the dial as it is was TCI's echo, no use, and the rain came at 56 s, 12-05): no rain in those 3 min
+    (looked at every 8 s); after the last set the rain within 50-95 s of it. The dial back where it was, the rest put
+    back as found"""
     import suite_cover_a as ca
     from orch_cov_radio import _tci_client
     from suite_more import rig
@@ -640,32 +644,39 @@ def t_saver_activity(o):
                     raise Refused(f"{n}: {peers} other remote clients (a browser): a client keeps the saver away")
                 c = _tci_client(r, int(conf.get("port", 50001)))
                 hz = _radio_hz(r)
-                t0, last, rains, sent = time.time(), 0.0, [], []
+                t0, last, rains, sent, k = time.time(), 0.0, [], [], 0
                 while time.time() - t0 < 180:
                     if time.time() - last >= 30:
+                        f = hz + 100 if k % 2 == 0 else hz          # a new frequency each time, the last one hz
+                        k += 1
                         if time.time() - t0 < 120:
-                            c.send(f"vfo:0,0,{hz};")
+                            c.send(f"vfo:0,0,{f};")
                             sent.append("tci")
                         else:
-                            rig(oa._addr(h), [f"F {hz}"])
-                            sent.append("rigctl")
+                            said = rig(oa._addr(h), [f"F {f}"])
+                            sent.append(f"rigctl {said[0] if said else ''}".strip())
                         last = time.time()
-                    k = _rain_kept(h, mask, pre)
-                    if k is not None and k < 0.35:
+                    kept = _rain_kept(h, mask, pre)
+                    if kept is not None and kept < 0.35:
                         rains.append(round(time.time() - t0))
                     time.sleep(8.0)
                 c.close()
                 c = None
-                t1, rain = time.time(), None
-                while time.time() - t1 < 95 and rain is None:
-                    k = _rain_kept(h, mask, pre)
-                    if k is not None and k < 0.35:
-                        rain = round(time.time() - t1)
+                if _radio_hz(r) != hz:                              # an odd count of sets: back where it was
+                    rig(oa._addr(h), [f"F {hz}"])
+                    last = time.time()
+                rain = None
+                while time.time() - last < 95 and rain is None:
+                    kept = _rain_kept(h, mask, pre)
+                    if kept is not None and kept < 0.35:
+                        rain = round(time.time() - last)
                     else:
                         time.sleep(3.0)
                 out.update({"sent": sent, "rain_while_used": rains, "rain_after_s": rain})
                 if rains:
                     raise Refused(f"{n}: the rain came at {rains} s with a frequency set every 30 s ({sent})")
+                if any(x.startswith("rigctl") and "RPRT 0" not in x for x in sent):
+                    raise Refused(f"{n}: rigctl's sets answered {sent}")
                 if rain is None or rain < 50:
                     raise Refused(f"{n}: after the last set the rain came at {rain} s (50-95 wanted)")
         finally:
@@ -734,10 +745,41 @@ def _english_again(o, n, r):
                    "sqlite3 /mnt/params.db \"update params set val='' where name='language'\"")
 
 
+def _page_end(r):
+    """The MFK's focus at the Settings page's end (it stops there): Display has grown past 50 controls, a turn of 50
+    left the focus on Font, before Language (12-05)"""
+    for _ in range(3):
+        oa.turn(r, "mfk", 50, SET, rest=0.8)
+    time.sleep(0.4)
+
+
+def _focus_row(r, words, most=60, from_end=False):
+    """The MFK's focus walked to the Settings row whose label holds words, by the remote's focus? (its row's label):
+    from the page's top (from_end: its end, upwards), a detent at a time. The pixel judge (_focus) does not see every
+    focus style: the General page's first row, First-start guide's Start, is marked by corner brackets alone, and on
+    the X6100 the walk up to Font read the dropdowns' text, never Font's row (12-05). Its focus? answer"""
+    want = oa.squash(words)
+    step = -1 if from_end else 1
+    for _ in range(3):
+        oa.turn(r, "mfk", -50 * step, SET, rest=0.8)
+    seen, ids = [], []
+    for _ in range(most + 1):
+        f = oa.focus(r)
+        row = f.get("row") or ""
+        if want in oa.squash(row):
+            return f
+        seen.append(row[:18])
+        ids.append(f.get("id"))
+        if len(ids) >= 3 and ids[-1] is not None and ids[-1] == ids[-2] == ids[-3]:
+            break                       # the page's end: the same object after two detents
+        oa.turn(r, "mfk", step, SET, rest=0.45)
+    raise Refused(f"{r.name}: no {words!r} row reached in Settings by focus? ({len(seen)} steps; rows {seen[-8:]})")
+
+
 def _to_language_row(o, r):
     _settings(o, r, "Display")
-    oa.turn(r, "mfk", 50, SET, rest=1.2)       # INTERFACE is the page's last card: from its end
-    return _walk(o, r, "Language", most=10, step=-1)
+    _page_end(r)                                # INTERFACE is the page's last card: from its end
+    return _walk(o, r, "Language", most=40, step=-1)   # the page grew (CW tune, Popups...): 10 fell short, 12-05
 
 
 def _tab_keys(o, r, label):
@@ -881,9 +923,10 @@ def _slot_diff(a, b):
 
 def t_encoder_led(o):
     """On each radio's classic screen, MFK 1:4: RIT pressed (the MFK on it), then XIT: the knob mark changes on F2 and
-    F3 alone (the active LED went from RIT to XIT); the MFK pressed (choosing) and turned a detent: its next bound
-    control's button takes the LED (F3 changes again, and that button when on this page), pressed again (changing).
-    The MFK left on Spectrum Zoom"""
+    F3 alone (the active LED went from RIT to XIT; where the base has no XIT, the X6200's, XIT is refused and Spectrum
+    Zoom on F4 is the second control); the MFK pressed (choosing) and turned a detent: its next bound control's
+    button takes the LED (the one pressed changes again, and that button when on this page), pressed again
+    (changing). The MFK left on Spectrum Zoom"""
     import suite_cover_b as cb
     res = {}
     try:
@@ -898,16 +941,27 @@ def t_encoder_led(o):
                         raise Refused(f"{n}: MFK 1:4 reads {texts}, not RIT on F2 and XIT on F3")
                     cb.ctap(r, "F2", gap=1.0)
                     a = oa.shot(o, r, "mfk on rit")
+                    t0 = time.time()
                     cb.ctap(r, "F3", gap=1.0)
-                    b = oa.shot(o, r, "mfk on xit")
+                    second, cur = 2, 40         # the slot (F3) and encoder_bind's index (XIT) the LED goes to
+                    if any(re.search(r"XIT: not on this radio", t, re.I) for t in oa.msgs_since(r, t0)):
+                        # the X6200's base has no XIT: refused, the LED stays on RIT (base caps): Spectrum Zoom
+                        # (F4) is the second control there
+                        cb.ctap(r, "F4", gap=1.0)
+                        second, cur = 3, 11
+                        out["xit"] = "refused: not on this radio's base"
+                    b = oa.shot(o, r, "mfk on xit" if second == 2 else "mfk on spectrum zoom")
                     d1 = _slot_diff(a, b)
-                    out["rit_to_xit"] = d1
-                    if min(d1[1], d1[2]) < 0.004 or min(d1[1], d1[2]) < 2 * max(d1[0], d1[3], d1[4]) + 0.002:
-                        raise Refused(f"{n}: RIT -> XIT changed the buttons {d1} (F2 and F3 alone wanted)")
-                    s.confirm(f"buttons changed {d1}")
-            with o.step(f"{n}: the MFK chooses the next control bound to it: the LED leaves XIT") as s:
+                    out["rit_to_next"] = d1
+                    rest = [d1[i] for i in range(5) if i not in (1, second)]
+                    if min(d1[1], d1[second]) < 0.004 or min(d1[1], d1[second]) < 2 * max(rest) + 0.002:
+                        raise Refused(f"{n}: RIT -> {'XIT' if second == 2 else 'Spectrum Zoom'} changed the buttons "
+                                      f"{d1} (F2 and F{second + 1} alone wanted)")
+                    s.confirm(f"buttons changed {d1}{' (XIT refused: F4 instead)' if second == 3 else ''}")
+            with o.step(f"{n}: the MFK chooses the next control bound to it: the LED leaves the one pressed") as s:
                 binds = oa.cfg(r, "encoder_bind")
-                nxt = next((i for i in list(range(41, len(binds))) + list(range(0, 40)) if binds[i] == "M"), None)
+                nxt = next((i for i in list(range(cur + 1, len(binds))) + list(range(0, cur)) if binds[i] == "M"),
+                           None)
                 on_page = {11: 3, 49: 4}.get(nxt)           # Spectrum Zoom F4, WF ref F5 of MFK 1:4
                 with oa.cfg_kept(r, {"knob_press_next": 0}):
                     cb.ctap(r, "MFK", gap=0.6)              # choosing
@@ -917,8 +971,8 @@ def t_encoder_led(o):
                     c = oa.shot(o, r, "mfk on its next control")
                 d2 = _slot_diff(b, c)
                 out["next"] = {"bound_next": nxt, "changed": d2}
-                if d2[2] < 0.004 or (on_page is not None and d2[on_page] < 0.004):
-                    raise Refused(f"{n}: the MFK's next control ({nxt}): the buttons changed {d2} (F3 and "
+                if d2[second] < 0.004 or (on_page is not None and d2[on_page] < 0.004):
+                    raise Refused(f"{n}: the MFK's next control ({nxt}): the buttons changed {d2} (F{second + 1} and "
                                   f"{'F' + str(on_page + 1) if on_page is not None else 'none on this page'} wanted)")
                 s.confirm(str(out["next"]))
             if nxt != 11:
@@ -945,8 +999,7 @@ FONTS = ("Sony Sketch", "Roboto", "DejaVu")
 
 def _font_row(o, r):
     _settings(o, r, "Display")
-    oa.turn(r, "mfk", 50, SET, rest=1.2)
-    return _walk(o, r, "Font", most=10, step=-1)
+    return _focus_row(r, "Font", most=40, from_end=True)
 
 
 def t_font(o):
@@ -969,7 +1022,8 @@ def t_font(o):
                 with o.step(f"{n}: Sentry: Font {FONTS[f0]} -> {FONTS[f1]}: params.db, 'this theme has its own', the "
                             f"buttons unchanged") as s:
                     _classic(r)
-                    s0 = oa.shot(o, r, "font sentry before")
+                    _group_page(r, "GEN", "MFK 1:4")    # the same buttons in both pictures: Settings came back
+                    s0 = oa.shot(o, r, "font sentry before")   # to MFK 2:4 once (12-05)
                     _font_row(o, r)
                     t0 = time.time()
                     _choose(r, f1 - f0, settle=1.5)
@@ -977,6 +1031,7 @@ def t_font(o):
                     got = _wait_param(r, "font", lambda v: str(v) == str(f1), 8, "2")
                     _settings_close(r)
                     time.sleep(1.0)
+                    _group_page(r, "GEN", "MFK 1:4")
                     s1 = oa.shot(o, r, "font sentry after")
                     same = _diff(s0, s1, BTN_BOX)
                     out["sentry"] = {"font": got, "said": said, "buttons_changed": round(same, 3)}
@@ -989,12 +1044,14 @@ def t_font(o):
                         raise Refused(f"{n}: the Display page refused theme RF.Guru")
                     time.sleep(3.5)
                     _classic(r)
+                    _group_page(r, "GEN", "MFK 1:4")
                     g1 = oa.shot(o, r, f"font rf.guru {FONTS[f1]}")
                     _font_row(o, r)
                     _choose(r, f0 - f1, settle=3.5)
                     got = _wait_param(r, "font", lambda v: str(v) == str(f0), 8, "2")
                     _settings_close(r)
                     time.sleep(1.0)
+                    _group_page(r, "GEN", "MFK 1:4")
                     g0 = oa.shot(o, r, f"font rf.guru {FONTS[f0]}")
                     moved = _diff(g1, g0, BTN_BOX)
                     out["rf.guru"] = {"font": got, "buttons_changed": round(moved, 3)}
@@ -1131,7 +1188,7 @@ def t_first_start_look(o):
         keep = {k: oa.cfg(r, k) for k in ("callsign", "qth", "country", "first_start_done")}
         try:
             _settings(o, r, "General")
-            _walk(o, r, "First-start", most=8)
+            _focus_row(r, "First-start guide")      # its corner-bracket focus is beyond _focus's eye (12-05)
             oa.press(r, "MFK", SET, rest=1.5)
             r.wait("the first-start guide", lambda: oa.win(r) == "First start", 8)
             time.sleep(1.2)
@@ -1224,7 +1281,10 @@ def _x62(o):
 def _wr12_present(o):
     out = oa.ssh(_x62(o), "lsusb 2>/dev/null; true")
     if WR12_USB not in out:
-        raise Refused(f"no WR12 on the X6200's HOST port (USB {WR12_USB}): the owner plugs it in")
+        # the owner's hands (no WR12 to test, 11-25): NOT RUN, never a fail; called before the tests' try, so the
+        # refusal reaches the run as the owner's gate
+        raise Refused(f"needs the owner's word: no WR12 on the X6200's HOST port (USB {WR12_USB}): the owner plugs it "
+                      f"in")
 
 
 def t_wr12_tag(o):
@@ -1232,8 +1292,8 @@ def t_wr12_tag(o):
     frequency strip; off: not there. As found after"""
     res = {}
     r = _x62(o)
+    _wr12_present(o)
     try:
-        _wr12_present(o)
         with o.step("x6200: the classic screen; WR12 on HOST on: 'WR12' in the strip; off: gone") as s:
             _classic(r)
             with oa.cfg_kept(r, {"wr12": 1}):
@@ -1260,8 +1320,8 @@ def t_wr12_setup(o):
     alone; this GUI's log from its start says 'USB on HOST' (usb_devices.cpp)"""
     res = {}
     r = _x62(o)
+    _wr12_present(o)
     try:
-        _wr12_present(o)
         with o.step("x6200: WR12 on HOST off, then on: found, set up, in its bypass") as s:
             with oa.cfg_kept(r, {"wr12": 0}):
                 time.sleep(3.0)
@@ -1302,8 +1362,8 @@ def t_wr12_receive(o):
     from suite_more import rig
     res = {}
     r = _x62(o)
+    _wr12_present(o)
     try:
-        _wr12_present(o)
         with oa.cfg_kept(r, {"wr12": 1}), bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED},
                                                       "wr12-receive: the X6200 on 2 m through its WR12"):
             o.changing += 1
@@ -1359,8 +1419,8 @@ def t_wr12_tone(o):
     r = _x62(o)
     path = os.path.join(bench.STATE, "cache", "wr12_tone_145501.i8")
     hk = None
+    _wr12_present(o)
     try:
-        _wr12_present(o)
         bench.chain_gate(o.c, "hackrf")
         bench.hackrf_gate(0)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -1488,6 +1548,13 @@ def t_status_gps(o):
         oa.home_both(o)
 
 
+def _cluster_link(r):
+    """The radio's cluster link line (/tmp/cluster_link 'state|host:port|text'), host and port left out: why a link
+    is down (a node said 'invalid callsign' to a call a test left, F/Q1TST, 12-05)"""
+    link = oa.ssh(r, "cat /tmp/cluster_link 2>/dev/null; true").strip().split("|")
+    return f"the link: {link[0]}: {link[-1][:80] if len(link) > 2 else ''}"
+
+
 def t_status_dx(o):
     """The internet (the owner's word): on each radio's classic screen the Cluster app opened (113) starts the DX
     cluster's link under the radio's own callsign: within 90 s the DX icon in colour (connected) and 'spots [...]'
@@ -1516,7 +1583,7 @@ def t_status_dx(o):
                 _, lv = _status_shot(o, r, "status dx after")
                 res[n] = {"dx": st, "spots_lines": spots, "after_close": _icon_state(lv["dx"])}
                 if st != "on" or not spots:
-                    raise Refused(f"{n}: the cluster: DX icon {st}, spots lines {spots}")
+                    raise Refused(f"{n}: the cluster: DX icon {st}, spots lines {spots}; {_cluster_link(r)}")
                 s.confirm(str(res[n]))
         return True, f"the DX icon in colour with the cluster connected: {res}", res
     except Refused as e:
@@ -1573,6 +1640,84 @@ def _rec_off(o, r):
                 oa.wait_msg(r, t0, r"^Saved|SD card|error", 15)
     except Refused as e:
         o.st.ev(f"{r.name}: a recording not stopped: {e}", "bad")
+
+
+def _avi_closed(r, path):
+    """'' when the recording at path was closed (avi_writer.c avi_close), else what is wrong. The radios' ffmpeg has
+    no 'null' output and no MJPEG decoder (2026-12-05), so the file's frame is read instead: RIFF's size the file's
+    less 8, the frame count in avih, the movi list, and idx1 right after it reaching the file's end, its last entry
+    inside movi. A recording cut short has none of these patched (zeros) and no idx1"""
+    q = shlex.quote(path)
+
+    def hexread(cmd):
+        return bytes.fromhex("".join(oa.ssh(r, f"{cmd} 2>/dev/null | od -An -tx1 -v; true", 30).split()))
+
+    size = int((oa.ssh(r, f"wc -c < {q} 2>/dev/null; true").strip() or "0"))      # no stat on the radios
+    head = hexread(f"head -c 512 {q}")
+    le = lambda b, i: int.from_bytes(b[i:i + 4], "little")
+    if len(head) < 64 or head[:4] != b"RIFF" or head[8:12] != b"AVI ":
+        return f"no RIFF AVI header ({len(head)} bytes read of {size})"
+    if le(head, 4) != size - 8:
+        return f"RIFF size {le(head, 4)}, the file {size} (not patched: not closed)"
+    a = head.find(b"avih")
+    if a < 0 or le(head, a + 8 + 16) == 0:
+        return "avih's frame count 0 (not patched)"
+    m = head.find(b"LIST", head.find(b"hdrl"))
+    while m >= 0 and head[m + 8:m + 12] != b"movi":
+        m = head.find(b"LIST", m + 4)
+    if m < 0:
+        return "no movi list in the header"
+    movi_size = le(head, m + 4)
+    idx = m + 8 + movi_size
+    ih = hexread(f"dd if={q} bs=4096 skip={idx // 4096} count=1 2>/dev/null | head -c {idx % 4096 + 8} | tail -c 8")
+    if ih[:4] != b"idx1":
+        return f"no idx1 after movi (at {idx}: {ih[:4]!r})"
+    n = le(ih, 4)
+    if idx + 8 + n != size or n == 0 or n % 16:
+        return f"idx1 of {n} bytes at {idx}, the file {size}"
+    last = hexread(f"tail -c 16 {q}")
+    if le(last, 8) + le(last, 12) > movi_size:
+        return f"idx1's last entry {le(last, 8)}+{le(last, 12)} past movi ({movi_size})"
+    return ""
+
+
+def _avi_frame_sums(r, path, times):
+    """The video frames at times (s from the file's start) of a closed recording, read from its idx1 (each '00dc'
+    chunk is one JPEG, avi_writer.c): [(md5, bytes, starts with a JPEG SOI), ...]. The radios' ffmpeg cannot decode
+    MJPEG nor write a picture (2026-12-05)"""
+    q = shlex.quote(path)
+
+    def hexread(cmd):
+        return bytes.fromhex("".join(oa.ssh(r, f"{cmd} 2>/dev/null | od -An -tx1 -v; true", 60).split()))
+
+    le = lambda b, i: int.from_bytes(b[i:i + 4], "little")
+    head = hexread(f"head -c 512 {q}")
+    a = head.find(b"avih")
+    us = le(head, a + 8) if a >= 0 else 0
+    m = head.find(b"LIST", head.find(b"hdrl"))
+    while m >= 0 and head[m + 8:m + 12] != b"movi":
+        m = head.find(b"LIST", m + 4)
+    if us <= 0 or m < 0:
+        return []
+    movi = m + 8                                    # the 'movi' fourcc: idx1's offsets count from it
+    size = int((oa.ssh(r, f"wc -c < {q} 2>/dev/null; true").strip() or "0"))
+    idx_at = m + 8 + le(head, m + 4)              # idx1 right after the movi list
+    n = size - idx_at - 8
+    ix = hexread(f"tail -c {n} {q}") if n > 0 else b""
+    vids = [(le(ix, i + 8), le(ix, i + 12)) for i in range(0, len(ix) - 15, 16) if ix[i:i + 4] == b"00dc"]
+    out = []
+    for t in times:
+        k = min(max(0, round(t * 1e6 / us)), len(vids) - 1) if vids else -1
+        if k < 0:
+            out.append(("", 0, False))
+            continue
+        off, ln = movi + vids[k][0] + 8, vids[k][1]
+        cut = f"dd if={q} bs=4096 skip={off // 4096} count={(off % 4096 + ln) // 4096 + 1} 2>/dev/null | " \
+              f"tail -c +{off % 4096 + 1} | head -c {ln}"
+        got = oa.ssh(r, f"{cut} | md5sum; {cut} | head -c 2 | od -An -tx1; true", 60)
+        md5 = (re.findall(r"^([0-9a-f]{32})\s", got, re.M) or [""])[0]
+        out.append((md5, ln, "ff d8" in got))
+    return out
 
 
 def _rec_clean(r, before):
@@ -1682,7 +1827,7 @@ def t_rec_sd_space(o):
     """On each radio at once: Screen rec with /mnt/screenrec on a RAM folder (mounted over it for the test): 'Screen
     rec: no SD card', nothing recorded; a filler on the SD card leaving 30 MB: 'SD card full', nothing recorded;
     leaving ~150 MB: it records, says 'SD card: about N min left' as N comes down, stops by itself at 50 MB ('SD card
-    full, recording saved') with the file closed (ffmpeg reads its end without an error). The filler, the folder's
+    full, recording saved') with the file closed (_avi_closed: its sizes patched, its index whole). The filler, the folder's
     mount and the recording taken away"""
     # beyond the kind's word (the lead, 2026-11-28): this test's own risk needs the owner's own file
     if not os.path.exists(os.path.join(bench.STATE, "owner_ok_sd_fill")):
@@ -1717,13 +1862,12 @@ def t_rec_sd_space(o):
             lows = [m for m in oa.msgs_since(r, t0) if re.search(r"about \d+ min left", m)]
             mins = [int(re.search(r"about (\d+) min", m).group(1)) for m in lows]
             new = sorted(_rec_files(r) - before)
-            check = oa.ssh(r, f"ffmpeg -v error -sseof -2 -i {shlex.quote(new[-1])} -f null - 2>&1 | head -3; true",
-                           120) if new else "no file"
-            out["low"] = {"left_mb": left, "warnings": mins, "stop": stop, "file": len(new), "ffmpeg": check.strip()}
+            check = _avi_closed(r, new[-1]) if new else "no file"
+            out["low"] = {"left_mb": left, "warnings": mins, "stop": stop, "file": len(new), "closed": check or "yes"}
             if not mins or mins != sorted(mins, reverse=True) or len(set(mins)) < 2:
                 raise Refused(f"{n}: the low-space notices {mins} (N coming down, each minute, wanted)")
-            if not new or check.strip():
-                raise Refused(f"{n}: the auto-stopped recording: files {new}, ffmpeg said {check.strip()[:100]!r}")
+            if not new or check:
+                raise Refused(f"{n}: the auto-stopped recording: files {new}, not closed: {check[:120]}")
             return out
         finally:
             if mounted:
@@ -1753,13 +1897,16 @@ def t_rec_saver_dark(o):
         h, out = r.host, res.setdefault(n, {})
         d0 = _saver_ready(h)
         before = _rec_files(r)
-        mask, pre = _mask(h)
         try:
             ca.disp_set(h, "screen_saver_min", 1)
             ca.disp_set(h, "screen_saver", 1)
             t_rec, said = _rec_start(o, r)
             if "Screen rec on" not in said:
                 raise Refused(f"{n}: the recording not started: {said!r}")
+            # the GUI's still parts on the screen the recording runs on (APP 3:6 on the classic screen), its pop-up
+            # gone: taken before the start (the Sentry) every dump differed, 0.03 kept from the first (12-05)
+            time.sleep(4.0)
+            mask, pre = _mask(h)
             with _alone(o, n, "a recording keeps the screensaver away: no remote client"):
                 kept = []
                 t0 = time.time()
@@ -1780,11 +1927,9 @@ def t_rec_saver_dark(o):
             if not new:
                 raise Refused(f"{n}: no recording file")
             a, b = t_d0 - t_rec + 1.0, t_d0 - t_rec + 4.5
-            fr = oa.ssh(r, f"f={shlex.quote(new[-1])}; for t in {a:.1f} {b:.1f}; do ffmpeg -v error -y -ss $t -i $f "
-                           f"-frames:v 1 /tmp/bench_dark_$t.jpg; done; md5sum /tmp/bench_dark_*.jpg; "
-                           f"ls -l /tmp/bench_dark_*.jpg | awk '{{print $5}}'; rm -f /tmp/bench_dark_*.jpg; true", 120)
-            sums = re.findall(r"^([0-9a-f]{32})\s", fr, re.M)
-            sizes = [int(x) for x in re.findall(r"^(\d+)$", fr, re.M)]
+            fr = [x for x in _avi_frame_sums(r, new[-1], (a, b)) if x[0] and x[2]]     # JPEGs from its index
+            sums = [x[0] for x in fr]
+            sizes = [x[1] for x in fr]
             out.update({"kept": kept, "dark": dark, "frames": {"md5": [x[:8] for x in sums], "bytes": sizes}})
             if not kept or min(kept) < 0.6:
                 raise Refused(f"{n}: recording with no client the screen's dumps kept {kept} of the GUI (no rain "
@@ -2123,7 +2268,7 @@ def t_speaker_mode(o):
         spk0 = r.state.get("spk")
         try:
             _settings(o, r, "Audio")
-            _walk(o, r, "Speaker mode", most=6, label="speaker mode row")
+            _walk(o, r, "Speaker mode", most=30, label="speaker mode row")
             oa.press(r, "MFK", SET, rest=1.0)
             sp1 = str(_wait_param(r, "spmode", lambda v: str(v) != sp0, 8, "0"))
             spk1 = r.state.get("spk")
@@ -2384,33 +2529,53 @@ def _vox(sender, listener):
 # ---- Settings > Display: needle lamp, waterfall levels, decoder text, broadcast names, birdies, cluster overlay ----
 
 def t_needle_lamp(o):
-    """On each radio's classic screen with the needle (S-meter type Needle): Needle lamp on (the web Display page's
-    smeter_lamp) lights the dial behind the needle, off leaves it dark: the S-meter's lit share and colours change more
-    than they do by themselves. As found"""
+    """On each radio's classic screen with the needle (S-meter type Needle), in the Classic theme (set live by cfg
+    theme_name): Needle lamp on (the web Display page's smeter_lamp) lights the dial behind the needle, off leaves it
+    dark: the S-meter's lit share and colours change more than they do by themselves. In the Sentry theme the lamp
+    leaves the dial as it is (smeter.c: the Sentry keeps its own amber dial; the bench's radios run it, and the lamp
+    was judged there till 12-05). Theme and settings as found"""
     import orch_cable as oc
+    import orch_cov_p_look as pl
     import suite_cover_a as ca
     from orch_cov_look import _rgb_diff
     res = {}
+
+    def lamp_pair(n, r, tag):
+        with oc.disp_kept(r, {"smeter_needle": 1, "smeter_lamp": 1}):
+            time.sleep(1.5)
+            a1 = oa.shot(o, r, f"needle lamp on {tag}")
+            time.sleep(0.6)
+            a2 = oa.shot(o, r, f"needle lamp on b {tag}")
+            ca.disp_set(r.host, "smeter_lamp", 0)
+            time.sleep(1.5)
+            b = oa.shot(o, r, f"needle lamp off {tag}")
+        alone, moved = _rgb_diff(a1, a2, METER_BOX), _rgb_diff(a2, b, METER_BOX)
+        return {"lit_on": round(_lit(a2, METER_BOX, 80), 3), "lit_off": round(_lit(b, METER_BOX, 80), 3),
+                "changed": round(moved, 3), "alone": round(alone, 3)}
+
     try:
         for n, r in _both(o):
-            with o.step(f"{n}: the needle, its lamp on then off") as s:
-                _classic(r)
-                with oc.disp_kept(r, {"smeter_needle": 1, "smeter_lamp": 1}):
-                    time.sleep(1.5)
-                    a1 = oa.shot(o, r, "needle lamp on")
-                    time.sleep(0.6)
-                    a2 = oa.shot(o, r, "needle lamp on b")
-                    ca.disp_set(r.host, "smeter_lamp", 0)
-                    time.sleep(1.5)
-                    b = oa.shot(o, r, "needle lamp off")
-                alone, moved = _rgb_diff(a1, a2, METER_BOX), _rgb_diff(a2, b, METER_BOX)
-                lit_on, lit_off = _lit(a2, METER_BOX, 80), _lit(b, METER_BOX, 80)
-                res[n] = {"lit_on": round(lit_on, 3), "lit_off": round(lit_off, 3), "changed": round(moved, 3),
-                          "alone": round(alone, 3)}
-                if lit_on < lit_off + 0.05 or moved < max(0.03, 3 * alone):
-                    raise Refused(f"{n}: Needle lamp on/off: {res[n]}")
-                s.confirm(str(res[n]))
-        return True, f"the needle lamp lights the dial on both: {res}", res
+            out = res[n] = {}
+            _classic(r)
+            theme0 = pl._theme_now(r)
+            try:
+                with o.step(f"{n}: Classic theme: the needle, its lamp on then off") as s:
+                    pl._theme_set(r, "Classic")
+                    _classic(r)
+                    c = out["classic"] = lamp_pair(n, r, "classic")
+                    if c["lit_on"] < c["lit_off"] + 0.05 or c["changed"] < max(0.03, 3 * c["alone"]):
+                        raise Refused(f"{n}: Classic theme: Needle lamp on/off: {c}")
+                    s.confirm(str(c))
+                with o.step(f"{n}: Sentry theme: the lamp leaves its dial as it is") as s:
+                    pl._theme_set(r, "Sentry")
+                    _classic(r)
+                    t = out["sentry"] = lamp_pair(n, r, "sentry")
+                    if abs(t["lit_on"] - t["lit_off"]) > 0.02 or t["changed"] > max(0.02, 3 * t["alone"]):
+                        raise Refused(f"{n}: Sentry theme: the lamp changed its dial: {t}")
+                    s.confirm(str(t))
+            finally:
+                pl._theme_back(o, n, r, theme0)
+        return True, f"the needle lamp lights the dial in Classic, the Sentry's dial its own, on both: {res}", res
     except Refused as e:
         return False, str(e), res
     finally:
@@ -2471,13 +2636,29 @@ def t_decoder_text(o):
                 with o.step(f"both: Decoder text {'Compact' if compact else 'Large'}, the FT8 window: its list's text") as s:
                     for _, r in _both(o):
                         bench.cfg_set(r, "digi_text_compact", compact)
-                    oa.open_both(o, 101, "FT8")
-                    time.sleep(2.0)
-                    for n, r in _both(o):
-                        p = oa.shot(o, r, f"ft8 decoder text {compact}")
-                        # the list's first row: 'Wait sync' before the first slot, then the slot's 'RX FT8 20m hh:mm'
-                        hs.setdefault(n, {})[compact] = _text_h(p, FT8_LIST)
-                    oa.close_both(o)
+                    # 'ft8 open' and the remote's ft8 state, as the FT8 tests that pass (apps3-ft8-dials): 'open 101'
+                    # brought no window on either radio (12-05)
+                    o.changing += 1
+                    try:
+                        for _, r in _both(o):
+                            r.take_control()
+                            r.send("ft8 open")
+                        for _, r in _both(o):
+                            r.wait("the FT8 app", lambda r=r: r.ft8.get("open") == 1 and
+                                   oa.win(r) in ("FT8", "FT4", "FT2"), 12)
+                            bench.settled(r, still=1.0, timeout=5.0)
+                        time.sleep(2.0)
+                        for n, r in _both(o):
+                            p = oa.shot(o, r, f"ft8 decoder text {compact}")
+                            # the list's first row: 'Wait sync' before the first slot, then 'RX FT8 20m hh:mm'
+                            hs.setdefault(n, {})[compact] = _text_h(p, FT8_LIST)
+                        for _, r in _both(o):
+                            r.send("ft8 close")
+                        for _, r in _both(o):
+                            r.wait("FT8 closed", lambda r=r: not r.ft8.get("open"), 10)
+                            bench.settled(r, still=1.0, timeout=5.0)
+                    finally:
+                        o.changing -= 1
                     s.confirm(str({n: v.get(compact) for n, v in hs.items()}))
             res["wait_h"] = hs
             bad = {n: v for n, v in hs.items() if not v.get(0) or not v.get(1) or v[1] > 0.9 * v[0]}
@@ -2643,17 +2824,34 @@ def t_birdie_marks_web(o):
         oa.home_both(o)
 
 
+def _col_read(path, box):
+    """The column's text as read, and read again with its dim grey lifted to white (> 40): older spots are drawn dim
+    and a plain read gave the one bright call of six (the X6100, 12-05)"""
+    from PIL import Image
+    if not path:
+        return ""
+    lift = f"{path}.lift.png"
+    Image.open(path).convert("L").point(lambda v: 255 if v > 40 else 0).convert("RGB").save(lift)
+    try:
+        return (oa.ocr(path, box=box, psm=6, scale=2) + "\n" + oa.ocr(lift, box=box, psm=6, scale=2)).upper()
+    finally:
+        os.remove(lift)
+
+
 def t_cluster_overlay(o):
-    """The internet (the owner's word): the Cluster app opened and closed (its link kept), spots on the remote
-    ('spots [...]'); Cluster spots and the Cluster column on (the web Display page) on each radio's classic screen: the
-    column at the right reads three or more callsigns; the column off: none there. As found"""
+    """The internet (the owner's word): both on 14.200 USB (the column lists the band in view); the Cluster app opened
+    and closed (its link kept), spots on the remote ('spots [...]'); Cluster spots and the Cluster column on (the web
+    Display page) on each radio's classic screen: the column at the right reads three or more callsigns; the column
+    off: none there. As found"""
     H.owner_gate("internet", "the DX cluster's spots over the internet (read only)")
     import orch_cable as oc
     res = {}
     call = re.compile(r"\b[A-Z0-9]{1,3}[0-9][A-Z]{1,4}\b")
     col_box = (560, 120, 800, 420)
     try:
-        for n, r in _both(o):
+        oa.page_both(o, "A")
+        o.both({"freq": 14200000, "mode": 2})   # 20 m USB: the column lists the band in view, and a radio left on
+        for n, r in _both(o):                   # 27.185 (CB, no band: 'Cluster --') listed none (12-05)
             with o.step(f"{n}: the cluster's spots, the column on then off") as s:
                 _classic(r)
                 t0 = time.time()
@@ -2671,14 +2869,14 @@ def t_cluster_overlay(o):
                 _classic(r)
                 with oc.disp_kept(r, {"cluster_spots_wf": 1, "cluster_column": 1}):
                     time.sleep(3.0)
-                    on = oa.ocr(oa.shot(o, r, "cluster column on"), box=col_box, psm=6, scale=2).upper()
+                    on = _col_read(oa.shot(o, r, "cluster column on"), col_box)
                 with oc.disp_kept(r, {"cluster_column": 0}):
                     time.sleep(2.0)
-                    off = oa.ocr(oa.shot(o, r, "cluster column off"), box=col_box, psm=6, scale=2).upper()
+                    off = _col_read(oa.shot(o, r, "cluster column off"), col_box)
                 c_on, c_off = set(call.findall(on)), set(call.findall(off))
                 res[n] = {"spots_lines": len(spots), "column_calls": sorted(c_on)[:8], "off_calls": sorted(c_off)[:8]}
                 if len(c_on) < 3 or len(c_off) >= len(c_on):
-                    raise Refused(f"{n}: the Cluster column: {res[n]}")
+                    raise Refused(f"{n}: the Cluster column: {res[n]}; {_cluster_link(r)}")
                 s.confirm(str(res[n]))
         return True, f"the cluster's spots on the column, gone when off: {res}", res
     except Refused as e:
@@ -2706,8 +2904,10 @@ def _cal_row(o, r):
 
 def t_smeter_cal(o):
     """Both on 7.150 LSB (40 m SSB): on each radio at once Settings > General > CONTROLS > Per band S-meter cal (the
-    MFK walked to it) edited: the 'S-METER CALIBRATION' panel names 40m CW and 40m SSB; +4 dB: params.db's smeter_cal
-    rows of 40m CW and 40m SSB both +4, Broadcast 41m's untouched, the no-signal reading 4 dB up. Put back"""
+    MFK walked to it) edited: the 'S-METER CALIBRATION' panel names 40m CW and 40m SSB; +20 dB, then +4 dB more:
+    params.db's smeter_cal rows of 40m CW and 40m SSB both +20 then +24, Broadcast 41m's untouched, the no-signal
+    reading 4 dB up between the two. The reading stops at S1 (-121 dBm, smeter.c): a quiet band reads under it, and
+    +4 alone left -121.0 as it was (12-05); +20 puts the noise over it first. Put back"""
     res = {}
 
     def one(n, r):
@@ -2720,38 +2920,54 @@ def t_smeter_cal(o):
         b41 = _band_row(r, 103, "smeter_cal")
         m0 = _meter_mean(r)
         edited = False
+        txt = ""
         try:
-            _cal_row(o, r)
-            oa.press(r, "MFK", SET, rest=0.8)           # editing: the panel
-            edited = True
-            p = oa.shot(o, r, "smeter cal panel")
-            txt = oa.ocr(p, box=CENTRE_BOX, psm=6, scale=2) + " " + oa.ocr(p, box=CENTRE_BOX, psm=11, scale=2)
-            oa.turn(r, "mfk", 4, SET, rest=0.6)
-            oa.press(r, "MFK", SET, rest=0.8)
-            edited = False
-            _settings_close(r)
-            time.sleep(bench.DB_SETTLE_S + 1)
-            rows = (_band_row(r, 3, "smeter_cal"), _band_row(r, 4, "smeter_cal"), _band_row(r, 103, "smeter_cal"))
-            m1 = _meter_mean(r)
-            out.update({"start": start, "rows_40cw_40ssb_41bc": rows, "meter": (m0 and round(m0, 1),
-                                                                              m1 and round(m1, 1))})
+            if start + 24 > 40:
+                raise Refused(f"{n}: 40 m's S-meter cal is {start:+d} dB as found: +24 would pass the panel's +40")
+            meters, rowsets = [], []
+            for k, (up, total) in enumerate(((20, 20), (4, 24))):
+                _cal_row(o, r)
+                oa.press(r, "MFK", SET, rest=0.8)           # editing: the panel
+                edited = True
+                if k == 0:
+                    p = oa.shot(o, r, "smeter cal panel")
+                    txt = oa.ocr(p, box=CENTRE_BOX, psm=6, scale=2) + " " + oa.ocr(p, box=CENTRE_BOX, psm=11, scale=2)
+                for _ in range(up // 4):
+                    oa.turn(r, "mfk", 4, SET, rest=0.6)
+                oa.press(r, "MFK", SET, rest=0.8)
+                edited = False
+                _settings_close(r)
+                time.sleep(bench.DB_SETTLE_S + 1)
+                rows = (_band_row(r, 3, "smeter_cal"), _band_row(r, 4, "smeter_cal"), _band_row(r, 103, "smeter_cal"))
+                rowsets.append(rows)
+                meters.append(_meter_mean(r))
+                if rows[0] != start + total or rows[1] != start + total or rows[2] != b41:
+                    raise Refused(f"{n}: after +{total} dB: 40m CW, 40m SSB, Broadcast 41m rows {rows} "
+                                  f"({start + total}, {start + total}, {b41} wanted)")
+            m1, m2 = meters
+            out.update({"start": start, "rows_40cw_40ssb_41bc": rowsets,
+                        "meter": [x and round(x, 1) for x in (m0, m1, m2)]})
             if not oa.ocr_has(txt, "S-METER CALIBRATION") or not oa.ocr_has(txt, "40m CW") or \
                     not oa.ocr_has(txt, "40m SSB"):
                 raise Refused(f"{n}: the panel read {' '.join(txt.split())[:120]!r}")
-            if rows[0] != start + 4 or rows[1] != start + 4 or rows[2] != b41:
-                raise Refused(f"{n}: after +4 dB: 40m CW, 40m SSB, Broadcast 41m rows {rows} ({start + 4}, "
-                              f"{start + 4}, {b41} wanted)")
-            if m0 is None or m1 is None or abs((m1 - m0) - 4) > 1.5:
-                raise Refused(f"{n}: the no-signal reading {m0} -> {m1} (4 dB up wanted)")
+            if m1 is None or m2 is None or m1 < -121 + 1.0:
+                raise Refused(f"{n}: at +20 dB the no-signal reading {m1}: still at S1 (-121), the band's noise under "
+                              f"-141 dBm?")
+            if abs((m2 - m1) - 4) > 1.5:
+                raise Refused(f"{n}: the no-signal reading {m1} -> {m2} with 4 dB more (4 dB up wanted)")
             return out
         finally:
             try:
                 if edited:
                     oa.press(r, "MFK", SET, rest=0.8)
-                now = _band_row(r, 4, "smeter_cal")
-                if now is not None and now != start:
+                for _ in range(3):                      # read again after each try: 24 back in one turn
+                    now = _band_row(r, 4, "smeter_cal")
+                    if now is None or now == start:
+                        break
                     _cal_row(o, r)
                     _slide(r, start - now)
+                    _settings_close(r)
+                    time.sleep(bench.DB_SETTLE_S + 1)
             except Refused as e:
                 o.st.ev(f"{n}: S-meter cal not put back: {e}", "bad")
             _settings_close(r)
@@ -2771,7 +2987,8 @@ TAB_PAGES = [("General", "Display", "Audio", "Wireless"), ("Bluetooth", "Keys", 
 
 
 def t_settings_nav(o):
-    """On each radio at once: Settings (open 104): APP turns its tab pages (the F keys' texts, General... then
+    """On each radio at once: Settings (open 104): the page button (F1) turns its tab pages (APP leaves Settings for
+    the apps' grid, screen_main.c; it was judged as the page turn till 12-05) (the F keys' texts, General... then
     Bluetooth... then Info..., then General again; their names read on the screen); General: the MFK 50 on reaches its
     last control (TEXT LOG's Size limit) and stops there, 100 back its first (First-start guide); Audio walked down:
     the TX AUDIO card there only where the base has its settings (radio_caps), never on the X6200"""
@@ -2791,16 +3008,19 @@ def t_settings_nav(o):
             pages = []
             for k in range(4):
                 texts = [oa.flat(t) for t in oa.fkeys(r)[0]]
-                read = oa.ocr(oa.shot(o, r, f"settings tabs page {k}"), box=BTN_BOX, psm=11, scale=2)
+                shot = oa.shot(o, r, f"settings tabs page {k}")
+                # each key's own cell read alone: the whole row (psm 11) dropped CLUSTER and TX CAL (12-05)
+                read = " ".join(oa.ocr(shot, box=(160 * i + 4, BTN_BOX[1], 160 * i + 156, BTN_BOX[3]), psm=7,
+                                       scale=3) for i in range(1, 5))
                 want = TAB_PAGES[k % 3]
                 if not all(any(w.lower() == t.lower() for t in texts) for w in want):
                     raise Refused(f"{n}: tab page {k % 3 + 1}: the F keys {texts}, {want} wanted")
                 if not all(oa.squash(w) in oa.squash(read) for w in want):
                     raise Refused(f"{n}: tab page {k % 3 + 1}: read {' '.join(read.split())[:80]!r}")
                 pages.append(texts[1])
-                oa.press(r, "APP", SET, rest=0.8)
+                oa.press(r, "F1", SET, rest=0.8)
             out["pages"] = pages
-            # APP was pressed four times from page 1: on page 2 now; General is pressed by its key wherever it is
+            # the page button pressed four times from page 1: on page 2 now; General is pressed by its key wherever
             oa.press_label(r, r"^General$", SET, rest=1.2)
             oa.turn(r, "mfk", 50, SET, rest=0.8)
             oa.turn(r, "mfk", 50, SET, rest=1.0)
@@ -3086,7 +3306,8 @@ def tests(Test, A, B):
              "Delay 1 s and 2 s", _vox(A, B), 300),
         Test("scr-vox x6200>x6100", "X6200 TX, X6100 RX", "VOX keyed by the owner's voice at 0.1 W, let go after "
              "Delay 1 s and 2 s", _vox(B, A), 300),
-        Test("scr-needle-lamp", "both RX", "the needle's lamp lights its dial, off leaves it dark", t_needle_lamp, 40),
+        Test("scr-needle-lamp", "both RX", "the needle's lamp lights its dial in Classic, off leaves it dark; the "
+             "Sentry theme keeps its own dial", t_needle_lamp, 110),
         Test("scr-wf-levels", "both RX", "the waterfall brighter with Auto's offset up and with low manual levels",
              t_wf_levels, 120),
         Test("scr-cluster-overlay", "both RX", "the cluster's spots on the Cluster column, gone when off (the owner's "
@@ -3099,8 +3320,8 @@ def tests(Test, A, B):
              t_broadcast_names, 60),
         Test("scr-birdie-marks", "both, one at a time", "Birdies through the web Display page read back; the marks on "
              "the main screen (GUIs restarted for a test list)", t_birdie_marks_web, 200),
-        Test("scr-smeter-cal", "both RX", "Per band S-meter cal: its panel names 40m CW and SSB, both rows +4, 41 m "
-             "broadcast untouched, the reading 4 dB up", t_smeter_cal, 180),
+        Test("scr-smeter-cal", "both RX", "Per band S-meter cal: its panel names 40m CW and SSB, both rows +20 then "
+             "+24, 41 m broadcast untouched, the reading 4 dB up over S1", t_smeter_cal, 260),
         Test("scr-settings-nav", "both RX", "Settings' tab pages by APP, the MFK's ends on General, TX AUDIO only "
              "where the base has it", t_settings_nav, 150),
         Test("scr-country", "both RX", "Country DE, JP, US: pos_get and Band plan Auto's region follow (no locator)",
