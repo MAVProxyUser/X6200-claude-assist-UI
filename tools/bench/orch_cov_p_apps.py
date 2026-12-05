@@ -284,7 +284,7 @@ def t_a_cwkbd_osk(o, s, l):
     S, L = o.r[s], o.r[l]
     res = {}
     try:
-        oc.ensure_alike(o, oc.F_CW, 4, agc=2)
+        oc.ensure_alike(o, oc.F_CW, 4, agc=oc.cw_agc(s))
         with oc.cfg_kept(S, {"cw_live": 0, "key_speed": 20}):
             o.changing += 1
             try:

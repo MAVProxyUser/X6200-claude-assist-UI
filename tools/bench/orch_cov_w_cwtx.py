@@ -305,7 +305,7 @@ def t_kbd_cwkbd(o, s, l):
     dev, kname = _kbd_dev(S)
     res = {"keyboard": kname}
     try:
-        oc.ensure_alike(o, F_CW, CW, agc=2)
+        oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
         with oa.cfg_kept(S, {"key_speed": 20, "cw_live": 0}):
             _app_on(o, s, 117, "CW Keyboard", F_CW, CW)
             with oc.session(o, f"kbd-cwkbd-app {s}", [s], F_CW) as watch, _at_radio(o, S):
@@ -368,7 +368,7 @@ def t_kbd_cw_line(o, s, l):
     dev, kname = _kbd_dev(S)
     res = {"keyboard": kname}
     try:
-        oc.ensure_alike(o, F_LINE, CW, agc=2)
+        oc.ensure_alike(o, F_LINE, CW, agc=oc.cw_agc(s))
         oc.classic(S)
         with oa.cfg_kept(S, {"kbd_shortcuts": 1, "cw_live": 0, "key_speed": 20}):
             with oc.session(o, f"kbd-cw-line {s}", [s], F_LINE) as watch, _at_radio(o, S):
@@ -423,7 +423,7 @@ def t_kbd_cw_line(o, s, l):
                     _kbd(S, dev, k_type("zzz"))
                     time.sleep(0.5)
                     _take_back(S)
-                    oc.ensure_alike(o, F_USB, CW, agc=2)
+                    oc.ensure_alike(o, F_USB, CW, agc=oc.cw_agc(s))
                     time.sleep(1.0)
                     t1 = time.time()
                     _kbd(S, dev, k_type("test"))
@@ -431,7 +431,7 @@ def t_kbd_cw_line(o, s, l):
                     if oc.tx_spans(S, t1):
                         raise Refused(f"{s} keyed on 14.200 CW, outside the CW segment")
                     _take_back(S)
-                    oc.ensure_alike(o, F_LINE, CW, agc=2)
+                    oc.ensure_alike(o, F_LINE, CW, agc=oc.cw_agc(s))
                     L.cw = ""
                     _kbd(S, dev, k_type("vvv") + k_key("ENTER"))
                     S.wait("on the air at Enter", lambda: S.tx or watch.why, 6)
@@ -444,7 +444,7 @@ def t_kbd_cw_line(o, s, l):
                 with o.step(f"{s}: on 7.025 CW 'vvv tst' keys ({l} decodes TST); on 7.100 CW 'tst' keys nothing") \
                         as st:
                     _take_back(S)
-                    oc.ensure_alike(o, 7025000, CW, agc=2)
+                    oc.ensure_alike(o, 7025000, CW, agc=oc.cw_agc(s))
                     L.cw = ""
                     _kbd(S, dev, k_type("vvv tst") + k_key("ENTER"))
                     S.wait("on the air on 7.025", lambda: S.tx or watch.why, 6)
@@ -454,7 +454,7 @@ def t_kbd_cw_line(o, s, l):
                     if "TST" not in flat:
                         raise Refused(f"on 7.025 {l} decoded {heard!r}, not TST")
                     _take_back(S)
-                    oc.ensure_alike(o, 7100000, CW, agc=2)
+                    oc.ensure_alike(o, 7100000, CW, agc=oc.cw_agc(s))
                     t2 = time.time()
                     _kbd(S, dev, k_type("tst"))
                     time.sleep(3.0)
@@ -492,7 +492,7 @@ def t_kbd_capslock(o, s, l):
         mid, idx, n = oc._cw_msg_add(S, "VVV KBD")
         if idx > 4:
             raise Refused(f"{s} has {idx} CW messages before the test's: CapsLock+1..5 reach the first five only")
-        oc.ensure_alike(o, F_LINE, CW, agc=2)
+        oc.ensure_alike(o, F_LINE, CW, agc=oc.cw_agc(s))
         oc.classic(S)
         with oa.cfg_kept(S, {"kbd_shortcuts": 1, "cw_live": 0, "key_speed": 20}):
             with oc.session(o, f"kbd-capslock-cw {s}", [s], F_LINE) as watch, _at_radio(o, S):
@@ -569,7 +569,7 @@ def t_kbd_paddle(o, s, l):
     dev, kname = _kbd_dev(S)
     res = {"keyboard": kname}
     try:
-        oc.ensure_alike(o, F_CW, CW, agc=2)
+        oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
         oc.classic(S)
         with oa.cfg_kept(S, {"kbd_shortcuts": 1, "key_mode": 1, "key_speed": 18, "key_train": 0}):
             with oc.session(o, f"kbd-paddle-keys {s}", [s], F_CW) as watch, _at_radio(o, S):
@@ -622,7 +622,7 @@ def t_kbd_ptt(o, s, l):
     dev, kname = _kbd_dev(S)
     res = {"keyboard": kname}
     try:
-        oc.ensure_alike(o, F_CW, CW, agc=2)
+        oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
         oc.classic(S)
         with oa.cfg_kept(S, {"kbd_shortcuts": 1}):
             with oc.session(o, f"kbd-ptt {s}", [s], F_CW) as watch, _at_radio(o, S):
@@ -650,7 +650,7 @@ def t_kbd_ptt(o, s, l):
                 with o.step(f"{s} on 14.351 (outside the bands): CapsLock+Space keys nothing, 'No TX on 14.351'") \
                         as st:
                     _take_back(S)
-                    oc.ensure_alike(o, F_OOB, CW, agc=2)
+                    oc.ensure_alike(o, F_OOB, CW, agc=oc.cw_agc(s))
                     t2 = time.time()
                     _kbd(S, dev, k_chord("SPACE"))
                     said = oa.wait_msg(S, t2, r"No TX on 14\.351", 4)
@@ -660,7 +660,7 @@ def t_kbd_ptt(o, s, l):
                     res["oob"] = said
                     st.confirm(said)
                 _take_back(S)
-                oc.ensure_alike(o, F_CW, CW, agc=2)
+                oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
         return True, f"{s}'s CapsLock+Space ({kname}): on the air in {res['on_s']} s, the bench's take refused " \
                      f"({res['take']!r}), off in {res['off_s']} s; {res['oob']!r} outside the bands", res
     except Refused as e:
@@ -1246,7 +1246,7 @@ def t_smartcw_keying(o, s, l):
                 _owner_step(o, f"PLUG SMARTCW INTO {s.upper()} (KEYED MODE)", lambda: SMARTCW_NET in _usb_net(S),
                             HANDS_S, poll=3.0)
             st.confirm("its network up")
-        oc.ensure_alike(o, F_CW, CW, agc=2)
+        oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
         oc.classic(S)
         with oc.session(o, f"smartcw-keying {s}", [s], F_CW) as watch:
             oc.role(o, s)
@@ -1296,7 +1296,7 @@ def t_cw_beacon_refused(o, s, l):
         mid, idx, n = oc._cw_msg_add(S, "BCN")
         with oa.cfg_kept(S, {"cw_bcn_until": 0, "cw_bcn_start": -1}):
             with o.step(f"{s} on 27.185 CW: the beacon refused, nothing keyed") as st:
-                oc.ensure_alike(o, 27185000, CW, agc=2)
+                oc.ensure_alike(o, 27185000, CW, agc=oc.cw_agc(s))
                 m = oc.MsgCw(S, idx)
                 m.beacon(10)
                 t0 = time.time()
@@ -1309,7 +1309,7 @@ def t_cw_beacon_refused(o, s, l):
                 m.close()
                 m = None
                 st.confirm(said)
-            oc.ensure_alike(o, F_CW, CW, agc=2)
+            oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
             with oc.session(o, f"cw-beacon-refused {s}", [s], F_CW) as watch:
                 oc.role(o, s)
                 with o.step(f"{s}: the beacon on 14.040, moved to 27.185 in its pause: nothing more sent") as st:

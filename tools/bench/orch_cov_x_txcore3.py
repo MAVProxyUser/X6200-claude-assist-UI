@@ -1829,7 +1829,7 @@ def t_kbd_chords(o, s, l):
                     raise Refused(f"{s}: CapsLock+K in the Bands app changed the lock (or closed it)")
                 st.confirm("nothing")
             with o.step(f"{s} on 14.050 CW: 'vvv', CapsLock+K twice, Enter: {l} decodes VVV, no K") as st:
-                oc.ensure_alike(o, F_LINE, CW, agc=2)
+                oc.ensure_alike(o, F_LINE, CW, agc=oc.cw_agc(s))
                 oc.classic(S)
                 with oa.cfg_kept(S, {"cw_live": 0, "key_speed": 20}):
                     with oc.session(o, f"kbd-chords {s} cw line", [s], F_LINE) as watch, wc._at_radio(o, S):
@@ -1931,7 +1931,7 @@ def t_kbd_ptt(o, s, l):
             return False, f"kbd-ptt's part: {says}", res
         dev, kname = wc._kbd_dev(S)
         with o.step(f"{s}: CapsLock+Space keyed, the owner switches the keyboard off: off the air, 'keyboard gone'") as st:
-            oc.ensure_alike(o, F_CW, CW, agc=2)
+            oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
             oc.classic(S)
             with oa.cfg_kept(S, {"kbd_shortcuts": 1}):
                 wc._owner_done(o, S, f"GET READY TO SWITCH {s.upper()}'S KEYBOARD OFF AS SOON AS IT KEYS")
@@ -2098,7 +2098,7 @@ def _line_try(o, s, l, dev, f, keys_wanted, text, label):
     the line cleared after); what l decoded"""
     wc = _wc()
     S, L = o.r[s], o.r[l]
-    oc.ensure_alike(o, f, CW, agc=2)
+    oc.ensure_alike(o, f, CW, agc=oc.cw_agc(s))
     oc.classic(S)
     with oc.session(o, label, [s], f) as watch, wc._at_radio(o, S):
         oc.role(o, s)
@@ -3433,7 +3433,7 @@ def t_smartcw(o, s, l):
         res["keyed"] = data
         if not ok:
             return False, f"smartcw-keying's part: {says}", res
-        oc.ensure_alike(o, F_CW, CW, agc=2)
+        oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
         oc.classic(S)
         with oc.session(o, f"txcore3-smartcw {s}", [s], F_CW) as watch, wc._at_radio(o, S):
             oc.role(o, s)

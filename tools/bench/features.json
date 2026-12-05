@@ -13496,7 +13496,7 @@
    "x6200"
   ],
   "needs": "cable",
-  "how_to_confirm": "Pads: radio B transmits on the frequency, A's Pat connect asks to go ahead (headless mailbox shows the prompt)",
+  "how_to_confirm": "Pads: radio B transmits on the frequency, A's Pat connect asks to go ahead (headless mailbox shows the prompt); A stays on the Sentry held receive only, so a key Pat asks for over B shows 'Winlink: no TX, receive only' and nothing goes on the air (never both keyed)",
   "suite_has": null,
   "manual_ref": "## Winlink"
  },

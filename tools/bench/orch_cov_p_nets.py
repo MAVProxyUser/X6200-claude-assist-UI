@@ -2868,11 +2868,16 @@ def t_wl_mercury(o):
 
 # ---- nets-winlink-mismatch ----
 
-def _pat_cli_connect(r, url, secs=60):
+def _pat_cli_connect(r, url, secs=60, after_port_down=None):
     """Pat's command line on r connecting url without the radio's modem switch (OPENX6X00_MODEM_SWITCH unset: Pat as
     upstream), its lines into the supervisor's own Pat log and event log so its Watch judges the outcome; ended after
-    secs at most (no timeout on the radio: backgrounded and killed)"""
-    cmd = (f"env -u OPENX6X00_MODEM_SWITCH XDG_CONFIG_HOME=/var/lib/winlink XDG_DATA_HOME=/mnt/winlink "
+    secs at most (no timeout on the radio: backgrounded and killed). after_port_down (a TCP port): started on the
+    radio itself the moment nothing listens there any more (30 s at most), a modem switch's gap"""
+    wait = ""
+    if after_port_down:
+        wait = (f"i=0; while [ $i -lt 1500 ] && netstat -ltn 2>/dev/null | grep -q ':{int(after_port_down)} '; do "
+                f"usleep 20000; i=$((i+1)); done; ")
+    cmd = (f"{wait}env -u OPENX6X00_MODEM_SWITCH XDG_CONFIG_HOME=/var/lib/winlink XDG_DATA_HOME=/mnt/winlink "
            f"XDG_STATE_HOME=/var/lib/winlink/state GOMAXPROCS=2 nice -n 10 pat --log {WL_RUN}/pat-own.log "
            f"--event-log {WL_RUN}/eventlog.json connect '{url}' > /tmp/bench_pat_cli.txt 2>&1 & p=$!; "
            f"( sleep {secs}; kill $p 2>/dev/null ) & k=$!; wait $p; kill $k 2>/dev/null; tail -n 12 /tmp/bench_pat_cli.txt; "
@@ -2884,8 +2889,9 @@ def t_wl_mismatch(o, s):
     """The Connections card's last connection when the modem does not fit the call, on s (Mercury chosen; the cable's
     gates on in case one keys, 0.1 W): a VARA HF call asking a bandwidth Mercury has not (bw=1000, APP > Mail's path):
     'Mercury has no 1000 Hz', nothing keyed; Pat's command line (no modem switch) calling through ARDOP: 'Pat called
-    through ARDOP, but the radio runs Mercury', nothing keyed; XARA chosen and called at once through VARA HF before it
-    is up: 'XARA was not ready' (LOOK when XARA was up first). Winlink put back"""
+    through ARDOP, but the radio runs Mercury', nothing keyed; XARA chosen and called through VARA HF while the switch
+    is under way: 'XARA was not ready' (or 'Mercury', the choice not saved yet; LOOK when the modem was up first).
+    Winlink put back"""
     _mods()
     S = o.r[s]
     l = _other(s)
@@ -2926,16 +2932,25 @@ def t_wl_mismatch(o, s):
                     if keyed or "Pat called through ARDOP, but the radio runs Mercury" not in str(d.get("last_text")):
                         raise Refused(f"{s}: through ARDOP: {res['ardop']}")
                     st.confirm(str(res["ardop"]))
-                with o.step(f"{s}: XARA chosen and called at once: 'XARA was not ready'") as st:
-                    _wl(S, {"modem_choice": "xara"}, timeout=120)
+                with o.step(f"{s}: XARA chosen and called during the switch: 'XARA was not ready'") as st:
+                    # The page's POST answers once the new modem is up, so a call after it always found XARA ready
+                    # (12-05: LOOK, and the call went out). Called while the switch is under way, Mercury stopping
+                    # and XARA not listening yet, Pat's VARA init is refused. The modem the message names is the one
+                    # chosen when Pat's call failed: XARA, or Mercury if the page had not saved the choice yet
                     t0 = time.time()
-                    out = _pat_cli_connect(S, f"varahf:///{call}?freq={WL_DIAL // 1000}", 45)
-                    time.sleep(4.0)
+                    sw = threading.Thread(target=lambda: _wl(S, {"modem_choice": "xara"}, timeout=120), daemon=True)
+                    sw.start()
+                    # XARA listened within 1.5 s of the switch (12-05: LOOK again): Pat called from the radio the
+                    # moment Mercury's VARA port closed
+                    out = _pat_cli_connect(S, f"varahf:///{call}?freq={WL_DIAL // 1000}", 45, after_port_down=8300)
+                    sw.join(130)
+                    _wl_ready(S, "XARA", 90)
+                    time.sleep(2.0)
                     d = _wl(S, timeout=30)
                     res["ready"] = {"last": d.get("last_text"), "keyed": len(oc.tx_spans(S, t0)),
                                     "pat": out.strip()[-120:]}
-                    if "XARA was not ready" not in str(d.get("last_text")):
-                        look = f"XARA was up before the call: {res['ready']}"
+                    if not re.search(r"\b(XARA|Mercury) was not ready\b", str(d.get("last_text"))):
+                        look = f"the modem was up before the call: {res['ready']}"
                     st.confirm(str(res["ready"]))
         return (None if look else True), f"the mismatch messages on {s}: {res}" + (f"; LOOK: {look}" if look else ""), res
     except Refused as e:
@@ -3109,10 +3124,20 @@ def t_wl_no_tx(o, s, l):
                             _set_wait(S, "split", 0)
                             _set_b(S, *was)
                         st.confirm(str(res["split"]))
-                    with o.step(f"{s}: a TX shift") as st:
-                        with oa.cfg_kept(S, {"tx_shift": 600}):
-                            res["shift"] = _refusal(o, S, s, call, "a TX shift", url,
-                                                    r"^Winlink: no TX, a TX shift is set on this band")
+                    with o.step(f"{s}: a TX shift (600 Hz, split on)") as st:
+                        # A shift moves the TX frequency only in split (radio_tx_freq): alone it sends on the dial,
+                        # nothing to refuse (both ways 12-05, 'it said: []')
+                        was = _set_b(S, WL_DIAL + 600, USB_D)
+                        try:
+                            with oa.cfg_kept(S, {"tx_shift": 600}):
+                                _set_wait(S, "split", 1)
+                                try:
+                                    res["shift"] = _refusal(o, S, s, call, "a TX shift", url,
+                                                            r"^Winlink: no TX, a TX shift is set on this band")
+                                finally:
+                                    _set_wait(S, "split", 0)
+                        finally:
+                            _set_b(S, *was)
                         st.confirm(str(res["shift"]))
                     with o.step(f"{s}: a call on 14.351, outside the band") as st:
                         try:
@@ -3321,41 +3346,76 @@ def t_wl_xara_id(o, s, l):
             cw0 = len(L.cw)
             with bench.apart({"freq": XARA_ID_HZ, "mode": (USB_D, 4), "filter": bench.STEPPED},
                              f"nets-winlink-xara-id: {l} in CW {XARA_ID_HZ} Hz above, on XARA's CW ID tone"):
-                bench.ensure(L, {"freq": WL_DIAL + XARA_ID_HZ, "mode": 4})
-                with oc.session(o, f"winlink-xara-id {s}", [s], WL_DIAL) as watch:
-                    oc.role(o, s)
-                    with o.step(f"{s} calls {l} over VARA HF, the call cancelled while on the air: keyed a few s more, "
-                                f"its CW ID") as st:
-                        t0 = time.time()
-                        ps = oc.PatSession(S, f"varahf:///{call}?freq={WL_DIAL // 1000}")
-                        try:
-                            S.wait("its call on the air", lambda: S.tx or watch.why or not ps.alive(), 60)
-                            if not S.tx:
-                                raise Refused(f"{s}: no call keyed ({ps.result()['log'][-3:]})")
-                            time.sleep(1.0)
-                            t_c = time.time()
-                        finally:
-                            ps.close()
-                        time.sleep(10.0)
-                        spans = oc.tx_spans(S, t0)
-                        after = [(a, b) for a, b in spans if (b or time.time()) > t_c + 0.5]
-                        res["cancel"] = {"spans": len(spans), "keyed_after_s": round(max(((b or time.time()) - t_c
-                                                                                           for a, b in after),
-                                                                                          default=0), 1)}
-                        if not after:
-                            raise Refused(f"{s}: nothing keyed after the cancel (no CW ID): {res['cancel']}")
-                        st.confirm(str(res["cancel"]))
-                heard = " ".join(L.cw[cw0:].split()).upper()
-                bench.ensure(L, {"freq": WL_DIAL, "mode": USB_D})
+                # l moves to the ID's tone only once s's call is on the air: the X6200's XARA waited "for clear
+                # channel" with the X6100 already in CW 1.5 kHz up, twice on 12-05, and called at once with it on the
+                # dial (the mismatch tests)
+                rec = None
+                try:
+                    from tones import TciRx
+                    rec = TciRx(L.host)     # what l heard, for cw_replay (12-05: the live decoder read 'E I EIEEIY')
+                except (Refused, OSError) as e:
+                    o.st.ev(f"{l}: its audio not recorded for the ID ({e})", "info")
+                try:
+                    with oc.session(o, f"winlink-xara-id {s}", [s], WL_DIAL) as watch:
+                        oc.role(o, s)
+                        with o.step(f"{s} calls {l} over VARA HF, the call cancelled while on the air: keyed a few s "
+                                    f"more, its CW ID") as st:
+                            t0 = time.time()
+                            ps = oc.PatSession(S, f"varahf:///{call}?freq={WL_DIAL // 1000}")
+                            try:
+                                try:
+                                    S.wait("its call on the air", lambda: S.tx or watch.why or not ps.alive(), 60)
+                                except Refused:
+                                    pass
+                                if not S.tx:
+                                    # Pat's and XARA's own words, read while Winlink runs (its logs go when it stops):
+                                    # the X6200's call never keyed once, 12-05 16:09, after five XARA restarts for the
+                                    # Filter rows, with nothing asked of the GUI and nothing kept to say why
+                                    logs = oa.ssh(S, f"tail -n 6 {WL_RUN}/pat.log 2>/dev/null; echo ' | xara:'; "
+                                                     f"tail -n 6 {WL_RUN}/xara.log 2>/dev/null; echo ' | busy:'; "
+                                                     f"grep -a -i busy {WL_RUN}/xara.log 2>/dev/null | tail -n 6; true")
+                                    raise Refused(f"{s}: no call keyed in 60 s (Pat alive {ps.alive()}, its words "
+                                                  f"{ps.result()['log'][-3:]}; logs: {' '.join(logs.split())[-500:]})")
+                                bench.ensure(L, {"freq": WL_DIAL + XARA_ID_HZ, "mode": 4})
+                                time.sleep(0.5)
+                                t_c = time.time()
+                            finally:
+                                ps.close()
+                            time.sleep(10.0)
+                            spans = oc.tx_spans(S, t0)
+                            after = [(a, b) for a, b in spans if (b or time.time()) > t_c + 0.5]
+                            res["cancel"] = {"spans": len(spans), "keyed_after_s": round(max(
+                                ((b or time.time()) - t_c for a, b in after), default=0), 1)}
+                            if not after:
+                                raise Refused(f"{s}: nothing keyed after the cancel (no CW ID): {res['cancel']}")
+                            st.confirm(str(res["cancel"]))
+                    heard = " ".join(L.cw[cw0:].split()).upper()
+                    if rec is not None:
+                        x, _ = rec.audio(t0, time.time())
+                        res["wav"] = os.path.basename(H.save_wav(o, x, f"cw_xara_id_{s}_to_{l}_"
+                                                                       f"{time.strftime('%H%M%S')}.wav") or "")
+                finally:
+                    if rec is not None:
+                        rec.close()
+                    bench.ensure(L, {"freq": WL_DIAL, "mode": USB_D})     # within the apart, also on a failure
             n1 = int(oa.ssh(L, f"wc -c < {WL_RUN}/xara.log 2>/dev/null || echo 0").strip() or 0)
             res.update(cw=heard[-60:], l_log_grew=n1 > n0, l_keyed=len(oc.tx_spans(L, t0)))
             if res["l_keyed"]:
                 return False, f"{l} KEYED for {s}'s call: {res}", res
             if not res["l_log_grew"]:
                 return False, f"{l}'s xara.log did not grow with {s}'s call: {res}", res
-            if oa.squash(own.split("-")[0]) not in oa.squash(heard):
-                return None, f"{s} keyed after the cancel, but {l}'s decoder read {heard[-60:]!r}, not {own} (the CW " \
-                             f"ID's tone assumed at {XARA_ID_HZ} Hz): {res}", res
+            bare = oa.squash(own.split("-")[0])
+            if bare not in oa.squash(heard):
+                # the live decoder came to the ID at the bench's 20 WPM, and XARA keys ~33 in a 3 s burst after its
+                # data: judged by the same decoder fresh on l's recording (12-05: live 'IIS EIE', replay 'EN Q1TST')
+                rt, rw = oc.replay_text(os.path.join(o.st.run_dir, res.get("wav") or ""))
+                res.update(replay=rt, replay_wpm=rw)
+                if not rt or bare not in oa.squash(rt):
+                    return None, f"{s} keyed after the cancel, but {l}'s decoder read {heard[-60:]!r}, its recording " \
+                                 f"{rt!r}, not {own} (the CW ID's tone assumed at {XARA_ID_HZ} Hz): {res}", res
+                return True, (f"XARA on {s}: filter rows {res['filters']}; cancelled call, its CW ID {own} read by "
+                              f"the radio's decoder from {l}'s recording ({rt!r} at {rw} WPM; the live one, at the "
+                              f"bench's 20 WPM before, read {heard[-40:]!r}); {l} silent: {res}"), res
         return True, f"XARA on {s}: filter rows {res['filters']}; cancelled call, its CW ID {own} decoded by {l}, " \
                      f"{l} silent: {res}", res
     except Refused as e:
@@ -4468,7 +4528,8 @@ def tests(Test, A, B):
         out.append(Test(name, role, what, fn, est))
     for name, fn, est, what in PAIRS:
         for s, l in ((A, B), (B, A)):
-            role = (f"both, one at a time: {l.upper()} TX (a tone), {s.upper()} TX if Pat keys over it (0.1 W, cable)"
+            role = (f"{l.upper()} TX (a tone, 0.1 W, cable), {s.upper()} held receive only (a key Pat asks for over "
+                    f"it refused)"
                     if name == "nets-winlink-prompts" else f"{s.upper()} TX, {l.upper()} RX (0.1 W, cable)")
             out.append(Test(f"{name} {s}>{l}", role, what, lambda o, fn=fn, s=s, l=l: fn(o, s, l), est))
     for name, fn, est, role, what in EACH:

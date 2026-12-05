@@ -609,7 +609,11 @@ def t_log_call(o, s, l):
             raise Refused(f"{l}: its day's log goes to Wavelog: the test's QSOs would be uploaded")
         day, path = sy._day_adi(L)
         with oa.file_kept(L, path):
-            text, _ = oc.cw_over(o, s, l, f"CQ DE {call} {call} K", f"log-call {s}")
+            f = res["f"] = oc.spot_free(o, oc.F_CW)    # a cluster spot on the dial fills the box before the call
+            text, _ = oc.cw_over(o, s, l, f"CQ DE {call} {call} K", f"log-call {s}", f=f,
+                                 sender_cfg=oc.CW_DEC_SPEED)
+            # 20 WPM, as the decode tests: at the radios' own speed the X6200 read nothing, the X6100 the call
+            # garbled (12-05)
             res["cw_decoded"] = text[-60:]
             if call not in text:
                 raise Refused(f"{l} decoded {text[-60:]!r}: no {call} confirmed")

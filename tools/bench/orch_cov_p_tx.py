@@ -223,12 +223,19 @@ def _word_boxes(path, words, box=None, scale=3):
 
 
 def _ink(path, box):
-    """The colour of the text in box: the mean (R, G, B) of its brightest quarter of pixels (light text on dark)"""
+    """The colour of the text in box (light text on dark): the mean (R, G, B) of the brighter half of its stroke pixels
+    (60 over the box's ground in luma), their core and not their antialiased edges. The brightest quarter of the whole
+    box before read a word with less ink dimmer: USB's ALC label, the colour of PWR's on the screen, came 52-63 apart
+    from it (cwp-alc-grey 12-05); the strokes' core reads both alike, and CW's grey 226 apart"""
     from PIL import Image
     im = Image.open(path).convert("RGB").crop(box)
-    px = sorted(im.getdata(), key=lambda c: c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114)
-    top = px[-max(1, len(px) // 4):]
-    return tuple(round(sum(c[i] for c in top) / len(top)) for i in range(3))
+    px = sorted(im.getdata(), key=_luma)
+    ground = _luma(px[len(px) // 4])
+    lit = [c for c in px if _luma(c) > ground + 60]
+    if len(lit) < 6:
+        lit = px[-max(1, len(px) // 4):]
+    lit = lit[len(lit) // 2:]
+    return tuple(round(sum(c[i] for c in lit) / len(lit)) for i in range(3))
 
 
 def _cdist(a, b):
@@ -380,7 +387,16 @@ ALC_SAME_MAX = 30               # in USB the two labels alike within this
 def _alc_look(o, S, label):
     """S's screen now: the colours of its PWR and ALC labels (the TX panel's or the S-meter box's), and the picture"""
     p = oa.shot(o, S, label)
+    if not p:       # the GUI's screen not written in time (12-05: the X6200 keying up in USB, no picture at all): again
+        time.sleep(0.5)
+        p = oa.shot(o, S, label)
     boxes = _word_boxes(p, ("PWR", "ALC", "SWR"))
+    if "ALC" not in boxes and "PWR" in boxes and "SWR" in boxes:
+        # tesseract missed the dim grey word (the X6200's TX panel in CW, 12-05): the rows are evenly spaced, PWR, SWR,
+        # ALC, so its box is SWR's moved down by SWR's step from PWR (on the saved pictures: within a pixel of the
+        # word's own box on both radios, both views)
+        (_, py0, _, _), (sx0, sy0, sx1, sy1) = boxes["PWR"], boxes["SWR"]
+        boxes["ALC"] = (sx0, 2 * sy0 - py0, sx1, sy1 + sy0 - py0)
     if "PWR" not in boxes or "ALC" not in boxes:
         return {"pic": p and os.path.basename(p), "found": sorted(boxes)}
     pw, al = _ink(p, boxes["PWR"]), _ink(p, boxes["ALC"])
@@ -410,8 +426,12 @@ def t_alc_grey(o, s, l):
                                 th, kg = _keyed(lambda: oc.tci_cw(o, S, "TTTTT TTTTT TTTTT", watch))
                             else:
                                 th, kg = _keyed(lambda: bench.tci_send(S, [[1000, 6.0]], watch=watch))
-                            time.sleep(2.2)
+                            # on the air first: a TCI tone keys 3-5 s after it is asked for (12-05: the X6100's USB
+                            # picture taken 2.2 s in showed the receive S-meter, no PWR or ALC)
+                            S.wait("on the air", lambda: S.tx or watch.why or not th.is_alive(), 10)
+                            time.sleep(1.5)
                             got = _alc_look(o, S, f"cwp-alc-grey {s} {view} {name}")
+                            got["on_air_at_shot"] = bool(S.tx)
                             _joined(th, kg)
                             got["alc_t"] = [round(a, 1) for a in _alcs(S, t0)][:12]
                             got["tx_frames"] = len(oc.t_frames(S, t0))
@@ -483,8 +503,10 @@ def t_own_carrier(o, s, l):
     try:
         for mode, name in ((CW, "CW"), (CWR, "CW-R")):
             got = {}
-            oc.ensure_alike(o, F_CW, mode, agc=2)
+            # l on the Sentry's G (held receive only) first: G tunes its own channel when it opens (52.525 FM), and
+            # set the other way round l stayed there and s keyed 'not set as' l (12-05, both ways). over() does the same
             bench.open_page(L, "G")
+            oc.ensure_alike(o, F_CW, mode, agc=2)
             oc.classic(S)
             time.sleep(8.0)
             with o.step(f"{s} keys {name}: its own screen photographed on the air") as st:
@@ -536,18 +558,23 @@ def t_own_carrier(o, s, l):
 
 # ---- cwp-dec-snr: Dec SNR 5 copies, 30 misses, the listener's attenuator on ----
 
-DEC_RFG = {"x6100": [55, 40, 25, 10], "x6200": [15, 8, 4, 1]}   # the listener's RF gain tried with its ATT on, from
-                                                                 # orch_cable.CW_WEAK_RFG down
+DEC_RFG = {"x6100": [55], "x6200": [15, 8, 4, 1]}   # the listener's RF gain tried with its ATT on, from
+                                                    # orch_cable.CW_WEAK_RFG down. The X6100's attenuator takes its own
+                                                    # noise down with the signal: the decoder had the X6200's 0.1 W at
+                                                    # 35-42 dB at RF gain 55, 40, 25 and 10 alike (12-05)
 DEC_UNDER = 30.0                # the decoder's own SNR, its 90th percentile over the weak over, under Dec SNR's top
 DEC_FLOOR = 9.0                 # and its median over this: Dec SNR 5 has a mark to copy
+DEC_OVER = 33.0                 # an over the decoder had at a median over this: Dec SNR 30 must copy it
 
 
 def t_dec_snr(o, s, l):
     """Dec SNR (CW 2:2, cw_decoder_snr_3, 5-30 dB, default 8): s keys 'TEST TEST' at 0.1 W, 20 WPM. At full gain Dec
     SNR 5 copies. Then l's attenuator on and its RF gain stepped down (declared) until the decoder itself has the over
     under Dec SNR 30 (orch_cable._decoder_snr from the over's own audio: its 90th percentile under 30 dB, its median
-    over DEC_FLOOR): Dec SNR 30 prints no TEST there, Dec SNR 5 copies TEST at the same level. A level the bench cannot
-    bring under 30 fails, saying so. ATT, RF gain and Dec SNR put back"""
+    over DEC_FLOOR): Dec SNR 30 prints no TEST there, Dec SNR 5 copies TEST at the same level. Where the bench cannot
+    bring it under 30 (the X6100 listening: its attenuator takes its own noise down with the signal) but the decoder
+    had it at a median over DEC_OVER, Dec SNR 30 must copy TEST (the threshold's other side); else it fails, saying
+    so. ATT, RF gain and Dec SNR put back"""
     L = o.r[l]
     res = {}
     try:
@@ -583,8 +610,22 @@ def t_dec_snr(o, s, l):
             bench.ensure(L, {"att": att0, "rfg": rfg0})
         res["tried"] = tried
         if not chosen:
-            return False, (f"the bench could not bring {s}'s 0.1 W under Dec SNR 30 at {l} with its attenuator on: "
-                           f"{[(t['rfg'], t['decoder']) for t in tried]} (the decoder's SNR: median, 10th, 90th)"), res
+            over = [t for t in tried if t["decoder"] and t["decoder"][0] >= DEC_OVER]
+            if not over:
+                return False, (f"the bench could not bring {s}'s 0.1 W under Dec SNR 30 at {l} with its attenuator on: "
+                               f"{[(t['rfg'], t['decoder']) for t in tried]} (the decoder's SNR: median, 10th, 90th)"), res
+            # Over 30 all through (the X6100's attenuator scales its own noise): the threshold's other side, 30 lets
+            # through what is over it; its refusal of a weaker over is judged with the other radio listening
+            best = max(over, key=lambda t: t["decoder"][0])
+            res["over30"] = best
+            if "TEST" not in best["text"]:
+                return False, (f"Dec SNR 30 printed {best['text']!r} of an over the decoder had over 30 "
+                               f"({best['decoder']} dB, ATT on, RF gain {best['rfg']})"), res
+            return True, (f"{l}'s attenuator takes its own noise down with the signal, so the decoder had {s}'s 0.1 W "
+                          f"over 30 dB at every RF gain tried ({[(t['rfg'], t['decoder']) for t in tried]}): Dec SNR "
+                          f"30 copied {best['text']!r} of the over at {best['decoder']} dB (median over "
+                          f"{DEC_OVER:.0f}); at full gain Dec SNR 5 copied {text!r}. 30's refusal of a weaker over is "
+                          f"judged with {s} listening"), res
         rfg, t30, d30 = chosen
         res.update(rfg=rfg, snr30_text=t30, decoder30=d30)
         if "TEST" in t30:
@@ -601,12 +642,13 @@ def t_dec_snr(o, s, l):
 # ---- cwp-key-train: KEY Train in every key mode, the split TX VFO, TUNE and out of CW ----
 
 def t_key_train(o, s, l):
-    """KEY Train (key_train 1) on s: in CW, TCI CW 'TEST' at PWR 0.1 W in each KEY mode (key_mode 0, 1, 2): s on the
-    air (ON AIR) at 0.0 W by its meter, 'KEY Train: sidetone only, 0 W' said, l's decoder empty and its spectrum flat;
-    in split with VFO B in CW and A in AM (declared), the remote's PTT: 0 W, nothing heard (the split TX VFO's CW
-    holds it), and with Train off the same PTT heard (the control); TUNE under Train in CW keeps its own 0.1 W (heard,
-    no Train message); out of CW (USB) a TCI tone under Train goes out (heard); Train off in CW: l decodes TEST. Train,
-    the key mode, split and VFO B put back"""
+    """KEY Train (key_train 1) on s: in CW, TCI CW 'TEST' at PWR 0.1 W in each KEY mode (key_mode 0, 1, 2): the
+    sidetone only, l's decoder empty and its spectrum flat at the carrier. The X6200's base goes into TX at 0.0 W for
+    it (ON AIR, 'KEY Train: sidetone only, 0 W' said); the X6100's is not keyed at all (nothing to say). In split with
+    VFO B in CW and A in AM (declared), the remote's PTT refused ('KEY Train: sidetone only, no PTT'): not on the air,
+    nothing heard (the bases' 0 W is not silent, train_ptt_refused), and with Train off the same PTT heard (the
+    control); TUNE under Train in CW keeps its own 0.1 W (heard, no Train message); out of CW (USB) a TCI tone under
+    Train goes out (heard); Train off in CW: l decodes TEST. Train, the key mode, split and VFO B put back"""
     S, L = o.r[s], o.r[l]
     res = {"modes": {}}
     try:
@@ -619,7 +661,12 @@ def t_key_train(o, s, l):
                     text, (on, off) = oc.cw_over(o, s, l, "TEST", f"cwp-key-train mode {km}", check_power=False,
                                                  info=info)
                 w = _watts(S, on, off + 1)
-                res["modes"][km] = {"text": text, "w_max": max(w) if w else None, "heard_db": info.get("heard"),
+                # l's spectrum at the carrier during the script against the second before it (the Watch's own
+                # figure is None when the sender's meter reads 0 W)
+                heard = info.get("heard")
+                if heard is None:
+                    heard = _rise(_lvl(L, F_CW, on - 1.5, on - 0.2), _lvl(L, F_CW, on + 0.3, off))
+                res["modes"][km] = {"text": text, "w_max": max(w) if w else None, "heard_db": heard,
                                     "on_air": bool(oc.tx_spans(S, on - 1, off + 1))}
             res["said"] = [m for m in oc.msgs_since(S, t_first) if "KEY Train" in m][:2]
             # the split TX VFO: A in AM (its PTT a carrier), B in CW: the PTT held at 0 W
@@ -650,20 +697,21 @@ def t_key_train(o, s, l):
         text2, _ = oc.cw_over(o, s, l, "TEST TEST", "cwp-key-train off", sender_cfg=oc.CW_DEC_SPEED)
         res["off_text"] = text2
         bad = []
+        aired = [km for km, g in res["modes"].items() if g["on_air"]]
         for km, g in res["modes"].items():
-            if not g["on_air"]:
-                bad.append(f"key mode {km}: {s} not ON AIR for TCI CW under Train")
             if g["w_max"] is not None and g["w_max"] > TRAIN_W:
                 bad.append(f"key mode {km}: {g['w_max']} W on the air")
             if "TEST" in g["text"] or (g["heard_db"] or 0) >= QUIET_DB:
                 bad.append(f"key mode {km}: {l} decoded {g['text']!r}, heard {g['heard_db']} dB")
-        if not res["said"]:
-            bad.append("no 'KEY Train: sidetone only, 0 W' said")
+        if aired and not res["said"]:
+            bad.append(f"key modes {aired}: ON AIR under Train with no 'KEY Train: sidetone only, 0 W' said")
         sp, so = res["split"], res["split_off"]
         if not so.get("heard_any"):
             bad.append(f"split with Train off: the control PTT not heard by {l} ({so}): nothing to judge Train's by")
-        elif sp.get("heard_any") or (sp.get("w") or 0) > TRAIN_W:
+        if sp.get("on_air") or sp.get("heard_any") or (sp.get("w") or 0) > TRAIN_W:
             bad.append(f"split, B in CW, Train on: the PTT went out ({sp})")
+        elif not any("no PTT" in m for m in sp.get("said") or []):
+            bad.append(f"split, B in CW, Train on: the PTT refused without 'KEY Train: sidetone only, no PTT' ({sp})")
         tg = res["tune"]
         if (tg.get("heard") or 0) < HEARD_DB or tg.get("said"):
             bad.append(f"TUNE under Train: heard {tg.get('heard')} dB, said {tg.get('said')} (its own 0.1 W wanted)")
@@ -673,8 +721,9 @@ def t_key_train(o, s, l):
             bad.append(f"Train off: {l} decoded {text2!r}")
         if bad:
             return False, "; ".join(bad), res
-        return True, (f"Train on: TCI CW in key modes 0/1/2 at 0 W, nothing heard, {res['said'][0]!r}; split's CW TX VFO "
-                      f"held the PTT ({sp.get('w')} W; {so.get('heard')} dB with Train off); TUNE heard "
+        air = (f"ON AIR at 0 W, {res['said'][0]!r}" if aired else "the base not keyed (sidetone only)")
+        return True, (f"Train on: TCI CW in key modes 0/1/2 {air}, nothing heard; split's CW TX VFO refused the PTT "
+                      f"({sp['said'][0]!r}; heard {sp.get('heard_b')} dB, {so.get('heard_b')} with Train off); TUNE heard "
                       f"{tg['heard']} dB at its own power; USB heard {res['usb']['heard']} dB; Train off: {text2!r}"), res
     except Refused as e:
         return False, str(e), res
@@ -684,7 +733,7 @@ def t_key_train(o, s, l):
 
 def _train_split(o, s, l, train):
     """s in split, A 14.200 AM (in use), B 14.203 CW; l on 14.200 AM; s's PTT 3 s at 0.1 W (the remote's lease): s's
-    meter and l's spectrum at A and B. Split and B cleared after"""
+    meter, l's spectrum at A and B, and what s said. Split and B cleared after"""
     S, L = o.r[s], o.r[l]
     fa, fb = F_USB, F_USB + 3000
     got = {"train": train}
@@ -708,7 +757,8 @@ def _train_split(o, s, l, train):
                     S.wait("off the air", lambda: not S.tx, 4)
                     got.update(on_air=bool(oc.tx_spans(S, t0)), w=_med(_watts(S, t0 + 0.8, t1)),
                                heard_a=_rise(qa, _lvl(L, fa, t0 + 0.8, t1, 600)),
-                               heard_b=_rise(qb, _lvl(L, fb, t0 + 0.8, t1, 600)))
+                               heard_b=_rise(qb, _lvl(L, fb, t0 + 0.8, t1, 600)),
+                               said=[m for m in oc.msgs_since(S, t0) if "KEY Train" in m][:2])
                     got["heard_any"] = max(got["heard_a"] or 0, got["heard_b"] or 0) >= HEARD_DB
             _split_clear(o, S, fa, AM)
     finally:
@@ -957,7 +1007,7 @@ def t_beacon_sched(o, s, l, clock=False):
     was = {n: str(oa.cfg(S, n)) for n in names}
     clk = {"stepped": 0.0, "ntp_stopped": False}
     try:
-        oc.ensure_alike(o, F_CW, CW, agc=2)
+        oc.ensure_alike(o, F_CW, CW, agc=oc.cw_agc(s))
         mid, idx, _ = oc._cw_msg_add(S, BCN_TEXT)
         with oc.session(o, f"cwp-beacon {s}", [s], F_CW) as watch:
             oc.role(o, s)
@@ -4366,8 +4416,8 @@ PAIRS = [
      "against a station on the dial)"),
     ("cwp-dec-snr", t_dec_snr, 240, "Dec SNR 5 copies, 30 misses an over the decoder has under 30 (the listener's ATT "
      "on, its RF gain stepped down)"),
-    ("cwp-key-train", t_key_train, 300, "KEY Train in key modes 0/1/2 (0 W, said, nothing heard), the split TX VFO's CW, "
-     "TUNE's own power, not held in USB; off: decoded"),
+    ("cwp-key-train", t_key_train, 300, "KEY Train in key modes 0/1/2 (sidetone only, nothing heard), the split TX VFO's CW "
+     "(PTT refused), TUNE's own power, not held in USB; off: decoded"),
     ("cwp-tuner-looks", t_tuner_looks, 420, "the tuning bars 30 Hz off in the found theme (CW, CW-R), VISION and Amber "
      "Trey, on the spectrum and in the strip: the side and the offset's colour"),
     ("cwp-beacon-sched", t_beacon_sched, 600, "MSG > CW's beacon: off sends once, Start's 5-minute steps, Until's "

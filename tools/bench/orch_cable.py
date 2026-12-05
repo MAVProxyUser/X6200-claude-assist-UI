@@ -375,6 +375,12 @@ def session(o, label, senders, f=None, w=None):
         watch.close()
         for r in o.r.values():
             r.stop()
+        # The roles go back to RX once both are off the air: a radio unkeys 0.2-0.5 s after its stop or its keyer's
+        # end, and the sync guard said 'TRANSMITS but its role is RX' over that tail (cwp-alc-grey's USB overs and
+        # sp-alc-cw, 12-05). One still on the air after 3 s is flagged as before
+        end = time.time() + 3.0
+        while any(r.tx for r in o.r.values()) and time.time() < end:
+            time.sleep(0.05)
         o.roles = {H.A: "RX", H.B: "RX"}
         if watch.why:
             o.st.ev(f"{label}: the watch stopped it: {watch.why}", "bad")
@@ -401,18 +407,24 @@ def tci_cw(o, S, text, watch, max_s=30):
             proc.kill()
             raise Refused(watch.why)
         time.sleep(0.05)
-    return t0, time.time()
+    t1 = time.time()
+    # The X6200's keyer was still sending 0.5 s after the script's end (sp-alc-cw 12-05: its over closed with the
+    # radio keyed, 'TRANSMITS but its role is RX'): the caller's session ends only once S is off the air. The times
+    # returned stay the script's
+    while S.tx and time.time() - t1 < 3.0 and not (watch is not None and watch.why):
+        time.sleep(0.05)
+    return t0, t1
 
 
 def cw_over(o, s, l, text, label, f=F_CW, mode=4, listener_cfg=None, sender_cfg=None, check_power=True,
             listener_set=None, info=None, w=None):
-    """One CW over: both on f in mode (AGC fast, as cw-text), the listener's and the sender's settings set for it
-    (put back after), the sender keys text through its TCI at 0.1 W (over(): the Sentry's A armed); the listener's
-    decoder print since the over began, and the over's (on, off). listener_set: the listener's state set after over()'s
-    own set-up (which puts both on the bench's receive profile; the caller declares the difference, bench.apart);
-    info (a dict): gets "heard", how far the over rose in the listener's spectrum (dB, the Watch's), and "wav", the
-    listener's audio of the over kept in the run's folder (its TCI: what its decoder heard), for tools/cw_replay. w: the
-    power (W, the bench's 0.1 W when None; at most 1 W on the radios' cable)"""
+    """One CW over: both on f in mode (AGC fast, as cw-text; slow from the X6100, CW_OVER_AGC), the listener's and the
+    sender's settings set for it (put back after), the sender keys text through its TCI at 0.1 W (over(): the Sentry's A
+    armed); the listener's decoder print since the over began, and the over's (on, off). listener_set: the listener's
+    state set after over()'s own set-up (which puts both on the bench's receive profile; the caller declares the
+    difference, bench.apart); info (a dict): gets "heard", how far the over rose in the listener's spectrum (dB, the
+    Watch's), and "wav", the listener's audio of the over kept in the run's folder (its TCI: what its decoder heard),
+    for tools/cw_replay. w: the power (W, the bench's 0.1 W when None; at most 1 W on the radios' cable)"""
     S, L = o.r[s], o.r[l]
     got = {}
 
@@ -451,7 +463,7 @@ def cw_over(o, s, l, text, label, f=F_CW, mode=4, listener_cfg=None, sender_cfg=
             ex.enter_context(cfg_kept(L, listener_cfg))
         if sender_cfg:
             ex.enter_context(cfg_kept(S, sender_cfg))
-        H.over(o, s, l, f, mode, label, body, agc=2, w=w or H.W)
+        H.over(o, s, l, f, mode, label, body, agc=CW_OVER_AGC.get(s, 2), w=w or H.W)
         got["text"] = cw_settled(L)
     for r in (S, L):
         r.take_control()                # the TCI client that keyed took it
@@ -521,11 +533,62 @@ def ensure_alike(o, f, mode, **more):
 CW_WEAK_RFG = {"x6100": 55, "x6200": 15}   # cw-dec-snr: the listener's RF gain for its weak overs, heard about 20 dB
                           # up (2026-11-26: the X6100 at 15 heard it 13.9 dB up, at 30 18.8, at 40 21.8, where Dec SNR 5
                           # still copied garble; the X6200 at 15, 23-25 dB, copied clean)
+CW_OVER_AGC = {"x6100": 1}  # cw_over's AGC (both radios alike) by sender, fast (2) otherwise: the X6100's factory base
+                            # leaks its carrier between elements while the keyer holds it in TX through the gaps (QSK
+                            # word space + 150 ms, cw_encoder hold_tx, against relay clicks), at least 28 dB down. Fast
+                            # AGC lifts that leak back to the marks' level about 50 ms into every letter gap, and the
+                            # decoder reads marks there: 'TEST TEST' as '<?>MTTMT', the log-call CQ as nothing
+                            # (12-05, the chain delivering it ~17 dB hotter than 11-28's, where it rose to -16 dB only).
+                            # Slow AGC keeps the gain the marks set through the gaps
+def spots_near(r, f, near):
+    """The cluster spots r's remote last sent (its 'spots [...]' lines) within near Hz of f: [(Hz, call)]"""
+    for _, x in reversed(list(r.lines)):
+        if x.startswith("spots"):
+            try:
+                got = json.loads(x[5:].strip() or "[]")
+            except ValueError:
+                return []
+            return [(int(p.get("f", 0)), p.get("c")) for p in got
+                    if isinstance(p, dict) and abs(int(p.get("f", 0)) - f) <= near]
+    return []
+
+
+def spot_free(o, f, near=400, step=1500):
+    """f, or the nearest of f + step, f - step, f + 2 step... with no cluster spot within near Hz on either radio: Log
+    QSO's box takes the spot on the dial before the decoder's call (cw_field_log_open, 200 Hz in CW), and 14.040 had a
+    live spot on both radios (12-05: cw-log-qso logged nothing of the test call). f itself when none is clear"""
+    for k in (0, 1, -1, 2, -2, 3, -3):
+        g = f + k * step
+        if not any(spots_near(r, g, near) for r in o.r.values()):
+            return g
+    return f
+
+
+def cw_agc(s):
+    """The AGC (both radios alike) for a CW over s sends and the listener's decoder judges: CW_OVER_AGC's"""
+    return CW_OVER_AGC.get(s, 2)
+
+
 CW_DEC_SPEED = {"key_speed": 20}    # and the sender's speed: at its own 28 WPM the X6200 copied nothing of the
                                     # X6100's 'TEST TEST' even at full gain (2026-11-26; cw-his found it too)
 CW_WEAK_MAX_DB = 30       # a weak over heard at most this far over the quiet: Dec SNR 30 (with its 5 dB margin) must
                           # be able to refuse it
 CW_WEAK_STEP = 15         # the RF gain stepped down by this until the weak over is that weak (t_cw_dec_snr)
+
+
+def replay_text(wav, lo=300, hi=1100, floor=8):
+    """What the GUI's CW decoder reads from a saved over's audio, fresh (tools/cw_replay): (text, wpm), or (None,
+    None)"""
+    if not wav or not os.path.exists(wav):
+        return None, None
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cw_replay", "replay.py")
+    try:
+        out = subprocess.run([sys.executable, tool, wav, str(lo), str(hi), str(floor)], capture_output=True,
+                             text=True, timeout=120).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    m = re.search(r"text: '(.*)' \(key downs \d+, wpm ([\d.]+)", out)
+    return (m.group(1), float(m.group(2))) if m else (None, None)
 
 
 def _decoder_snr(wav):
@@ -1171,14 +1234,16 @@ def t_cw_own_carrier(o, s, l):
 
 def t_cw_log_qso(o, s, l):
     """Log QSO (CW 1:2) after the listener's decoder confirmed the sender's call: the quick log opens with the call in
-    it and logs it (the day's log, web Logs page: CALL Q1TST/Q2TST, CW); out of CW (SSB) the box is empty"""
+    it and logs it (the day's log, web Logs page: CALL Q1TST/Q2TST, CW); out of CW (SSB) the box is empty. On a dial
+    no cluster spot is near (spot_free)"""
     import suite_air_b as ab
     S, L = o.r[s], o.r[l]
     call = H.TEST_CALLS[s]
     res = {}
     ip = ab.web_ip(L.host)
     try:
-        text, _ = cw_over(o, s, l, f"DE {call} {call} K", "cw-log-qso")
+        f = res["f"] = spot_free(o, F_CW)
+        text, _ = cw_over(o, s, l, f"DE {call} {call} K", "cw-log-qso", f=f, sender_cfg=CW_DEC_SPEED)   # 20 WPM
         res["decoded"] = text
         if call not in text:
             raise Refused(f"{l} decoded {text!r}: no {call} for Log QSO")
@@ -4249,19 +4314,30 @@ def t_winlink_busy(o, s, l):
     """Pat listens before it calls: l sends a tone on 14.105 while s's Pat connects from APP > Mail's path: s does not
     key over it; Pat waits for the channel to clear and asks (the busy-channel question, left unanswered); Abort,
     while l still sends, ends the wait at once and nothing goes out after. The bandwidth cap: a call asking 2000MAX
-    with the page at 500 goes at 500 (Pat's log). Should s key over the tone after all: off the air at once (its dial
-    turned) and the test fails"""
+    with the page at 500 goes at 500 (Pat's log). s stays on the Sentry, held receive only: a key Pat asks for over
+    the tone is refused with 'Winlink: no TX, receive only' and the test fails on that message, nothing on the air.
+    On the classic screen the X6200's Pat keyed over the X6100's tone 4 s in, and the bench had both radios on the
+    air till its Watch stopped them (12-05); its dial turned should s key after all"""
     S, L = o.r[s], o.r[l]
     call = H.TEST_CALLS[l]
     res = {}
     try:
         ensure_alike(o, WL_DIAL, 3)
-        classic(S)          # s may key here (the Sentry holds it receive only): Pat's holding off is tested
+        # s on the Sentry's A, held receive only (the Sentry's own hold till A/B arms it): Pat's holding off is
+        # judged by whether it asks for the key at all, never by the radio keying over l
+        o.changing += 1
+        try:
+            bench.open_page(S, "A")
+        finally:
+            o.changing -= 1
+        S.wait(f"{s} held receive only", lambda: S.state.get("rxo") == 1, 6)
         with winlink_on(o, "ardop"):
             st, _ = _winlink(S, {"bandwidth": 500})
             got = {}
 
             def body(watch):
+                if S.state.get("rxo") != 1:           # never Pat's call with s free to key over l
+                    raise Refused(f"{s} not held receive only (rxo {S.state.get('rxo')}): Pat not called")
                 t0 = time.time()
                 th = threading.Thread(target=lambda: bench.tci_send(L, [[1500, WL_TONE_S]], max_s=WL_TONE_S + 1.5,
                                                                     watch=watch))
@@ -4272,9 +4348,12 @@ def t_winlink_busy(o, s, l):
                     asked = None
                     end = t0 + WL_TONE_S - 2.5        # Abort while l still sends
                     while time.time() < end and ps.alive() and not watch.why:
-                        if S.tx:                      # s on the air over l's tone: off at once
+                        if S.tx:                      # s on the air over l's tone after all: off at once
                             S.send("knob main 1")
                             got["keyed_over_s"] = round(time.time() - t0, 1)
+                            break
+                        if any("Winlink: no TX" in m for m in msgs_since(S, t0)):
+                            got["key_asked_s"] = round(time.time() - t0, 1)     # refused by the hold: no RF
                             break
                         if asked is None and "busy-channel" in ps.kinds():
                             asked = time.time()
@@ -4295,9 +4374,18 @@ def t_winlink_busy(o, s, l):
             lines = got.get("pat", {}).get("log", []) + plog.splitlines()
             res.update(got, cap_line=next((x for x in lines if "500MAX" in x), None),
                        waited=any("Waiting for clear channel" in x for x in lines))
+            if got.get("keyed_over_s") is not None or got.get("key_asked_s") is not None:
+                # ardopcf's own words on the channel before its call (BUSY, INITIALIZE, ARQCALL), read while Winlink
+                # still runs: its log goes when Winlink stops. The X6200's Pat held off 11-25/26/28 and called over
+                # the X6100's tone once (12-05 16:03, 4 s after it began), with nothing kept to say why
+                res["ardop"] = ssh(S.host, "grep -a -i -E 'busy|initiali|arqcall|status|connect' "
+                                           "/run/winlink/ardopcf.log 2>/dev/null | tail -25").splitlines()
         if res.get("keyed_over_s") is not None or res["s_keyed"]:
             return False, f"{s}'s Pat keyed over {l}'s tone (at {res.get('keyed_over_s')} s, " \
                           f"{res['s_keyed']} overs)", res
+        if res.get("key_asked_s") is not None:
+            return False, f"{s}'s Pat asked to key over {l}'s tone {res['key_asked_s']} s in (refused: s held " \
+                          f"receive only, nothing on the air): it did not hold off the busy channel", res
         if res.get("busy_asked_s") is None and not res["waited"]:
             return False, f"{s}'s Pat neither keyed nor waited for the channel: {res['pat']['prompts']} " \
                           f"{res['pat']['done']}", res

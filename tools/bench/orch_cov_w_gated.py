@@ -324,16 +324,29 @@ def _js8_round(o, S, L, watch, call_s, call_l, tag, need=JS8_MSGS, tries=JS8_MSG
     return heard
 
 
+def _js8_hb(o, S, watch):
+    """One heartbeat from S ('js8 hbnow', a single frame): sent, on the air and off again; when it was asked for.
+    Not _js8_over, which waits 17 s more for a next frame: with it a heartbeat took 45 s, and three never fell inside
+    the 90 s _js8_hb_fill counts (js8-time-sync, 12-05: six heard, none counted three)"""
+    t0 = time.time()
+    bench.tx_log({"who": S.name, "f": int(S.state.get("freq", 0)), "w": S.pwr(), "what": "orch: js8 hbnow"})
+    S.send("js8 hbnow")
+    S.wait("its heartbeat on the air", lambda: S.tx or watch.why, 40)
+    S.wait("the heartbeat's end", lambda: not S.tx or watch.why, 20)
+    if watch.why:
+        raise Refused(watch.why)
+    return t0
+
+
 def _js8_hb_fill(o, S, L, watch, call_s, heard, margin_s=30.0, most=6):
     """Heartbeats from S (one frame each, 'js8 hbnow') till JS8_MSGS of L's whole messages from S (heard, their times)
     are inside Time Sync's two minutes with margin_s to spare for the press: a two-frame message takes 45-60 s with
     its slots, so three of them never fit the window for sure ('needs 3 decodes ... (have 2)' twice, 2026-12-05)"""
-    from orch_cov_w_btinput import _js8_over
     t_first = time.time()
     for _ in range(most):
         if sum(1 for t in heard if time.time() - t < JS8_WINDOW_S - margin_s) >= JS8_MSGS:
             return heard
-        t0, _ = _js8_over(o, S, "js8 hbnow", watch)
+        t0 = _js8_hb(o, S, watch)
         at, _ = _js8_heard_whole(L, t0, None, call_s, 30)  # its slot (up to 15 s), the frame, the decode
         if at is not None:
             heard.append(at)
