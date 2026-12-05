@@ -305,7 +305,12 @@ static lv_obj_t *button(lv_obj_t *parent, const char *label, lv_coord_t w, lv_ev
     item(b);
     lv_obj_set_size(b, w, ROW_H - 4);
     lv_obj_add_event_cb(b, cb, LV_EVENT_CLICKED, NULL);
-    lv_obj_center(text(b, &sony_22, TC(text), label));
+    /* The label takes the button's text colour: the focus style turns it dark on the amber bar. A colour of its own
+     * stayed amber on the amber, the focused button's words unseen (up to v0.3.12.49) */
+    lv_obj_set_style_text_color(b, TC(text), 0);
+    lv_obj_t *l = text(b, &sony_22, TC(text), label);
+    lv_obj_remove_local_style_prop(l, LV_STYLE_TEXT_COLOR, 0);
+    lv_obj_center(l);
     return b;
 }
 

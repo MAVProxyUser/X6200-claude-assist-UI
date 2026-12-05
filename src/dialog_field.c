@@ -2985,7 +2985,10 @@ static void qrz_conf_read(qrz_conf_t *c) {
 
     memset(c, 0, sizeof(*c));
     c->active = 1;
-    if (!f) return;
+    if (!f) {
+        c->active = 0;                      /* no file, no profile: the button reads 'none' like a file without keys */
+        return;
+    }
     while (fgets(line, sizeof(line), f)) {
         char *v = strchr(line, '=');
         int   n;

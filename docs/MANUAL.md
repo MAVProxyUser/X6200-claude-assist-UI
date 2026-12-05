@@ -98,7 +98,9 @@ Where: Settings > General > STATION > First-start guide (Start runs it again).
    language, "-" for none; the MFK goes down it to the last one, Zimbabwe;
    up to v0.3.13 the list stopped scrolling at Tuvalu, issue #310). With a
    callsign, the line From the callsign
-   offers its country (from cty.dat): Use <country> sets it. The line under
+   offers its country (from cty.dat): Use <country> sets it. (Up to
+   v0.3.12.49 the guide's buttons, Use <country>, Callsign, Locator and the
+   rest, lost their words while chosen: amber on the amber bar.) The line under
    it says what the band plan takes now: "Auto, Region 1 from the country",
    from the GPS, the locator or the callsign (see [Band plan](#band-plan)).
    A country chosen here also sets the clock's time zone to the country's
@@ -3872,7 +3874,9 @@ acceleration.
   with the speed.
 - Turning slowly the step is the tuning step. Turning faster it grows up to
   6 times (Lite) or 15 times (Strong, which also starts sooner). None keeps
-  the step. Steps of 10 kHz and up never grow: a detent is one step.
+  the step. Steps of 10 kHz and up never grow: a detent is one step. However
+  fast the knob turns, no detent is lost: up to v0.3.12.49 a fast turn could
+  drop one step in five (20 detents on None moved 16 steps).
 - Accel. onset (1-5, default 3) sets how soon it starts: 1 only when turned
   fast, 5 already when turned gently.
 
@@ -8243,7 +8247,8 @@ Upload QRZ, QRZ: <call>, Back.
   three callsigns each with a Logbook API key, are set on the Field Ops page
   of the web configurator, where the active one is chosen too. With one
   profile the key says "Only one QRZ profile"; with none, "No QRZ profile:
-  add it on the web page, Field Ops".
+  add it on the web page, Field Ops", and the key reads QRZ: none (up to
+  v0.3.12.49 it read QRZ: profile 1 until the web page had saved profiles once).
 - It needs your QRZ Logbook API key, pasted on the Field Ops page of the web
   configurator.
 - Uploading to QRZ needs a QRZ.com Logbook API key, which QRZ.com only gives

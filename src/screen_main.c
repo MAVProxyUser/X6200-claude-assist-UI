@@ -1899,10 +1899,14 @@ static void freq_shift(int16_t diff, uint16_t dt) {
     }
     snap_hold = 0;
 
-    /* Above 5 kHz no acceleration: 100 kHz turned fast on Strong was 1.5 MHz a detent (#234) */
+    /* Above 5 kHz no acceleration: 100 kHz turned fast on Strong was 1.5 MHz a detent (#234). On the grid of one
+     * detent's move, not of the whole turn's: detents that came in one frame (a fast turn, a busy frame) moved the
+     * dial to a multiple of all of them, a step lost each time going up (16 steps of 20 on None, 17 of 20 at 10 kHz:
+     * the bench's sp-freq-accel, 2026-12-04) */
     int32_t step = param_i_get(cfg_mode_freq_step);
-    int32_t df   = diff * step * (step > 5000 ? 1 : freq_accel(dt));
-    int32_t freq = align_int(old + df, abs(df));
+    int32_t unit = step * (step > 5000 ? 1 : freq_accel(dt));
+    int32_t df   = diff * unit;
+    int32_t freq = align_int(old + df, unit);
 
     if (slow && spot_marks_crossed(old, freq, &spot)) {
         freq      = spot;
