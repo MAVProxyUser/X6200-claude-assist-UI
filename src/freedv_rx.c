@@ -165,6 +165,42 @@ void freedv_rx_eoo_callsign(const float *eoo, int n, char out[FREEDV_RX_CALL_MAX
     out[len] = '\0';
 }
 
+/* Why an End-of-Over's callsign did not read, for the log (12-06: a listener in SYNC at 16-19 dB read none from two
+ * overs of ours, and nothing told which check failed): FreeDV's shape test and its decoder, the 8 characters our form
+ * reads, and the soft bits' sizes: floats 0-55 (our form's), 56-111 (FreeDV's second half, empty in ours), the weak
+ * ones among 0-55 (under a quarter of their mean: a sign that may be wrong) */
+static void eoo_explain(const float *eoo, int n, char *buf, size_t size)
+{
+    freedv_text_diag_t dg;
+    char               text[FREEDV_TEXT_MAX + 1];
+    freedv_text_result_t r = freedv_text_read(eoo, n, text, &dg);
+    double             head = 0.0, tail = 0.0;
+    int                weak = 0, ours[FREEDV_TEXT_MAX];
+
+    buf[0] = '\0';
+    if (!eoo || n < FREEDV_TEXT_FLOATS)
+        return;
+    for (int i = 0; i < 56; i++)
+        head += fabsf(eoo[i]);
+    for (int i = 56; i < FREEDV_TEXT_FLOATS; i++)
+        tail += fabsf(eoo[i]);
+    head /= 56.0;
+    tail /= FREEDV_TEXT_FLOATS - 56;
+    for (int i = 0; i < 56; i++)
+        if (fabsf(eoo[i]) < 0.25 * head)
+            weak++;
+    for (int i = 0; i < FREEDV_TEXT_MAX; i++) {
+        ours[i] = 0;
+        for (int b = 0; b < 7; b++)
+            ours[i] |= (eoo[i * 7 + b] > 0.0f) << (6 - b);
+    }
+    snprintf(buf, size, "FreeDV's shape %.2f (%s), its decoder %s in %d rounds%s; ours reads "
+             "%02x %02x %02x %02x %02x %02x %02x %02x; |bits| 0-55 %.3f, 56-111 %.3f, %d of 0-55 weak",
+             dg.fill, r == FREEDV_TEXT_OTHER ? "ours" : "FreeDV's", dg.converged ? "converged" : "did not converge",
+             dg.rounds, dg.converged && !dg.crc_ok ? ", its CRC or characters wrong" : "",
+             ours[0], ours[1], ours[2], ours[3], ours[4], ours[5], ours[6], ours[7], head, tail, weak);
+}
+
 static void feat_push(const float *feat)
 {
     uint32_t h = atomic_load_explicit(&rx.feat_idx.head, memory_order_relaxed);
@@ -251,9 +287,15 @@ static void *decode_thread(void *arg)
             sync_rounds++;
             snr_last = snr;
         }
-        if (has_eoo)
-            fprintf(stderr, "rade: end of over after %.1f s in sync, its callsign %s%s%s\n", sync_rounds * 0.12,
-                    eoo && call[0] ? "'" : "", eoo && call[0] ? call : "not readable", eoo && call[0] ? "'" : "");
+        if (has_eoo) {
+            char why[256] = "";
+
+            if (eoo && !call[0])
+                eoo_explain(eoo, n_eoo, why, sizeof(why));
+            fprintf(stderr, "rade: end of over after %.1f s in sync, its callsign %s%s%s%s%s%s\n", sync_rounds * 0.12,
+                    eoo && call[0] ? "'" : "", eoo && call[0] ? call : "not readable", eoo && call[0] ? "'" : "",
+                    why[0] ? " (" : "", why, why[0] ? ")" : "");
+        }
         if (was_sync && !sync) {
             fprintf(stderr, "rade: sync lost after %.1f s (SNR %.1f dB)%s\n", sync_rounds * 0.12, snr_last,
                     has_eoo ? ", at its End-of-Over" : "");
