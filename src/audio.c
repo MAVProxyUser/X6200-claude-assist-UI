@@ -30,6 +30,7 @@
 #include "audio_owner.h"
 #include "radio.h"
 #include "util.h"
+#include "bench_player.h"
 
 #define AUDIO_RATE_MS   100
 #define PA_CONNECT_TRIES 20     /* a second apart: PulseAudio still coming up, or x6100_daemon restarting it */
@@ -235,6 +236,25 @@ static void scope_put(const int16_t *b, size_t n) {
     pthread_mutex_unlock(&scope_lock);
 }
 
+/* n samples of the capture to the taps and the decoders; b NULL: a hole, silence */
+static void capture_put(const int16_t *b, size_t n) {
+    if (tap_on) tap_put(b, n);
+    if (scope_on) scope_put(b, n);
+    if (mic_on) mic_put(b, n);
+    if (b) {
+        dsp_put_audio_samples(n, (int16_t *) b);
+    } else {
+        static int16_t silence[1024];
+
+        for (size_t left = n; left; ) {
+            size_t k = left < 1024 ? left : 1024;
+
+            dsp_put_audio_samples(k, silence);
+            left -= k;
+        }
+    }
+}
+
 /* The receiver's audio to the decoders and the recorders. A peek gives data, or a hole (no
  * buffer, a byte count: samples the server lost) that is still to be dropped, or nothing;
  * the hole goes on as silence so the decoders keep their timing (audit A19) */
@@ -247,20 +267,21 @@ static void read_callback(pa_stream *s, size_t nbytes, void *udata) {
     }
     if (nbytes == 0)
         return;
-    if (tap_on) tap_put(buf, nbytes / 2);
-    if (scope_on) scope_put(buf, nbytes / 2);
-    if (mic_on) mic_put(buf, nbytes / 2);
-    if (buf) {
-        dsp_put_audio_samples(nbytes / 2, (int16_t *) buf);
-    } else {
-        static int16_t silence[1024];
+    if (bench_rxwav_busy() && radio_get_state() == RADIO_RX) {
+        /* The bench's file in place of the receiver (bench_player.c, "rxwav PATH"): to every app, the taps too;
+         * silence for the rest of the block it ends in */
+        static int16_t fed[1024];
 
         for (size_t left = nbytes / 2; left; ) {
             size_t n = left < 1024 ? left : 1024;
 
-            dsp_put_audio_samples(n, silence);
+            if (!bench_rxwav_fill(fed, n))
+                memset(fed, 0, n * sizeof(fed[0]));
+            capture_put(fed, n);
             left -= n;
         }
+    } else {
+        capture_put(buf, nbytes / 2);
     }
     pa_stream_drop(s);
 }

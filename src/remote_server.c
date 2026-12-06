@@ -174,7 +174,7 @@
 #include "voice_net.h"       /* cfg? vnet_path */
 #include "app_sentry.h"      /* "open sentry L" */
 #include "bench_banner.h"    /* "banner TEXT" */
-#include "bench_player.h"    /* "play PATH", "play stop" */
+#include "bench_player.h"    /* "play PATH", "play stop", "rxwav PATH", "rxwav stop" */
 #include "smeter.h"
 #include "tci_ask.h"
 #include "tci_server.h"
@@ -361,6 +361,7 @@ typedef struct {
     int32_t muted, tcim;    /* the speaker muted (any reason); a TCI client's over muting it */
     int32_t mic;            /* the mic in use (radio_mic_sel_t: 0 built-in, 1 hand, 2 auto) */
     int32_t plays;          /* the bench's file on the speaker (bench_player_busy) */
+    int32_t rxw;            /* the bench's file heard in place of the receiver (bench_rxwav_busy) */
     int32_t av;             /* the open app's variant (main_screen_app_variant: Olivia's Mode, 0-10), -1 none: the bench
                              * puts two radios on one variant and sees a Mode tap that did not take (2026-11-24) */
     int32_t btx;            /* the base itself on the air (its own TX flag, radio_get_state), where tx is also the GUI's
@@ -1461,6 +1462,7 @@ static void pstate_read(pstate_t *s) {
     s->tcim  = radio_tci_muted();
     s->mic   = radio_get_mic();
     s->plays = bench_player_busy();
+    s->rxw   = bench_rxwav_busy();
     s->av    = main_screen_app_variant();
     const char *app = main_screen_digital_app();
     memset(s->app, 0, sizeof(s->app));      /* compared whole with memcmp */
@@ -1526,7 +1528,7 @@ static void pstate_line(char *buf, size_t n, const pstate_t *s) {
              "\"vfo\":%d,\"atu\":%d,\"bat\":%d,\"tx\":%d,\"lock\":%d,\"tune\":%d,\"tune_s\":%d,\"tpwr\":%d,\"ulock\":%d,"
              "\"cwrise\":%d,\"zmin\":%d,\"rxo\":%d,\"ask\":%d,\"txio\":%d,\"txqo\":%d,\"txig\":%d,\"txip\":%d,"
              "\"linein\":%d,\"txf\":%d,\"split\":%d,\"rit\":%d,\"xit\":%d,\"play\":%d,\"heard\":%d,\"spk\":%d,"
-             "\"moni\":%d,\"muted\":%d,\"tcim\":%d,\"mic\":%d,\"plays\":%d,\"ifs\":%d,\"comp\":%d,\"wch\":%d,\"wchm\":%d,\"av\":%d,"
+             "\"moni\":%d,\"muted\":%d,\"tcim\":%d,\"mic\":%d,\"plays\":%d,\"rxw\":%d,\"ifs\":%d,\"comp\":%d,\"wch\":%d,\"wchm\":%d,\"av\":%d,"
              "\"app\":\"%s\",\"win\":\"%s\",\"pg\":\"%s\",\"fp\":\"%s\",\"bhz\":%lld,\"bpre\":\"%s\",\"bmode\":\"%s\",\"bname\":\"%s\","
              "\"bscan\":%d,\"ghz\":%lld,\"garm\":%d,\"gno\":\"%s\",\"sdr\":%d,\"fsel\":\"%s\",\"gmp\":%d,"
              "\"gmhz\":%lld,\"gmrx\":%d,\"glamp\":\"%s\",\"btx\":%d,\"dsel\":\"%s\",\"esel\":\"%s\",\"alock\":%d,"
@@ -1534,7 +1536,7 @@ static void pstate_line(char *buf, size_t n, const pstate_t *s) {
              s->freq, s->mode, s->flo, s->fhi, s->kt, s->agc, s->pre, s->att, s->nb, s->nr, s->sql, s->rfg, s->vol,
              s->pwr10 / 10, s->pwr10 % 10, s->step, s->zoom, s->vfo, s->atu, s->bat, s->tx, s->lock, s->tune, s->tune_s,
              s->tpwr10, s->ulock, s->cwrise, ZOOM_MIN, s->rxo, s->ask, s->txio, s->txqo, s->txig, s->txip, s->linein, s->txf,
-             s->split, s->rit, s->xit, s->play, s->heard, s->spk, s->moni, s->muted, s->tcim, s->mic, s->plays, s->ifs,
+             s->split, s->rit, s->xit, s->play, s->heard, s->spk, s->moni, s->muted, s->tcim, s->mic, s->plays, s->rxw, s->ifs,
              s->comp, s->wch, s->wchm, s->av, s->app, s->win, s->pg, s->fp, (long long)s->sdr.bhz, s->sdr.bpre,
              s->sdr.bmode, s->sdr.bname, s->sdr.bscan, (long long)s->sdr.ghz, s->sdr.garm, s->sdr.gno, s->sdr.sdr,
              s->sdr.fsel, s->sdr.gmp, (long long)s->sdr.gmhz, s->sdr.gmrx, s->sdr.glamp, s->btx, s->sdr.dsel, s->sdr.esel,
@@ -3769,6 +3771,16 @@ static void handle_text(client_t *c, char *text) {
             bench_player_stop();
         else if (!bench_player_start(a[1]))
             client_textf(c, "err play %s: a /tmp/bench_*.wav, one at a time, not while the radio transmits", a[1]);
+    } else if (!strcmp(a[0], "rxwav") && n >= 2) {
+        /* "rxwav /tmp/bench_NAME.wav": the bench's file heard by every app in place of the receiver (bench_player.c:
+         * the decoders' tests without an antenna, tools/bench timesig-decode's WWV); "rxwav stop" gives the receiver
+         * back (without control, as at a test's end). The state's "rxw" says it is fed */
+        if (!allowed(c, ROLE_OPERATE, strcmp(a[1], "stop") != 0))
+            return;
+        if (!strcmp(a[1], "stop"))
+            bench_rxwav_stop();
+        else if (!bench_rxwav_start(a[1]))
+            client_textf(c, "err rxwav %s: a /tmp/bench_*.wav, mono at %d Hz", a[1], AUDIO_CAPTURE_RATE);
     } else if (!strcmp(a[0], "close")) {
         /* "close": the app open closed (the X6200's and X6100's Sentry, their home screen, comes back) */
         if (!allowed(c, ROLE_OPERATE, true))

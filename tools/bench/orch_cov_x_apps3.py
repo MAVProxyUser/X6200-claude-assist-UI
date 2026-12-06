@@ -4664,15 +4664,13 @@ def _clock_set(r, ahead):
 
 
 def _feed_wwv(o, minutes, label):
-    """Both radios' Time Signal fed WWV of the real UTC for minutes (the remote's rxwav, a hook to come), else the
+    """Both radios' Time Signal fed WWV of the real UTC for minutes (the remote's rxwav, bench_player.c), else the
     owner's HF antenna (asked once)"""
     sn = _mod("orch_cov_w_sentry")
     local = os.path.join(o.st.run_dir, f"wwv_{label}.wav")
-    sn._wwv_wav(local, minutes)
-    fed = {n: sn._rxwav(o, r, local) for n, r in _both(o)}
+    fed = sn._rxwav_both(o, local, sn._wwv_wav(local, minutes))
     if not all(fed.values()):
-        H.owner_gate("hands", "an HF antenna on both radios for WWV (needs a GUI hook to feed a recording: the "
-                              "remote's 'rxwav PATH')")
+        H.owner_gate("hands", "an HF antenna on both radios for WWV (a GUI refused the fed recording, rxwav)")
     return fed
 
 

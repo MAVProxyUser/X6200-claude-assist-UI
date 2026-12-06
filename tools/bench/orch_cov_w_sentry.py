@@ -3654,57 +3654,76 @@ def t_jtty_capslock(o, s, l):
 RXWAV = "/tmp/bench_rxwav.wav"
 
 
-def _rxwav(o, r, local):
-    """The WAV local fed into r's receiver audio as the base sends it (the remote's 'rxwav PATH', a hook to come):
-    True when the radio takes it, False when it does not know the command"""
-    _upload(o, r, local, RXWAV, 120)
-    n0 = len(r.errs)
-    r.take_control()
-    r.send(f"rxwav {RXWAV}")
+WWV_LEAD_S = 12.3                   # make_wwv.py synth: the file's first minute starts this far in (the lock first)
+WWV_FED_S = 0.5                     # the fed recording's decoded time against the NTP-kept clock, at most (s)
+
+
+def _rxwav_both(o, local, at=None):
+    """The WAV local (mono, 44.1 kHz) heard by both radios' apps in place of their receivers (the remote's 'rxwav
+    PATH', bench_player.c), copied to both first, then started on both at this computer's time at (its first sample
+    then; None: at once). {name: True when the radio took it, False when it does not know the command or refused the
+    file}"""
+    for n, r in _both(o):
+        _upload(o, r, local, RXWAV, 120)
+        r.take_control()
+    if at is not None:
+        late = time.time() - at
+        if late > 0.3:
+            o.st.ev(f"the recording started {late:.1f} s late: the time it tells is that far behind", "bad")
+        time.sleep(max(0.0, at - time.time()))
+    n0 = {n: len(r.errs) for n, r in _both(o)}
+    for n, r in _both(o):
+        r.send(f"rxwav {RXWAV}")
     time.sleep(1.5)
-    return not any("unknown command rxwav" in e for e in r.errs[n0:])
+    return {n: not any("rxwav" in e.split(":")[0] for e in r.errs[n0[n]:])    # "unknown command rxwav", "rxwav ...: ..."
+            for n, r in _both(o)}
 
 
-def _wwv_wav(local, minutes=3):
-    """WWV made by tools/wwv/make_wwv.py at the next minute's real UTC (the ticks, the 100 Hz code), as a 16-bit WAV"""
+def _wwv_wav(local, minutes=3, ready_s=45.0):
+    """WWV made by tools/wwv/make_wwv.py (the ticks, the 100 Hz code) for the first whole minute at least ready_s
+    (making and copying it to both) and its lead-in from now, as a 16-bit WAV at the capture's 44.1 kHz (made at
+    11025 Hz, four times up). The time (this computer's clock, NTP's) its first sample is to be heard for the minutes
+    to be the real UTC's"""
     import wave
     import numpy as np
     here = os.path.dirname(os.path.abspath(__file__))
     raw = local + ".f32"
-    t = time.gmtime(time.time() + 12.3)
+    first = (int(time.time() + ready_s + WWV_LEAD_S) // 60 + 1) * 60
+    t = time.gmtime(first)
     subprocess.run(["python3", os.path.join(here, "..", "wwv", "make_wwv.py"), "synth", raw, str(t.tm_year),
-                    str(t.tm_yday), f"{t.tm_hour:02d}:{(t.tm_min + 1) % 60:02d}", str(minutes)], check=True,
-                   timeout=120)
-    x = np.fromfile(raw, dtype=np.float32)
+                    str(t.tm_yday), f"{t.tm_hour:02d}:{t.tm_min:02d}", str(minutes)], check=True, timeout=120)
+    from scipy.signal import resample_poly
+    x = resample_poly(np.fromfile(raw, dtype=np.float32), 4, 1)
     os.remove(raw)
     with wave.open(local, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
-        w.setframerate(11025)
+        w.setframerate(44100)
         w.writeframes((np.clip(x, -1, 1) * 32000).astype("<i2").tobytes())
+    return first - WWV_LEAD_S
 
 
 def t_timesig_decode(o):
     """Time Signal on both: WWV made at the real UTC (tools/wwv/make_wwv.py, three minutes) fed into the app as its
-    receiver audio (the remote's rxwav: a hook to come), else heard off the air through an HF antenna (the owner's
-    hands): the decoded date and UTC on the screen, minute by minute; the GUI's log 'timesig:' with the offset; with
-    NTP keeping the clock it is left alone (the radio's clock unchanged, within 1 s of this computer's)"""
+    receiver audio (the remote's rxwav, bench_player.c), else heard off the air through an HF antenna (the owner's
+    hands): the decoded date and UTC on the screen, minute by minute; the GUI's log 'timesig:' with the offset, the
+    fed recording's within WWV_FED_S of the real UTC (it starts on the second its minutes need); with NTP keeping the
+    clock it is left alone (the radio's clock unchanged, within 1 s of this computer's)"""
     res = {}
     try:
         oa.page_both(o, "A")
         oa.open_both(o, 132, "Time Signal")
         local = os.path.join(o.st.run_dir, "wwv_synth.wav")
-        _wwv_wav(local)
-        fed = {n: _rxwav(o, r, local) for n, r in _both(o)}
+        fed = _rxwav_both(o, local, _wwv_wav(local))
         if not all(fed.values()):
-            H.owner_gate("hands", "an HF antenna on both radios for WWV (needs a GUI hook to feed a recording: the "
-                                  "remote's 'rxwav PATH')")
+            H.owner_gate("hands", "an HF antenna on both radios for WWV (a GUI refused the fed recording, rxwav)")
             for n, r in _both(o):
                 r.send("banner BENCH ASKS: AN HF ANTENNA ON THIS RADIO FOR WWV (10 OR 15 MHZ), A MINUTE")
             time.sleep(60)
             for n, r in _both(o):
                 _banner_back(o, r)
-        with o.step("both: three minutes of WWV: the time decoded, 'timesig:' in the GUI's log") as s:
+        with o.step("both: three minutes of WWV: the time decoded, 'timesig:' in the GUI's log, the fed one's at "
+                    "the real UTC") as s:
             log0 = {n: int(oa.ssh(r, "wc -l < /tmp/x6100_log.txt").strip() or 0) for n, r in _both(o)}
             time.sleep(200)
             for n, r in _both(o):
@@ -3712,10 +3731,14 @@ def t_timesig_decode(o):
                          if "timesig:" in x]
                 _, t = _read(o, r, f"{n} timesig decoded")
                 skew = abs(int(oa.ssh(r, "date +%s").strip() or 0) - int(time.time()))
+                offs = [float(m.group(1)) for m in (re.search(r"radio clock ([+-]?\d+\.\d+) s", x) for x in lines) if m]
                 res[n] = {"timesig lines": lines[-2:], "utc on screen": bool(re.search(r"\d\d:\d\d(:\d\d)?\s*UTC", t)),
-                          "clock skew s": skew}
+                          "clock skew s": skew, "offsets s": offs[-3:]}
                 if not lines or not res[n]["utc on screen"] or skew > 2:
                     raise Refused(f"{n}: Time Signal {res[n]}")
+                if all(fed.values()) and (not offs or abs(offs[-1]) > WWV_FED_S):
+                    raise Refused(f"{n}: the fed WWV read {offs[-1:]} s from the radio's clock (within {WWV_FED_S} s "
+                                  f"wanted: its minutes at the real UTC): {res[n]}")
             s.confirm(str(res))
         return True, f"WWV decoded on both, the NTP-kept clocks left alone: {res}", res
     except (Refused, subprocess.SubprocessError) as e:
