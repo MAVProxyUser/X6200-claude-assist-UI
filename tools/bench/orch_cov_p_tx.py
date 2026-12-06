@@ -4099,6 +4099,27 @@ def _tci_vfo_b(r, hz):
         t.close()
 
 
+SPLIT_A_UNDER_DB = 40          # txp-split-ptt: nothing on A is at least this under the over's level on B
+GUI_LOG = "/tmp/x6100_log.txt"  # the GUI's log on either radio
+
+
+def _gui_lines(r):
+    """How many lines r's GUI log has now"""
+    try:
+        return int(oa.ssh(r, f"wc -l < {GUI_LOG}").strip() or 0)
+    except (Refused, ValueError):
+        return 0
+
+
+def _gui_since(r, n0, pattern, most=40):
+    """r's GUI log lines after line n0 matching pattern (egrep), the last most, each cut to 160 characters"""
+    try:
+        out = oa.ssh(r, f"tail -n +{n0 + 1} {GUI_LOG} | grep -E '{pattern}' | tail -n {most} || true")
+    except Refused as e:
+        return [f"not read: {e}"]
+    return [" ".join(x.split())[:160] for x in out.splitlines() if x.strip()]
+
+
 def t_split_ptt(o):
     """The X6200's PTT in split goes out on the TX frequency in the listen VFO's mode and the VFO comes back: A 14.100
     USB, B 14.150 USB, split on (the classic screen), the X6100 on 14.150 (declared): a TCI tone of 1000 Hz rises at
@@ -4123,12 +4144,14 @@ def t_split_ptt(o):
                     oc.role(o, s)
                     time.sleep(1.2)
                     q1 = _quiet(L, fb + 1000, 200)
+                    n_log = _gui_lines(S)
                     th, kg = _keyed(lambda: bench.tci_send(S, [[1000, 9.0]], watch=watch, max_s=12))
                     S.wait("on the air", lambda: S.tx or watch.why, 4)
                     t0 = time.time()
                     time.sleep(2.0)
                     got["b1"] = _rise(q1, _lvl(L, fb + 1000, t0 + 0.5, time.time(), 200))
                     f_before = int(S.state.get("freq", 0))
+                    t_knob = time.time()
                     # the TCI client holds control: the remote's knob was refused ('controlled by a TCI client',
                     # 12-05). The radio's own knob takes it, and the client's over goes on (tci_server.c C01)
                     S.take_control()
@@ -4142,6 +4165,13 @@ def t_split_ptt(o):
                     S.take_control()
                     time.sleep(1.5)
                     got["after"] = (int(S.state.get("freq", 0)), int(S.state.get("vfo", -1)), int(S.state.get("split", -1)))
+                    # the evidence when the tone leaves B (12-05: three runs, the GUI resent A's dial at the knob): B's
+                    # level each 0.5 s from the key, the over's own on/off, and the GUI's VFO and TCI lines meanwhile
+                    got["b1_steps"] = [(round(a - t_knob, 1), _rise(q1, _lvl(L, fb + 1000, a, a + 0.5, 200)))
+                                       for a in [t0 + 0.5 * i for i in range(int((time.time() - t0) / 0.5))]]
+                    got["spans"] = [(round(a - t_knob, 2), None if b is None else round(b - t_knob, 2))
+                                    for a, b in oc.tx_spans(S, t0 - 5.0)]
+                    got["gui"] = _gui_since(S, n_log, r"Radio set vfo|tci:|modem|split|control")
                 res["tone"] = got
                 st.confirm(str(got))
             _split_set(o, S, fa, USB, fb, USB)
@@ -4191,8 +4221,10 @@ def t_split_ptt(o):
             bad.append(f"the knob under PTT: dial {g['knob_freq']}, the tone at B + 1 kHz after {g.get('b1_after_knob')}")
         if g["after"] != (g["knob_freq"][1], 0, 1):
             bad.append(f"after the over (freq, vfo, split) {g['after']}")
-        if (res["on_a"] or 0) >= QUIET_DB:
-            bad.append(f"something at A + 1 kHz: {res['on_a']} dB (at B + 1 kHz {res.get('on_a_at_b')})")
+        # the over on A would rise there as on B (84 dB, 12-05); the X6100's receiver shows 18-19 dB at A + 1 kHz for a
+        # carrier 50 kHz off (its spurs, x6100-spectrum-artifacts), so a rise is judged against the over's own on B
+        if (res["on_a"] or 0) >= max(QUIET_DB, (g.get("b1") or 0) - SPLIT_A_UNDER_DB):
+            bad.append(f"something at A + 1 kHz: {res['on_a']} dB (the over on B {g.get('b1')})")
         if (res["am"].get("at_b") or 0) < HEARD_DB or res["am"]["after"] != (fa, 0):
             bad.append(f"AM in split: {res['am']}")
         if bad:
