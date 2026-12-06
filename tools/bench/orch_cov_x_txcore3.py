@@ -1019,9 +1019,12 @@ def t_comp_ratio(o):
     'set comp 4' and 'cfg comp 4' refused, nothing sent; on a base with one it is measured as comp-mic does); the
     X6200: Comp pressed on MFK 2:4 and the MFK stepped: 1:1 (Off) to 8:1 a click each, said, stopping at 8:1 and at 1:1.
     Then over the air (0.1 W on G, 14.200 USB): the X6100's speaker plays a 1000 Hz tone taking turns loud and 20 dB
-    softer every 0.15 s, the X6200 keyed by PTT hears it on its mic at Comp 1, 2, 3, 4, 7 and 8; the X6100's spectrum
-    frames at +1000 Hz read: the loud-to-soft spread (90th less 10th percentile) at 4:1 at least 3 dB under 1:1's (12 dB
-    carried at 1:1 at least); the base's three levels: 2 and 3 alike, 4 and 7 alike (within 2 dB), 8 no wider than 4.
+    softer every 0.15 s, the X6200 keyed by PTT hears it on its mic at Comp 1, 2, 3, 4, 7 and 8; the X6100's audio (its
+    TCI, AGC off as over() sets it) read as the suite's comp does (suite_air_a.two_levels: the 1000 Hz band in 10 ms
+    frames, each step's middle): the loud-to-soft spread at 4:1 at least 3 dB under 1:1's (12 dB carried at 1:1 at
+    least); the base's three levels: 2 and 3 alike, 4 and 7 alike (within 2 dB), 8 no wider than 4. Not the X6100's
+    spectrum: its frames come too seldom for 0.15 s steps (12-05: every Comp read 4-6 dB of the 20 there; kept as
+    'spec'). Each over's audio kept in the run's folder (comp_ratio_N.wav).
     Comp as found after"""
     H.owner_gate("loud", "the X6100's speaker played into the X6200's mic")
     import suite_air_a as aa
@@ -1029,6 +1032,7 @@ def t_comp_ratio(o):
     M, Sp = o.r[b], o.r[a]
     res = {}
     comp0 = M.state.get("comp")
+    rx = None
     try:
         with o.step("the X6100: Comp as its base has it (Xiegu's: greyed and refused)") as st:
             ok, says, data = H.comp_mic_test(o, a, b, vol=60)
@@ -1060,6 +1064,8 @@ def t_comp_ratio(o):
         play_s = H.comp_mic_wav(wav)
         subprocess.run(["scp", "-4", "-q", "-o", "BatchMode=yes", wav, f"root@{Sp.host}:{H.COMP_MIC_WAV}"],
                        check=True, timeout=60)
+        from tones import TciRx
+        rx = TciRx(Sp.host)
         spread = {}
         for comp in COMP_SET:
             got = {}
@@ -1089,17 +1095,24 @@ def t_comp_ratio(o):
                 if t_play is None:
                     raise Refused("the X6100's speaker never played the steps")
                 got["span"] = (t_play + aa.COMP_SEG_S * 4, t_end - 0.6)
+                got["t"] = (t_play, t_end)
                 got["w"] = _med([x[1] for x in oc.t_frames(M, t_play, t_end)])
-            with o.step(f"Comp {comp}:1 on the X6200: the over, the X6100's spectrum at +1000 Hz read") as st:
+            with o.step(f"Comp {comp}:1 on the X6200: the over, the X6100's audio (AGC off) read") as st:
                 try:
                     H.over(o, b, a, F_USB, USB, f"txcore3 comp {comp}:1", body)
                 finally:
                     Sp.send("play stop")
+                time.sleep(0.8)                 # the audio's last frames
+                x, _ = rx.audio(got["t"][0] - 0.5, got["t"][1] + 0.3)
+                H.save_wav(o, x, f"comp_ratio_{comp}.wav")
+                loud, soft = aa.two_levels(x)
                 tops = _frame_tops(Sp, F_USB + 1000, *got["span"])
                 hi, lo = _pct(tops, 90), _pct(tops, 10)
-                if len(tops) < 20 or hi is None:
-                    raise Refused(f"Comp {comp}:1: {len(tops)} spectrum frames over the steps")
-                spread[comp] = {"spread": round(hi - lo, 1), "loud": round(hi, 1), "frames": len(tops), "w": got["w"]}
+                spec = round(hi - lo, 1) if hi is not None else None
+                if loud is None or soft is None:
+                    raise Refused(f"Comp {comp}:1: the steps not found in the X6100's audio ({len(x) / 24000:.1f} s "
+                                  f"heard; its spectrum's spread {spec} dB over {len(tops)} frames)")
+                spread[comp] = {"spread": round(loud - soft, 1), "loud": round(loud, 1), "spec": spec, "w": got["w"]}
                 st.confirm(str(spread[comp]))
         res["spread"] = spread
         s = {k: v["spread"] for k, v in spread.items()}
@@ -1120,6 +1133,8 @@ def t_comp_ratio(o):
     except Refused as e:
         return False, str(e), res
     finally:
+        if rx is not None:
+            rx.close()
         try:
             bench.ensure(M, {"comp": int(comp0) if comp0 is not None else 1})
             bench.ensure(Sp, {"vol": 0})
