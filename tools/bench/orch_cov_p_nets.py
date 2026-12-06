@@ -47,6 +47,7 @@ H = None                        # the running orch module (orch.py sets it)
 WL_DIAL = oc.WL_DIAL            # 14.105 MHz USB-D, the bench's Winlink frequency
 WL_RUN = "/run/winlink"
 WL_XARA_REFUSED_CALL = "Q9TSTXARA"   # a Winlink callsign the page takes (3-12) and XARA refuses (1-7)
+WL_PAT_STATE = "/var/lib/winlink/state/pat"     # Pat's state (XDG_STATE_HOME/pat): .account-confirmed_<call>.json
 USB, USB_D, AM, NFM = 2, 3, 6, 7
 F_OOB = 14351000                # 1 kHz over 20 m's top: outside the amateur bands
 F_CB = 27185000                 # CB channel 19 (receive only here)
@@ -2878,10 +2879,13 @@ def _pat_cli_connect(r, url, secs=60, after_port_down=None):
     if after_port_down:
         wait = (f"i=0; while [ $i -lt 1500 ] && netstat -ltn 2>/dev/null | grep -q ':{int(after_port_down)} '; do "
                 f"usleep 20000; i=$((i+1)); done; ")
+    # its first words and its last (12-05: a prompt repeated without end filled the last 12 lines, and what led to
+    # it was lost)
     cmd = (f"{wait}env -u OPENX6X00_MODEM_SWITCH XDG_CONFIG_HOME=/var/lib/winlink XDG_DATA_HOME=/mnt/winlink "
            f"XDG_STATE_HOME=/var/lib/winlink/state GOMAXPROCS=2 nice -n 10 pat --log {WL_RUN}/pat-own.log "
-           f"--event-log {WL_RUN}/eventlog.json connect '{url}' > /tmp/bench_pat_cli.txt 2>&1 & p=$!; "
-           f"( sleep {secs}; kill $p 2>/dev/null ) & k=$!; wait $p; kill $k 2>/dev/null; tail -n 12 /tmp/bench_pat_cli.txt; "
+           f"--event-log {WL_RUN}/eventlog.json connect '{url}' < /dev/null > /tmp/bench_pat_cli.txt 2>&1 & p=$!; "
+           f"( sleep {secs}; kill $p 2>/dev/null ) & k=$!; wait $p; kill $k 2>/dev/null; "
+           f"head -c 700 /tmp/bench_pat_cli.txt; echo ' ... '; tail -c 300 /tmp/bench_pat_cli.txt; "
            f"rm -f /tmp/bench_pat_cli.txt")
     return oa.ssh(r, cmd, secs + (60 if after_port_down else 30))     # the wait for the port: 30 s at most
 
@@ -2939,7 +2943,15 @@ def t_wl_mismatch(o, s):
                     # the same whenever the chosen modem does not listen on 8300: XARA refused a Winlink callsign of
                     # more than 7 characters (xara_refused), which the page takes (3-12), so it never starts
                     mycall = _wl(S, timeout=30).get("mycall") or ""
+                    # Pat's account check, as its Connect begins: a callsign it has not seen confirmed is looked up at
+                    # winlink.org, and with no account Pat waits at its 'Winlink Account activation' prompt ('Answer
+                    # [c(ontinue), a(bort)]', a busy channel's words) and never reaches the modem (12-05: two FAILs, and
+                    # the 'BUSY' taken for a modem before). Marked confirmed for the step, as Pat marks a known call
+                    # (no lookup of a test call outside), and as found after
+                    acct = f"{WL_PAT_STATE}/.account-confirmed_{WL_XARA_REFUSED_CALL}.json"
+                    acct0 = oa.ssh(S, f"cat {acct} 2>/dev/null; true").strip()
                     try:
+                        oa.ssh(S, f"date -u +'\"%Y-%m-%dT%H:%M:%SZ\"' > {acct}")
                         _wl(S, {"mycall": WL_XARA_REFUSED_CALL, "modem_choice": "xara"}, timeout=120)
                         d = _wait(f"{s}: XARA refusing {WL_XARA_REFUSED_CALL}, Mercury stopped",
                                   lambda: (lambda d: d if d.get("xara") != "running" and d.get("mercury") != "running"
@@ -2965,6 +2977,7 @@ def t_wl_mismatch(o, s):
                         st.confirm(str(res["ready"]))
                     finally:
                         _wl(S, {"mycall": mycall, "modem_choice": "mercury"}, timeout=120)
+                        oa.ssh(S, f"printf '%s\\n' '{acct0}' > {acct}" if acct0.startswith('"') else f"rm -f {acct}")
         return True, f"the mismatch messages on {s}: {res}", res
     except Refused as e:
         return False, str(e), res
@@ -3361,7 +3374,10 @@ def t_wl_xara_id(o, s, l):
         H.test_calls(o)
         call = H.TEST_CALLS[l]
         own = H.TEST_CALLS[s]
-        oc.ensure_alike(o, WL_DIAL, USB_D)
+        # slow AGC on both from the X6100 (oc.CW_OVER_AGC): its ID's key-up came 5-15 dB under the marks at the
+        # X6200's key tone under auto AGC, which lifts it between elements, and neither the live decoder nor any replay
+        # band read the call (four LOOKs, 12-05 23:32: a 645-755 Hz replay 'E EIE CHT'); the X6200's ID reads at auto
+        oc.ensure_alike(o, WL_DIAL, USB_D, **({"agc": oc.CW_OVER_AGC[s]} if s in oc.CW_OVER_AGC else {}))
         oc.classic(S)
         with oc.winlink_on(o, "xara"):
             xbw = _wl(S, timeout=30).get("xara_bandwidth")
@@ -3412,7 +3428,8 @@ def t_wl_xara_id(o, s, l):
                                                      f"grep -a -i busy {WL_RUN}/xara.log 2>/dev/null | tail -n 6; true")
                                     raise Refused(f"{s}: no call keyed in 60 s (Pat alive {ps.alive()}, its words "
                                                   f"{ps.result()['log'][-3:]}; logs: {' '.join(logs.split())[-500:]})")
-                                bench.ensure(L, {"freq": WL_DIAL + XARA_ID_HZ, "mode": 4})
+                                bench.ensure(L, dict({"freq": WL_DIAL + XARA_ID_HZ, "mode": 4},
+                                                     **({"agc": oc.CW_OVER_AGC[s]} if s in oc.CW_OVER_AGC else {})))
                                 t_l = time.time()       # l in CW from here: its recording's CW part
                                 time.sleep(0.5)
                                 t_c = time.time()

@@ -2540,6 +2540,12 @@ def t_xvtr_held(o, s, l):
                     S.send("set pwr 10")
                     time.sleep(1.0)
                     ft["pwr_read"] = S.pwr()
+                    # FT8 opens with its own AGC on the sender (12-05 23:40: the X6100's 3 under the listener's 2, and
+                    # the guard stopped the CQ, 'agc 3/2'): the listener's set alike, its S-meter is what is judged
+                    a = bench._value(S, "agc")
+                    if a is not None:
+                        bench.ensure(L, {"agc": a})
+                    ft["agc"] = a
                     # FT8 on 2 m turns the sender's preamp on (12-05: the guard stopped the CQ, 'pre 1/0'); its
                     # receiver is not what is measured, the listener's settings stay the reference's
                     with bench.apart({"pre": (0, 1)}, f"txp-xvtr-held: {s}'s FT8 opened on 2 m with its preamp on; "
