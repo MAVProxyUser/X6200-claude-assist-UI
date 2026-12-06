@@ -12651,6 +12651,9 @@ static void build_walkie_portrait(void) {
     lv_obj_clear_flag(g_scr, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_event_cb(g_scr, g_fwd_cb, EVENT_KEYPAD, NULL);
     lv_obj_add_event_cb(g_scr, g_fwd_cb, EVENT_ROTARY, NULL);
+    /* the hand mic's keys as on every other page (F1-F3's actions, V/M, UP/DOWN): sent to the screen shown, this one
+     * dropped them, and F1 set to TUNE did nothing on G held up (12-05, orch txp-tune-refused) */
+    lv_obj_add_event_cb(g_scr, g_fwd_cb, EVENT_HKEY, NULL);
     /* the left column: the radio's own F buttons, moved here while G shows (walkie_show), as the Walkie app does; F1
      * under the bar */
 

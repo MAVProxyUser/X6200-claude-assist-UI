@@ -642,7 +642,9 @@ LOCK stays on after them. Up to v0.3.11 LOCK refused channels too
 ### Hand mic
 
 The X6100's hand mic and the X6200's H-22 have keys of their own. They work
-on the main screen and with an app open, not in walkie mode. A long press is
+on the main screen and with an app open, not in walkie mode. On the Sentry's
+G WALKIE held up they do the same as on the main screen (up to v0.3.12.49
+G held up dropped them: F1 set to TUNE did nothing there). A long press is
 one second.
 
 | Key | Mic | Press | Long press |
