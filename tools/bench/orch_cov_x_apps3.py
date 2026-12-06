@@ -3796,6 +3796,7 @@ def t_prop_beacons(o, s, l):
     _clock_gate("a radio's NTP stopped and its clock marked unsynced")
     S = o.r[s]
     res = {}
+    follow_apart = contextlib.ExitStack()
     try:
         oa.page_both(o, "A")
         o.both({"freq": F_TEST, "mode": USB})
@@ -3869,6 +3870,11 @@ def t_prop_beacons(o, s, l):
                 if b2[n][0] != BEACON_FREQS[(i + 1) % 5]:
                     raise Refused(f"{n}: Band again: {b2[n]} after {f0}")
             st.confirm(str(res["band"]))
+        # Follow: each radio follows the beacon its MFK chose, which may not be the other's (12-06: 14 and 16, 14 and 0),
+        # so their dials part as Follow starts (24.930 against 28.200, and _each's compare refused it) and stay apart
+        # through the keyed step; one declaration over both, made alike again by the close
+        follow_apart.enter_context(bench.apart({"freq": bench.STEPPED}, "Propagation's Follow: each radio follows "
+                                                                        "its own beacon, its dial hopping with it"))
         with o.step("Follow, the MFK a beacon on: the dials hop with one beacon's slots") as st:
             def follow(n, r):
                 for _ in range(3):
@@ -3877,15 +3883,16 @@ def t_prop_beacons(o, s, l):
                     oa.press(r, oa.fkey_of(r, r"^(Sweep|Band|Follow)$"), PRN, rest=0.8)
                 oa.turn(r, "mfk", 1, PRN, rest=0.8)
                 return _label_of(r, r"^(Sweep|Band|Follow)$")
-            with bench.apart({"freq": bench.STEPPED}, "Propagation's Follow: each radio follows its chosen beacon"):
-                _each(o, follow)
-                samples = {}
+            with _changes(o):
+                oa.each(o, follow)
+            H.alike(o, ("mode",))
+            samples = {}
 
-                # a whole 3-minute round and more: a beacon is on our five bands 5 slots of 18, and in 120 s the
-                # X6200's (beacon 1) never was: its dial stood on 18.110 throughout (12-06)
-                def watch_one(n, r):
-                    samples[n] = _dials(r, 190)
-                oa.each(o, watch_one, wait=220)
+            # a whole 3-minute round and more: a beacon is on our five bands 5 slots of 18, and in 120 s the X6200's
+            # (beacon 1) never was: its dial stood on 18.110 throughout (12-06)
+            def watch_one(n, r):
+                samples[n] = _dials(r, 190)
+            oa.each(o, watch_one, wait=220)
             hops = {n: len({f for _, f in v}) for n, v in samples.items()}
             # each radio's retune after a slot's start: the beacons fitting its dials with the first 2 s of each slot
             # left out, else 2.5 to 4 s (the X6100's dials fitted none at 2 s, the X6200's beacon 14, 12-06: its band
@@ -3954,7 +3961,9 @@ def t_prop_beacons(o, s, l):
                 raise Refused(f"{s} keyed across the hop: {res['tx_hold']}")
             st.confirm(str(res["tx_hold"]))
         with o.step("closed: 14.200 USB again on both") as st:
-            res["closed"] = _close_raw(o)
+            with _changes(o):
+                res["closed"] = _close_raw(o)
+                follow_apart.close()
             if any(v != (F_TEST, USB) for v in res["closed"].values()):
                 raise Refused(f"Propagation closed: {res['closed']}")
             st.confirm(str(res["closed"]))
@@ -3967,7 +3976,10 @@ def t_prop_beacons(o, s, l):
                 oa.ssh(r, "pidof ntpd >/dev/null || /etc/init.d/S49ntp start >/dev/null 2>&1; true")
             except (Refused, OSError, subprocess.SubprocessError):
                 pass
-        oa.home_both(o)
+        try:
+            oa.home_both(o)
+        finally:
+            follow_apart.close()
 
 
 # ---- FT8's Auto Sync on five stations played over the cable (ft8-auto-sync) ----
