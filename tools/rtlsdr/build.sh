@@ -12,9 +12,11 @@
 #   - rtl_test, to say which stick and tuner is plugged in;
 #   - x6x00-rtlspec, the daemon that owns the device (tools/rtlspec; the radio's zlib for Meteor's PNGs);
 #   - x6x00-df, the KrakenSDR's direction finder for page I (the submodule tools/rtlspec/x6x00-df);
-#   - dump1090-fa (FlightAware), headless use only: its curses display is declared against the radio's own
-#     libncurses.so.6 (curses.h below), as the sysroot has the library and no header.
-# The radio's libusb-1.0 and ncurses are linked dynamically; libusb.h comes from libusb's 1.0.26 tag.
+#   - dump1090-fa (FlightAware), headless use only: its curses display calls go to stubs of our own (curses.h and
+#     nocurses.c below), so it needs no ncurses on the radio. The X6200's image has libncurses.so.6, the X6100's
+#     libncursesw.so.6 only: linked against the X6200's, the one installed on the X6100 never started (2026-12-04 to
+#     12-06: AIRSPACE "OPENING ITS PORT" for ever, /tmp/dump1090.log "libncurses.so.6: cannot open").
+# The radio's libusb-1.0 is linked dynamically; libusb.h comes from libusb's 1.0.26 tag.
 #
 #     tools/rtlsdr/build.sh              then tools/rtlsdr/install.sh [root@radio]
 #
@@ -56,8 +58,8 @@ fi
     curl -sSfL -o "$B/inc/libusb-1.0/libusb.h" "https://raw.githubusercontent.com/libusb/libusb/$LIBUSB_TAG/libusb/libusb.h"
 
 cat > "$B/inc/curses.h" << 'EOF'
-/* The curses calls of dump1090-fa's interactive display, declared against the radio's libncurses.so.6 (ncurses 6.4,
- * chtype 32 bits); the display is never used there: AIRSPACE runs dump1090 headless */
+/* The curses calls of dump1090-fa's interactive display, for the stubs in nocurses.c: the display is never used on
+ * the radio (AIRSPACE runs dump1090 headless), and the two radios' images have different ncurses libraries */
 #pragma once
 typedef unsigned int chtype;
 typedef struct _win_st WINDOW;
@@ -74,6 +76,24 @@ int move(int y, int x);
 int clear(void);
 int clrtobot(void);
 int getmaxy(const WINDOW *win);
+EOF
+cat > "$B/inc/nocurses.c" << 'EOF'
+/* dump1090-fa without ncurses: --interactive says so and ends; nothing else calls these */
+#include <stdio.h>
+#include <stdlib.h>
+#include "curses.h"
+WINDOW *stdscr;
+chtype acs_map[128];
+WINDOW *initscr(void) { fputs("dump1090-fa: no interactive display in this build (headless)\n", stderr); exit(1); }
+int endwin(void) { return 0; }
+int mvprintw(int y, int x, const char *fmt, ...) { (void)y; (void)x; (void)fmt; return 0; }
+int mvaddch(int y, int x, const chtype ch) { (void)y; (void)x; (void)ch; return 0; }
+int mvhline(int y, int x, chtype ch, int n) { (void)y; (void)x; (void)ch; (void)n; return 0; }
+int refresh(void) { return 0; }
+int move(int y, int x) { (void)y; (void)x; return 0; }
+int clear(void) { return 0; }
+int clrtobot(void) { return 0; }
+int getmaxy(const WINDOW *win) { (void)win; return 24; }
 EOF
 
 CC="arm-linux-gnueabihf-gcc --sysroot=$SR -isystem $SR/usr/include/arm-linux-gnueabihf"
@@ -132,8 +152,14 @@ $CC $CF -O3 -I "$DF" -o "$B/out/bin/x6x00-df" "${DSRCS[@]}" "$B/out/lib/librtlsd
 
 # dump1090-fa: ARCH armv7l picks its NEON DSP flavours for the radio's Cortex-A7
 rm -f "$B/dump1090/dump1090"      # linked again: its Makefile does not see librtlsdr.a change
+$CC $CF -I "$B/inc" -c -o "$B/out/nocurses.o" "$B/inc/nocurses.c"
+arm-linux-gnueabihf-ar rcs "$B/out/lib/libnocurses.a" "$B/out/nocurses.o"
 make -C "$B/dump1090" -j "$(sysctl -n hw.ncpu 2>/dev/null || nproc)" dump1090 CC="$CC" UNAME=Linux ARCH=armv7l \
     RTLSDR=yes RTLSDR_PREFIX="$B/out" STATIC=yes BLADERF=no HACKRF=no LIMESDR=no SOAPYSDR=no \
-    CPPFLAGS="-I$B/inc -I$B/inc/libusb-1.0" CFLAGS="-O3 -g" LDFLAGS="$LD"
+    CPPFLAGS="-I$B/inc -I$B/inc/libusb-1.0" CFLAGS="-O3 -g" LDFLAGS="$LD" LIBS_CURSES="$B/out/lib/libnocurses.a"
+# for both radios: no ncurses wanted (their images differ there)
+if arm-linux-gnueabihf-readelf -d "$B/dump1090/dump1090" | grep -i 'NEEDED.*curses'; then
+    echo "dump1090-fa still wants ncurses"; exit 1
+fi
 cp "$B/dump1090/dump1090" "$B/out/bin/dump1090-fa"
 ls -la "$B/out/bin"

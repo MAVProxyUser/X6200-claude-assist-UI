@@ -18,8 +18,15 @@ for f in dump1090-fa rtl_test x6x00-rtlspec; do
 done
 arm-linux-gnueabihf-strip -o "$B/../lib/libbladeRF.so.2.stripped" "$B/../lib/libbladeRF.so.2"
 scp -q "$B/../lib/libbladeRF.so.2.stripped" "$RADIO:/usr/lib/libbladeRF.so.2.new"
-ssh -o BatchMode=yes "$RADIO" 'killall dump1090-fa 2>/dev/null; sleep 1
-    for f in dump1090-fa rtl_test x6x00-rtlspec; do chmod 755 /usr/bin/$f.new; mv /usr/bin/$f.new /usr/bin/$f; done
+# each one loaded first where it goes (the loader's list, nothing run): one wanting a library the radio's image
+# lacks is left out, the radio's own kept, and the install fails
+ssh -o BatchMode=yes "$RADIO" 'for f in dump1090-fa rtl_test x6x00-rtlspec; do
+        chmod 755 /usr/bin/$f.new
+        /lib/ld-linux-armhf.so.3 --list /usr/bin/$f.new > /dev/null ||
+            { rm -f /usr/bin/*.new /usr/lib/libbladeRF.so.2.new; exit 1; }
+    done
+    killall dump1090-fa 2>/dev/null; sleep 1
+    for f in dump1090-fa rtl_test x6x00-rtlspec; do mv /usr/bin/$f.new /usr/bin/$f; done
     chmod 755 /usr/lib/libbladeRF.so.2.new; mv /usr/lib/libbladeRF.so.2.new /usr/lib/libbladeRF.so.2
     killall x6x00-rtlspec 2>/dev/null
     ls -la /usr/bin/dump1090-fa /usr/bin/rtl_test /usr/bin/x6x00-rtlspec /usr/lib/libbladeRF.so.2'

@@ -1427,6 +1427,13 @@ def _b_text(o, r, label):
 
 
 TUNER_BOX = (100, 76, 190, 100)     # page B's RECEIVER box: the tuner's word after 'RTL0 '
+# the SDR helpers the GUI starts (the daemon, AIRSPACE's decoder, page I's direction finder, B's digital voice) and
+# rtl_test: each 'name:ok' when the loader finds all its libraries ('name:missing' / 'name:libs' else). Nothing is run:
+# dump1090-fa run without --ifile opens the stick itself
+SDR_HELPERS_SH = ("for f in x6x00-rtlspec dump1090-fa x6x00-df dsd-fme rtl_test; do "
+                  "if [ ! -x /usr/bin/$f ]; then echo $f:missing; "
+                  "elif /lib/ld-linux-armhf.so.3 --list /usr/bin/$f > /dev/null 2>&1; then echo $f:ok; "
+                  "else echo $f:libs; fi; done")
 TUNER_READS = ((2, False), (3, True), (2, True))
 
 
@@ -1434,7 +1441,9 @@ def t_sdr_rtl(o):
     """Each radio's RTL-SDR on HOST (the state's sdr 1): lsusb names it (0bda:2838), the daemon's log has it open with
     its tuner (R820T/R828D) and its place (RTL0), page B's picture names the tuner and the title the RTL; the kernel
     has the musb host's disconnect fixes (musb_h_disable over 0x200 bytes in /proc/kallsyms, the daemon's own test:
-    the patched kernel of the bundles after v0.3.12.26), uname -v kept"""
+    the patched kernel of the bundles after v0.3.12.26), uname -v kept. Each SDR helper the GUI starts loads on the
+    radio (the loader's list, nothing run): the hot-built dump1090-fa wanted the X6200's libncurses.so.6 and never
+    started on the X6100 (12-04 to 12-06: AIRSPACE 'OPENING ITS PORT' for ever)"""
     res = {}
     try:
         oa.page_both(o, "B")
@@ -1466,6 +1475,7 @@ def t_sdr_rtl(o):
                 nxt = next((a for a, _ in syms if at is not None and a > at), None)
                 out["musb_h_disable_bytes"] = hex(nxt - at) if at and nxt else None
                 out["uname"] = oa.ssh(r, "uname -v").strip()
+                out["helpers"] = oa.ssh(r, SDR_HELPERS_SH, 30).split()
                 if "RTL-SDR" not in out["usb"]:
                     raise Refused(f"{n}: lsusb names no RTL-SDR ({out['usb']})")
                 if not out["tuner"] or not out["place"]:
@@ -1474,8 +1484,11 @@ def t_sdr_rtl(o):
                     raise Refused(f"{n}: page B does not name the tuner {out['tuner']} and the RTL ({up[:160]!r})")
                 if not at or not nxt or nxt - at <= 0x200:
                     raise Refused(f"{n}: the musb host has not the disconnect fixes ({out['musb_h_disable_bytes']})")
+                bad = [h for h in out["helpers"] if not h.endswith(":ok")]
+                if bad or not out["helpers"]:
+                    raise Refused(f"{n}: SDR helpers that do not load (missing, or a library the image lacks): {bad}")
                 s.confirm(str(out))
-        return True, f"both RTL-SDRs named everywhere, both kernels patched: {res}", res
+        return True, f"both RTL-SDRs named everywhere, both kernels patched, the SDR helpers load: {res}", res
     except Refused as e:
         return False, str(e), res
     finally:
@@ -2914,8 +2927,8 @@ def tests(Test, A, B):
              "change (the bench's link closed meanwhile, planned)", t_tci_wakes_screen, 260),
         Test("tci-vfo-knob", "both RX", "the VFO-Knob on the network turned by the owner: the dial follows over TCI",
              t_tci_vfo_knob, 320),
-        Test("sdr-rtl", "both RX", "each RTL-SDR named in lsusb, the daemon's log and page B; the kernel's musb fixes",
-             t_sdr_rtl, 40),
+        Test("sdr-rtl", "both RX", "each RTL-SDR named in lsusb, the daemon's log and page B; the kernel's musb fixes; "
+             "the SDR helpers load", t_sdr_rtl, 40),
         Test("sdr-stall-bounce", "both RX", "the daemon's stall test: the RTL's port bounced and back, once a minute at "
              "most, never 'authorized'", t_sdr_stall_bounce, 120),
         Test("sdr-hackrf", "both RX", "a HackRF plugged beside the X6200's RTL by the owner: opened first, named, at "
