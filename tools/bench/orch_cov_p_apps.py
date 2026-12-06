@@ -1516,7 +1516,10 @@ _A_QUIET_S = [1, 3, 5, 10]
 # round it (and the band's first view, its scan's first hop) then holds none of its own birdies (14.0513, 14.074: air
 # sentry-lock), the X6200's 360 kHz all 20 m. Each locked one used once a test
 _A_CARRIERS = (14004000, 14007000, 14010000, 14013000, 14016000, 14019000, 14022000, 14025000, 14028000, 14031000,
-               14034000)    # the last two for those near a birdie of the listener's (_a_free)
+               14034000, 14037000, 14040000, 14043000, 14046000, 14049000)
+               # past the nine a test takes: spares for those near a birdie of the listener's or its C LOG (_a_free),
+               # a lock before a carrier or something steady of its own at one (_a_carrier). 14.034 the last up to
+               # 12-06, and the X6100's 14.019 and 14.021 left WHILE IT TALKS 3 s none
 
 
 def _a_birdies(L):
@@ -1544,7 +1547,7 @@ def _a_free(old, n, sc=None, birdies=()):
     """n carriers 3 kHz or more from C LOG's entries as found (a lock adds one; the put-back tells them apart) and 2 kHz
     or more from the listener's birdies (_a_birdies: never locked there). With C LOG's file set aside (sc.c_log_kept)
     any of those: a lock within 2 kHz of an entry of its own adds to that one (app_sentry.c hit_add), so the file then
-    goes back whole by a restart (sc.c_log_touched, _a_scan_back). 14.003-14.035 holds 11 at most, and two of the
+    goes back whole by a restart (sc.c_log_touched, _a_scan_back). 14.003-14.050 holds 16 at most, and two of the
     X6100's own entries took 3 (12-05: 'C LOG has entries near ... 6 of 9 free')"""
     clear = [f for f in _A_CARRIERS if all(abs(f - b) > 2000 for b in birdies)]
     got = [f for f in clear if all(abs(f - x) > 3000 for x in old)]
