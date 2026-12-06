@@ -1699,6 +1699,31 @@ def _row_heights(path, call):
     return (use[len(use) // 2] if use else None), len(mine)
 
 
+LIST_TEXT_BOX = (20, 200, 780, 372)  # the FT8 list's rows, above the line under them and its own message's bar
+
+
+def _list_text_px(path, box=LIST_TEXT_BOX):
+    """The FT8 list's lines of text by their lit pixels (the list's orange, R > 170, G > 110, B < 140; the TX marker's
+    column left out): (the lines' median height px, [(top y, height)]). OCR found the row's call on one try in two,
+    and with the bar under the list in its box read that bar's call, which Compact leaves as it is (12-05: 15.7 px in
+    both on the X6100, where the list's lines went from 13 to 10 px)"""
+    from PIL import Image
+    im = Image.open(path).convert("RGB").crop(box)
+    w, h = im.size
+    px = im.load()
+    lit = [sum(1 for x in range(w) if not 420 <= x + box[0] <= 460 and px[x, y][0] > 170 and px[x, y][1] > 110
+               and px[x, y][2] < 140) for y in range(h)]
+    lines, top = [], None
+    for y, n in enumerate(lit + [0]):
+        if n >= 3 and top is None:
+            top = y
+        elif n < 3 and top is not None:
+            lines.append((top + box[1], y - top))
+            top = None
+    hs = sorted(x[1] for x in lines)
+    return (hs[len(hs) // 2] if hs else None), lines
+
+
 def _to_l(o, s, l, S, L, watch, label):
     """s's FT8 message to l with a test locator (through s's TCI at 0.1 W): l's row of it (ft8r), its distance over
     0"""
@@ -1739,7 +1764,8 @@ def t_decoder_text(o, s, l):
             with o.step(f"{s}'s message to {l} decoded with its distance: the row in Large, km") as st:
                 row = _to_l(o, s, l, S, L, watch, "Large")
                 p = oa.shot(o, L, "decoder text large")
-                res["large"] = {"row": {k: row.get(k) for k in ("snr", "d", "mi")}, "h": _row_heights(p, call)}
+                res["large"] = {"row": {k: row.get(k) for k in ("snr", "d", "mi")}, "h": _row_heights(p, call),
+                                "px": _list_text_px(p)}
                 t = " ".join(oa.ocr(p, box=LIST_BOX, psm=6, scale=2).split())
                 if not re.search(r"\d\s*km\b", t, re.I):
                     raise Refused(f"{l}: FT8/FT4 info km: the list reads {t[:80]!r}")
@@ -1770,10 +1796,11 @@ def t_decoder_text(o, s, l):
             with o.step(f"{s}'s message again: {l}'s row in Compact, smaller than in Large") as st:
                 _to_l(o, s, l, S, L, watch, "Compact")
                 p = oa.shot(o, L, "decoder text compact")
-                res["compact"] = {"h": _row_heights(p, call)}
-                hl, hc = res["large"]["h"][0], res["compact"]["h"][0]
+                res["compact"] = {"h": _row_heights(p, call), "px": _list_text_px(p)}
+                hl, hc = res["large"]["px"][0], res["compact"]["px"][0]
                 if not hl or not hc or hc > 0.9 * hl:
-                    raise Refused(f"{l}: the FT8 row's text {hl} px in Large, {hc} px in Compact (smaller wanted)")
+                    raise Refused(f"{l}: the FT8 list's lines {hl} px high in Large, {hc} px in Compact (smaller "
+                                  f"wanted; {res['large']['px'][1]} -> {res['compact']['px'][1]})")
                 st.confirm(f"{hl} px -> {hc} px")
         return True, f"{l}'s Decoder text and FT8/FT4 info set in Settings, each seen in its FT8 list: {res}", res
     except CATCH as e:
