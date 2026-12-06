@@ -1550,9 +1550,12 @@ def _a_free(old, n, sc=None, birdies=()):
     got = [f for f in clear if all(abs(f - x) > 3000 for x in old)]
     if len(got) < n and sc is not None and getattr(sc, "c_log_kept", False) and len(clear) >= n:
         sc.c_log_touched = True
+        sc.spare = clear[n:]
         return clear[:n]
     if len(got) < n:
         raise Refused(f"C LOG has entries near the carriers this test needs ({len(got)} of {n} free)")
+    if sc is not None:
+        sc.spare = got[n:]          # for a carrier a lock before it spoils (_a_carrier)
     return got[:n]
 
 
@@ -1563,6 +1566,7 @@ class _AScan:
     def __init__(self, o, L):
         import suite_cover_b as cb
         self.o, self.L, self.h, self.cb, self.row, self.row0 = o, L, L.host, cb, None, None
+        self.spare, self.f = [], None     # _a_free's carriers left over; the one _a_carrier last used
 
     def look(self):
         a = self.cb.cfg_look(self.h)
@@ -1683,6 +1687,8 @@ class _AScan:
             cb.gwait(self.h, lambda g: (g.get("s.rout", 0) != 0) == on, 6)
 
 
+_A_VISIT_HZ = 3000     # a lock let go keeps A off 2.5 kHz round it (app_sentry.c was_visited), and a lock's place
+                       # sits up to 0.5 kHz off its signal
 _A_TONE_HZ = 2800      # _a_carrier's tone, its dial this far under the carrier: the X6100 idle is heard at its dial,
                        # and A keeps off anything within 2.5 kHz of a lock it began for 2 min (app_sentry.c visit at
                        # track_start, was_visited): a lock on the dial 1 kHz under, let go, kept A off the carrier
@@ -1722,7 +1728,8 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     """s's carrier at f (USB dial _A_TONE_HZ under it, a tone of that) in stretches tones, l's A watched every 0.1 s from
     before it to after_s s after it: [(t, alock, aheld, freq)], s's spans on the air (its tx history). A's place set
     3 kHz under f first (the remote's dial moves it) and A idle there before the carrier (a lock on something else in
-    its view let go by SCAN CFG's F2, said: A comes back to it only after 2 min); scan: A's F1 scan (sc's) on 1.5 s
+    its view let go by SCAN CFG's F2, said: A comes back to it only after 2 min; one within 3 kHz of f, where A would
+    then never take the carrier: f moved to one of sc.spare, sc.f the carrier used); scan: A's F1 scan (sc's) on 1.5 s
     into the carrier and off after; during(track): called each sample while the carrier is on. Over
     orch_cable.offset_over (the gates, the Watch, s armed and locked again); s's dial on 14.4 MHz after it (receive
     only, past 20 m), so nothing of s's stays on f nor in A's scans"""
@@ -1731,24 +1738,42 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     # s on its over's dial first: idle there it is heard _A_TONE_HZ under the carrier (the X6200's A locked on the
     # X6100's dial, 14.0059, 3 s before the carrier and held it through SCANNER's 10 s after; 12-05 20:47): a lock on it
     # is let go below, before the carrier, and A keeps off it for 2 min
-    o.changing += 1
-    try:
-        bench.ensure(S, {"freq": f - _A_TONE_HZ, "mode": 2})
-    finally:
-        o.changing -= 1
-    bench.ensure(L, {"freq": f - 3000, "mode": 2, "att": 0})
-    time.sleep(2.5)
     for _ in range(3):
-        other = int(L.state.get("alock") or 0)
-        if not other:
+        o.changing += 1
+        try:
+            bench.ensure(S, {"freq": f - _A_TONE_HZ, "mode": 2})
+        finally:
+            o.changing -= 1
+        bench.ensure(L, {"freq": f - 3000, "mode": 2, "att": 0})
+        time.sleep(2.5)
+        near = None
+        for _ in range(3):
+            other = int(L.state.get("alock") or 0)
+            if not other:
+                break
+            o.st.ev(f"{l}'s A locked on {other} before the carrier at {f / 1e6:.3f} (something in its view): let go",
+                    "radio")
+            if abs(other - f) <= _A_VISIT_HZ:
+                near = other
+            sc.let_go()
+            time.sleep(2.0)
+        if int(L.state.get("alock") or 0):
+            raise Refused(f"{l}'s A kept locking on {L.state.get('alock')} before the carrier at {f / 1e6:.3f} "
+                          f"(something else in its view)")
+        if near is None:
             break
-        o.st.ev(f"{l}'s A locked on {other} before the carrier at {f / 1e6:.3f} (something in its view): let go",
-                "radio")
-        sc.let_go()
-        time.sleep(2.0)
-    if int(L.state.get("alock") or 0):
-        raise Refused(f"{l}'s A kept locking on {L.state.get('alock')} before the carrier at {f / 1e6:.3f} (something "
-                      f"else in its view)")
+        # a lock let go keeps A off 2.5 kHz round it for 2 min (app_sentry.c was_visited): the carrier there would
+        # never be taken. The X6100's A locked on 14.0209 with its place at 14.019, and never took the carrier at
+        # 14.022 (WHILE IT TALKS 3 s, 12-06): a spare carrier away from it
+        spare = [x for x in sc.spare if abs(x - near) > _A_VISIT_HZ]
+        if not spare:
+            raise Refused(f"{l}'s A locked on {near} before the carrier at {f / 1e6:.3f}, within the 2.5 kHz it then "
+                          f"keeps off, and no spare carrier ({sc.spare})")
+        o.st.ev(f"{l}'s A let go of {near}, {abs(near - f)} Hz from the carrier at {f / 1e6:.3f}: the carrier moved "
+                f"to {spare[0] / 1e6:.3f}", "radio")
+        sc.spare = [x for x in sc.spare if x != spare[0]]
+        f = spare[0]
+    sc.f = f
     track, spans = [], []
 
     def sample():
@@ -1995,6 +2020,7 @@ def t_a_scancfg_stay(o, s, l):
                 f = fl[0]
                 sc.set(stay=0)
                 track, on = _a_carrier(o, s, l, f, [10.0], f"scancfg-whole-stay none {s}>{l}", sc, after_s=2)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, _, _ = _a_lock(track, f)
                 res["none"] = {"f": f, "locked": t_on is not None}
                 if t_on is not None:
@@ -2007,6 +2033,7 @@ def t_a_scancfg_stay(o, s, l):
                     got = sc.set(stay=stay, quiet=3)
                     n_log = _a_log_n(o.r[l])
                     track, on = _a_carrier(o, s, l, f, tones, f"scancfg-whole-stay {_A_STAY_WORD[stay]} {s}>{l}", sc)
+                    f = sc.f                    # a spare when a lock before it spoiled the one asked
                     t_on, t_off, _ = _a_lock(track, f)
                     end = on[-1][1] if on and on[-1][1] else None
                     held = (t_off - t_on) if t_on and t_off else None
@@ -2032,6 +2059,7 @@ def t_a_scancfg_stay(o, s, l):
                     n_log = _a_log_n(o.r[l])
                     track, on = _a_carrier(o, s, l, f, [8.0], f"scancfg-whole-stay talks {_A_QUIET_S[q]} {s}>{l}", sc,
                                            after_s=_A_QUIET_S[q] + 8)
+                    f = sc.f                    # a spare when a lock before it spoiled the one asked
                     t_on, t_off, _ = _a_lock(track, f)
                     end = on[-1][1] if on and on[-1][1] else None
                     g = (t_off - end) if t_off and end else None
@@ -2061,6 +2089,7 @@ def t_a_scancfg_stay(o, s, l):
                 f = fl[0]
                 sc.set(stay=4, quiet=3)
                 track, on = _a_carrier(o, s, l, f, [13.0] * 25, f"scancfg-whole-stay cap {s}>{l}", sc)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, t_off, _ = _a_lock(track, f)
                 end = on[-1][1] if on and on[-1][1] else None
                 held = (t_off - t_on) if t_on and t_off else None
@@ -2073,6 +2102,7 @@ def t_a_scancfg_stay(o, s, l):
                 f = next(fs)
                 sc.set(stay=5)
                 track, on = _a_carrier(o, s, l, f, [8.0], f"scancfg-whole-stay hold {s}>{l}", sc, after_s=12)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, t_off, held = _a_lock(track, f)
                 if t_on is None or t_off is not None or not _a_near(o.r[l].state.get("alock"), f):
                     raise Refused(f"UNTIL YOU MOVE ON: locked {t_on is not None}, still there 12 s after "
@@ -2130,6 +2160,7 @@ def t_a_scancfg_style(o, s, l):
                 sc.style(0)
                 track, on = _a_carrier(o, s, l, f, [10.0], f"scancfg-whole-style BROWSE {s}>{l}", sc, after_s=2,
                                        scan=True)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, _, _ = _a_lock(track, f)
                 oa.shot(o, L, "scancfg-whole-style BROWSE: the carrier marked")
                 dials = sorted({x[3] for x in track})
@@ -2143,6 +2174,7 @@ def t_a_scancfg_style(o, s, l):
                 n_log = _a_log_n(o.r[l])
                 track, on = _a_carrier(o, s, l, f, [10.0], f"scancfg-whole-style SCANNER {s}>{l}", sc, after_s=10,
                                        scan=True)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, t_off, _ = _a_lock(track, f)
                 end = on[-1][1] if on and on[-1][1] else None
                 g = (t_off - end) if t_off and end else None
@@ -2162,6 +2194,7 @@ def t_a_scancfg_style(o, s, l):
                 sc.style(2)
                 track, on = _a_carrier(o, s, l, f, [13.0, 13.0], f"scancfg-whole-style SAMPLER {s}>{l}", sc,
                                        scan=True)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, t_off, _ = _a_lock(track, f)
                 end = on[-1][1] if on and on[-1][1] else None
                 held = (t_off - t_on) if t_on and t_off else None
@@ -2176,6 +2209,7 @@ def t_a_scancfg_style(o, s, l):
                 # held), and the lock's visit then keeps A off the carrier still talking (12-05: 'locked True, left
                 # True'). A's own AUTO lock in this style is what holds
                 track, on = _a_carrier(o, s, l, f, [8.0], f"scancfg-whole-style STAY {s}>{l}", sc, after_s=12)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, t_off, held = _a_lock(track, f)
                 if t_on is None or t_off is not None:
                     raise Refused(f"STOP & STAY: locked {t_on is not None}, left {t_off is not None}")
@@ -2200,6 +2234,7 @@ def t_a_scancfg_style(o, s, l):
                 sc.style(4)
                 t_s = ac.radio_now(sc.h)
                 track, on = _a_carrier(o, s, l, f, [10.0], f"scancfg-whole-style SURVEY {s}>{l}", sc, scan=True)
+                f = sc.f                    # a spare when a lock before it spoiled the one asked
                 t_on, t_off, _ = _a_lock(track, f)
                 end = on[-1][1] if on and on[-1][1] else None
                 held = (t_off - t_on) if t_on and t_off else None
