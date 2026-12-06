@@ -1,0 +1,62 @@
+#!/bin/sh
+#
+# Starts Network Time Protocol daemon
+#
+# OpenX6X00: buildroot's package/ntp/S49ntp with one change: stop matches ntpd itself (-x), not the pid in
+# the pidfile alone. ntpd that ends by itself leaves its pidfile, the pid is soon another process's (the
+# radio's pids wrap at 32768 in hours), and stop killed that one: the Tailscale supervisor, so Tailscale
+# stayed off with its switch on (2026-12-06). A stale pidfile is cleared before a start for the same reason.
+#
+
+DAEMON="ntpd"
+PIDFILE="/var/run/$DAEMON.pid"
+
+NTPD_ARGS=" -g"
+
+# shellcheck source=/dev/null
+[ -r "/etc/default/$DAEMON" ] && . "/etc/default/$DAEMON"
+
+start() {
+	printf 'Starting %s: ' "$DAEMON"
+	start-stop-daemon -K -t -q -x "/usr/sbin/$DAEMON" || rm -f "$PIDFILE"
+	# shellcheck disable=SC2086 # we need the word splitting
+	start-stop-daemon -S -q -p "$PIDFILE" -x "/usr/sbin/$DAEMON" \
+		-- $NTPD_ARGS -p "$PIDFILE"
+	status=$?
+	if [ "$status" -eq 0 ]; then
+		echo "OK"
+	else
+		echo "FAIL"
+	fi
+	return "$status"
+}
+
+stop() {
+	printf 'Stopping %s: ' "$DAEMON"
+	start-stop-daemon -K -q -x "/usr/sbin/$DAEMON"
+	status=$?
+	if [ "$status" -eq 0 ]; then
+		rm -f "$PIDFILE"
+		echo "OK"
+	else
+		echo "FAIL"
+	fi
+	return "$status"
+}
+
+restart() {
+	stop
+	sleep 1
+	start
+}
+
+case "$1" in
+	start|stop|restart)
+		"$1";;
+	reload)
+		# Restart, since there is no true "reload" feature.
+		restart;;
+	*)
+		echo "Usage: $0 {start|stop|restart|reload}"
+		exit 1
+esac

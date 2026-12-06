@@ -13,6 +13,9 @@ Makefile:
    try starts again at 0.
 5. A part of another version is deleted, not taken further.
 6. Turned off during the download: nothing left on the card.
+
+nap() (the supervisor's sleep between polls), apart: the clock past its end between its two reads (or stepped
+there) sleeps 0, never below (time.sleep raises, and that ended the supervisor with Tailscale off, 2026-12-06).
 """
 import hashlib
 import http.server
@@ -24,6 +27,7 @@ import shutil
 import tarfile
 import tempfile
 import threading
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -165,6 +169,21 @@ class Download(unittest.TestCase):
         with self.assertRaises(self.g["Stopped"]):
             self.download()
         self.assertFalse(os.path.exists(self.part))
+
+
+class Nap(unittest.TestCase):
+    def test_clock_past_the_end(self):
+        g = runpy.run_path(SCRIPT)["nap"].__globals__
+        reads = iter([100.0, 100.9995, 101.5, 101.6])      # end = 101.0: the loop's read before it, the next after
+        slept = []
+
+        def sleep(s):
+            if s < 0:
+                raise ValueError("sleep length must be non-negative")
+            slept.append(s)
+        g.update(time=types.SimpleNamespace(time=lambda: next(reads), sleep=sleep), stopping=lambda: False)
+        g["nap"](1.0)
+        self.assertEqual(slept, [0.0])
 
 
 if __name__ == "__main__":

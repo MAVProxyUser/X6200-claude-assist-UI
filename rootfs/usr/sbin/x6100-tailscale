@@ -665,7 +665,9 @@ def nap(seconds):
     """A sleep that ends when Tailscale is turned off"""
     end = time.time() + seconds
     while time.time() < end and not stopping():
-        time.sleep(min(0.5, end - time.time()))
+        # never below 0: time.sleep() raises on that, and the clock read twice may have passed the end between
+        # (or been stepped: ntpd, a test's clock_settime); the exception ended the supervisor, Tailscale off
+        time.sleep(max(0.0, min(0.5, end - time.time())))
 
 
 def report(st, funnel):

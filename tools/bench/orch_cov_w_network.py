@@ -1037,6 +1037,85 @@ def t_ntp_clock(o):
         return False, f"{type(e).__name__}: {e}" if not isinstance(e, Refused) else str(e), res
 
 
+# ==== S49ntp stop ends ntpd only (net-ntp-stop-only-ntpd) ====
+
+# One SSH call: a stand-in process (sleep) whose pid goes into ntpd's pidfile, as ntpd's own pidfile left behind
+# does once its pid is another process's; S49ntp stop with ntpd running (A), then with it stopped (B), the clock set
+# to itself between as the bench's NTP tests do; start (C) with the pidfile stale again. Tailscale's supervisor
+# (its lock's pid) read before and after
+NTP_STOP_SH = r"""
+sup() { p=$(cat /run/tailscale/lock 2>/dev/null); [ -n "$p" ] && tr '\0' ' ' < /proc/$p/cmdline 2>/dev/null |
+        grep -q 'x6100-tailscale run' && echo $p || echo none; }
+echo "OURS $(grep -c 'OpenX6X00' /etc/init.d/S49ntp)"
+echo "SUP0 $(sup)"
+echo "NTPD0 $(pidof ntpd)"
+sleep 600 < /dev/null > /dev/null 2>&1 &
+S=$!
+echo $S > /var/run/ntpd.pid
+/etc/init.d/S49ntp stop > /dev/null 2>&1
+sleep 1
+echo "A ntpd=$(pidof ntpd) standin=$(kill -0 $S 2> /dev/null && echo alive || echo gone)"
+python3 -c 'import time; time.clock_settime(time.CLOCK_REALTIME, time.time())'
+echo $S > /var/run/ntpd.pid
+/etc/init.d/S49ntp stop > /dev/null 2>&1
+sleep 1
+echo "B standin=$(kill -0 $S 2> /dev/null && echo alive || echo gone)"
+/etc/init.d/S49ntp start > /dev/null 2>&1
+sleep 2
+echo "C ntpd=$(pidof ntpd) pidfile=$(cat /var/run/ntpd.pid 2> /dev/null) standin=$(kill -0 $S 2> /dev/null && echo alive || echo gone)"
+kill $S 2> /dev/null
+sleep 3
+echo "SUP1 $(sup)"
+"""
+
+
+def t_ntp_stop_only_ntpd(o):
+    """On each radio, S49ntp (the image's, ours: buildroot's with stop matching ntpd itself) with ntpd's pidfile naming
+    another process (a stand-in sleep), as a pidfile left by an ntpd that ended does once its pid is reused (pids wrap
+    at 32768 in hours): stop with ntpd running ends ntpd and leaves the stand-in; stop with ntpd stopped and the clock
+    set to itself between (as the NTP tests do) leaves it too; start clears the stale pidfile and starts ntpd (its own
+    pid written). Tailscale's supervisor, where one ran, the same process after (buildroot's stop killed it on 12-06
+    07:39 and Tailscale stayed off with its switch on). ntpd running at the end"""
+    res = {}
+    try:
+        for n, r in _both(o):
+            out = res[n] = {}
+            with o.step(f"{n}: S49ntp stop/start with a stale pidfile: only ntpd ended, the stand-in and Tailscale's "
+                        f"supervisor kept, ntpd started again") as s:
+                got = {}
+                for x in bench.ssh(r.host, "sh -s", timeout=60, input=NTP_STOP_SH).splitlines():
+                    k, _, v = x.partition(" ")
+                    got[k] = v.strip()
+                kv = {k: dict(p.split("=", 1) for p in got.get(k, "").split() if "=" in p) for k in ("A", "B", "C")}
+                out.update(ours=got.get("OURS") == "1", sup=(got.get("SUP0"), got.get("SUP1")), ntpd0=got.get("NTPD0"),
+                           a=kv["A"], b=kv["B"], c=kv["C"])
+                bad = []
+                if not out["ours"]:
+                    bad.append("the image's S49ntp is buildroot's (stop kills the pidfile's pid, whatever it is)")
+                if kv["A"].get("standin") != "alive" or kv["A"].get("ntpd"):
+                    bad.append(f"stop with ntpd running: {kv['A']} (ntpd ended, the stand-in alive wanted)")
+                if kv["B"].get("standin") != "alive":
+                    bad.append(f"stop with ntpd stopped: the stand-in {kv['B'].get('standin')}")
+                c = kv["C"]
+                if not c.get("ntpd") or c.get("pidfile") != c.get("ntpd") or c.get("standin") != "alive":
+                    bad.append(f"start: {c} (ntpd running, its own pid in the pidfile, the stand-in alive wanted)")
+                if got.get("SUP0") != got.get("SUP1"):
+                    bad.append(f"Tailscale's supervisor {got.get('SUP0')} before, {got.get('SUP1')} after")
+                if bad:
+                    raise Refused(f"{n}: {'; '.join(bad)}")
+                s.confirm(f"ntpd {got.get('NTPD0')} -> {c.get('ntpd')}, the stand-in kept, supervisor "
+                          f"{got.get('SUP0')} kept")
+        return True, f"S49ntp ends ntpd only on both: {res}", res
+    except (Refused, ConnectionError, OSError, subprocess.SubprocessError) as e:
+        return False, f"{type(e).__name__}: {e}" if not isinstance(e, Refused) else str(e), res
+    finally:
+        for r in o.r.values():
+            try:
+                oa.ssh(r, "pidof ntpd > /dev/null || /etc/init.d/S49ntp start > /dev/null 2>&1; true")
+            except (Refused, OSError, subprocess.SubprocessError):
+                pass
+
+
 # ==== tailscaled on the radio, read (tailscale-no-logs-priority, tailscale-taildrop-refused in part) ====
 
 TS_READ = r"""
@@ -4319,6 +4398,7 @@ COVERS = {
     "net-wifi-window": (["settings-wireless-wifi-networks"], []),
     "net-hostname": (["hostname-change"], []),
     "net-ntp-clock": ([], ["network-ntp-clock"]),
+    "net-ntp-stop-only-ntpd": ([], ["network-ntp-clock"]),
     "net-tailscale-local": (["tailscale-no-logs-priority"], ["tailscale-taildrop-refused"]),
     "net-x6100-wifi-driver": ([], ["network-x6100-8723bu-workaround"]),
     "net-8723bu-ap": (["network-x6100-8723bu-workaround"], []),
@@ -4383,6 +4463,8 @@ def tests(Test, A, B):
              "back and the bench's name found again", t_hostname, 150),
         Test("net-ntp-clock", "both RX", "the last start's NTP in ntpdate.log, the clock within 1 s of this "
              "computer's, the clock chip with it (internet)", t_ntp_clock, 20),
+        Test("net-ntp-stop-only-ntpd", "both RX", "S49ntp stop/start with ntpd's pidfile naming another process: only "
+             "ntpd ended, the other and Tailscale's supervisor kept, ntpd started again", t_ntp_stop_only_ntpd, 60),
         Test("net-tailscale-local", "both RX", "tailscaled: no logs, userspace, lower priority than the GUI and audio, "
              "under 60 MB, DNS untouched, a 1 MB Taildrop inbox (internet)", t_tailscale_local, 20),
         Test("net-x6100-wifi-driver", "both RX", "the X6100 on 8723bu with rtl8xxxu blacklisted and its options",
