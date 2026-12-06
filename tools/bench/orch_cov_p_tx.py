@@ -2350,6 +2350,9 @@ XV_IF = XV_DIAL - XV_SHIFT
 XV_SET = {"transverter_0_from": 144000000, "transverter_0_to": 146000000, "transverter_0_shift": XV_SHIFT,
           "transverter_0_pwr_max": 0.1}
 XV_OVER_DB = 2.0                # each path's level at the listener at most this over the 0.1 W reference's
+XV_UNDER_DB = 10.0              # TUNE through the transverter (0.1 W asked both times) at most this under its own TUNE
+                                # on the IF: a path held far under its limit sends nothing worth hearing
+XV_SETTLE_S = 1.5               # each over's first seconds left out of its level: the listener's meter still rising
 
 
 @contextlib.contextmanager
@@ -2380,6 +2383,30 @@ def _l_level(L, t0, t1):
     return round(sum(m) / len(m), 1) if m else None
 
 
+def _l_on(L, S, t0, t1=None, settle=XV_SETTLE_S):
+    """L's S-meter (median, dBm) in t0..t1 while S was on the air, each over's first settle s left out: the like-for-like
+    level of an over. A TCI over keys about 3 s after its client starts, so a window from the client's start took 2 s
+    of no signal into the 0.1 W reference and put it 6-10 dB low (12-05: both radios 'over the reference')"""
+    t1 = t1 or time.time()
+    vals = []
+    for a, b in oc.tx_spans(S, t0 - 30.0, t1):
+        lo, hi = max(a + settle, t0), min(b or t1, t1) - 0.3
+        if hi > lo:
+            vals += oc.meters(L, lo, hi)
+    v = _med(vals)
+    return None if v is None else round(v, 1)
+
+
+def _tune_for(o, S, secs, watch):
+    """S's TUNE held secs (its remote press renewed), then let go: (when it started, whether S said tune 1)"""
+    hold, t0 = o.hold(), time.time()
+    while time.time() - t0 < secs and not watch.why:
+        S.send(f"tune 1 {hold}")
+        time.sleep(0.8)
+    S.send("tune 0")
+    return t0, 1 in _seen(S, "tune", t0)
+
+
 def _xv_home(o, S):
     """S's apps closed and S on the transverter's IF (28.174 USB), where the other radio listens; then both on A"""
     o.changing += 1
@@ -2396,10 +2423,12 @@ def _xv_home(o, S):
 
 def t_xvtr_held(o, s, l):
     """Transverter 0 (144-146 MHz on a 28 MHz IF, its limit 0.1 W; put back after) on s, its PWR asked 1 W on 144.174
-    (the IF 28.174, l there: declared): a 0.1 W reference over on the IF first, then through the transverter a TCI tone
-    with a QSY under it (144.174 -> 144.176), TCI CW (l decodes it), TUNE and the FT8 app's CQ (its memory on 144.174,
-    kept and put back): each heard by l's S-meter no louder than the reference (XV_OVER_DB): the base held at the limit,
-    the QSY's new frequency too; PWR reads 0.1 W there"""
+    (the IF 28.174, l there: declared): 0.1 W references on the IF first (a TCI tone, TUNE at its 0.1 W), then through
+    the transverter a TCI tone with a QSY under it (144.174 -> 144.176), TCI CW (l decodes it; the bench's CW speed and
+    AGC), TUNE and the FT8 app's CQ (its memory on 144.174, kept and put back): each heard by l's S-meter (only while s
+    is on the air, past XV_SETTLE_S) no louder than its reference (XV_OVER_DB; TUNE against TUNE, CW against the louder):
+    the base held at the limit, the QSY's new frequency too; TUNE not far under its own (XV_UNDER_DB); PWR reads 0.1 W
+    there"""
     S, L = o.r[s], o.r[l]
     res = {}
     try:
@@ -2407,12 +2436,21 @@ def t_xvtr_held(o, s, l):
         ref = {}
 
         def ref_body(watch):
-            _, t0, t1 = bench.tci_send(S, [[1000, 4.0]], watch=watch)
-            ref["l"] = _l_level(L, t0 + 1, t1)
+            _, t0, t1 = bench.tci_send(S, [[1000, 8.0]], watch=watch)
+            ref["l"] = _l_on(L, S, t0, t1)
             ref["w"] = _med(_watts(S, t0 + 1, t1))      # the sender's own meter: the evidence beside the S-meter
         oc.offset_over(o, s, l, XV_IF, USB, "txp-xvtr-held reference on the IF", ref_body)
+
+        def ref_tune_body(watch):
+            bench.ensure(S, {"tpwr": TUNE_T})
+            t0, ref["tune_on"] = _tune_for(o, S, 4.5, watch)
+            ref["tune"] = _l_on(L, S, t0)
+            ref["tune_w"] = _med(_watts(S, t0 + 1.0, time.time()))
+        oc.offset_over(o, s, l, XV_IF, USB, "txp-xvtr-held TUNE reference on the IF", ref_tune_body)
         res["ref"] = ref["l"]
         res["ref_w"] = ref.get("w")
+        res["ref_tune"] = ref.get("tune")
+        res["ref_tune_w"] = ref.get("tune_w")
         with contextlib.ExitStack() as keep:
             keep.enter_context(oc.cfg_kept(S, XV_SET))
             keep.enter_context(oa.file_kept(S, APP_FREQS))
@@ -2427,15 +2465,15 @@ def t_xvtr_held(o, s, l):
                     S.send("set pwr 10")            # 1 W asked: the limit holds it
                     time.sleep(1.0)
                     got["pwr_read"] = S.pwr()
-                    th, kg = _keyed(lambda: bench.tci_send(S, [[1000, 6.0]], watch=watch))
+                    th, kg = _keyed(lambda: bench.tci_send(S, [[1000, 8.0]], watch=watch))
                     S.wait("on the air", lambda: S.tx or watch.why, 4)
                     t0 = time.time()
-                    time.sleep(2.0)
+                    time.sleep(3.5)
                     S.send(f"set freq {XV_DIAL + 2000}")        # a QSY under TX, inside the transverter
                     t_q = time.time()
                     _joined(th, kg)
-                    got["l_tone"] = _l_level(L, t0, t_q)
-                    got["l_qsy"] = _l_level(L, t_q + 0.5, time.time() - 0.3)
+                    got["l_tone"] = _l_on(L, S, t0, t_q)
+                    got["l_qsy"] = _l_on(L, S, t_q + 1.0)
                     got["w_tone"] = _med(_watts(S, t0, t_q))
                     got["w_qsy"] = _med(_watts(S, t_q + 0.5, time.time() - 0.3))
                 with o.step(f"{s}: a TCI tone from 144.174 at PWR 1 W asked, a QSY under it") as st:
@@ -2450,9 +2488,13 @@ def t_xvtr_held(o, s, l):
                     time.sleep(0.8)
                     L.cw = ""
                     t0, t1 = oc.tci_cw(o, S, "TEST TEST", watch)
-                    cw.update(l=_l_level(L, t0 + 0.5, t1), text=oc.cw_settled(L), w=max(_watts(S, t0, t1), default=None))
-                with o.step(f"{s}: TCI CW from 144.174 (CW), {l} on 28.174 CW decodes it") as st:
-                    oc.on_g_alike(o, XV_IF, CW, agc=2)
+                    cw.update(l=_l_on(L, S, t0, time.time(), settle=0.5), text=oc.cw_settled(L),
+                              w=max(_watts(S, t0, t1), default=None))
+                with o.step(f"{s}: TCI CW from 144.174 (CW), {l} on 28.174 CW decodes it") as st, \
+                        oc.cfg_kept(S, oc.CW_DEC_SPEED):
+                    # the bench's CW over: 20 WPM, slow AGC from the X6100 (its base's key-up leak, cw_agc); its own
+                    # 28 WPM and fast AGC read 'T E <?>T' from the X6100 (12-05)
+                    oc.on_g_alike(o, XV_IF, CW, agc=oc.cw_agc(s))
                     bench.ensure(S, {"freq": XV_DIAL, "mode": CW})
                     oc.offset_over(o, s, l, XV_DIAL, CW, "txp-xvtr-held cw", cw_body, rf_hz=XV_IF)
                     for r in (S, L):
@@ -2465,14 +2507,9 @@ def t_xvtr_held(o, s, l):
                     bench.ensure(S, {"tpwr": TUNE_T})
                     S.send("set pwr 10")
                     time.sleep(0.8)
-                    hold, t0 = o.hold(), time.time()
-                    while time.time() - t0 < 3.5 and not watch.why:
-                        S.send(f"tune 1 {hold}")
-                        time.sleep(0.8)
-                    S.send("tune 0")
-                    tu["l"] = _l_level(L, t0 + 1.0, time.time())
+                    t0, tu["on"] = _tune_for(o, S, 4.5, watch)
+                    tu["l"] = _l_on(L, S, t0)
                     tu["w"] = _med(_watts(S, t0 + 1.0, time.time()))
-                    tu["on"] = 1 in _seen(S, "tune", t0)
                 with o.step(f"{s}: TUNE from 144.174 at its 0.1 W, PWR 1 W asked") as st:
                     oc.on_g_alike(o, XV_IF, USB)
                     bench.ensure(S, {"freq": XV_DIAL, "mode": USB})
@@ -2513,20 +2550,28 @@ def t_xvtr_held(o, s, l):
                         t0 = time.time()
                         S.wait("its end", lambda: not S.tx or watch.why, 18)
                         S.send("ft8 stop")
-                        ft["l"] = _l_level(L, t0 + 1.0, time.time() - 0.5)
+                        ft["l"] = _l_on(L, S, t0, time.time())
                         ft["w"] = _med(_watts(S, t0 + 1.0, time.time() - 0.5))
                     res["ft8"] = ft
                     st.confirm(str(ft))
         bad = []
-        if res["ref"] is None:
-            bad.append(f"no S-meter from {l} in the reference over")
+        if res["ref"] is None or res["ref_tune"] is None:
+            bad.append(f"no S-meter from {l} in a reference over ({res['ref']}, TUNE {res['ref_tune']})")
         else:
-            for name, v in (("tone", res["tone"].get("l_tone")), ("QSY", res["tone"].get("l_qsy")),
-                            ("CW", res["cw"].get("l")), ("TUNE", res["tune"].get("l")), ("FT8", res["ft8"].get("l"))):
+            ref_cw = max(res["ref"], res["ref_tune"])
+            for name, v, r0, what in (("tone", res["tone"].get("l_tone"), res["ref"], "tone"),
+                                      ("QSY", res["tone"].get("l_qsy"), res["ref"], "tone"),
+                                      ("CW", res["cw"].get("l"), ref_cw, "louder"),
+                                      ("TUNE", res["tune"].get("l"), res["ref_tune"], "TUNE"),
+                                      ("FT8", res["ft8"].get("l"), res["ref"], "tone")):
                 if v is None:
                     bad.append(f"{name}: no S-meter from {l}")
-                elif v > res["ref"] + XV_OVER_DB:
-                    bad.append(f"{name}: {l} heard {v} dB, over the 0.1 W reference's {res['ref']}")
+                elif v > r0 + XV_OVER_DB:
+                    bad.append(f"{name}: {l} heard {v} dB, over the 0.1 W {what} reference's {r0}")
+            v = res["tune"].get("l")
+            if v is not None and v < res["ref_tune"] - XV_UNDER_DB:
+                bad.append(f"TUNE: {l} heard {v} dB, {round(res['ref_tune'] - v, 1)} dB under the same 0.1 W TUNE "
+                           f"on the IF ({res['ref_tune']})")
         for name, g in (("tone", res["tone"]), ("ft8", res["ft8"])):
             if g.get("pwr_read") is None or g["pwr_read"] > 0.15:
                 bad.append(f"{name}: PWR 1 W asked reads {g.get('pwr_read')} W through the transverter")
@@ -2539,7 +2584,7 @@ def t_xvtr_held(o, s, l):
         return True, (f"{s} through the transverter at its 0.1 W limit, PWR 1 W asked: {l}'s S-meter tone "
                       f"{res['tone']['l_tone']}, after a QSY {res['tone']['l_qsy']}, CW {res['cw']['l']} "
                       f"({res['cw']['text']!r}), TUNE {res['tune']['l']}, FT8 {res['ft8']['l']} dB against the "
-                      f"reference's {res['ref']}"), res
+                      f"references' tone {res['ref']}, TUNE {res['ref_tune']} on the IF"), res
     except Refused as e:
         return False, str(e), res
     finally:
