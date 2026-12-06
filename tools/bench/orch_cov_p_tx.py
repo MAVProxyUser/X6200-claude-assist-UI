@@ -4277,7 +4277,11 @@ def _settings_row(o, r, tab, row_rx, label):
                     if same >= 2:
                         break
                     oa.turn(r, "mfk", way, sy.SET, rest=0.35)
-            raise Refused(f"{r.name}: no row like {row_rx!r} on {tab} (focus read {seen[-8:]})")
+            if any(seen):
+                raise Refused(f"{r.name}: no row like {row_rx!r} on {tab} (focus read {seen[-8:]})")
+            # the focus read nothing at every turn (12-05: the X6100 just after a GUI restart): its picture, as for a
+            # GUI with no focus?
+            o.st.ev(f"{r.name}: focus? read nothing on {tab}: the rows read by their picture", "info")
         text, p = sy._walk(o, r, row_rx, label=label)
         return text
     finally:
