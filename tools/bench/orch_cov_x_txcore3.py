@@ -520,13 +520,28 @@ CWK_HEAD = (0, 122, 800, 152)       # the window's head line 'CW KEYBOARD - 28 W
                                     # from 60 to 130 took the title strip and cut the line off (12-05)
 
 
+SPK_VOL_MAX = {"x6100": 55, "x6200": 100}    # board.h BOARD_VOL_MAX: the X6100's speaker volume stops at 55 (12-05:
+                                            # comp-ratio's 60 'not taken', it read 55)
+
+
 def _cwk_head(o, r, label):
-    """The CW Keyboard's head as read off the screen (its text)"""
-    return " ".join(oa.ocr(oa.shot(o, r, label), box=CWK_HEAD, psm=6, scale=3).split())[:80]
+    """The CW Keyboard's head: its text as drawn (the remote's cfg? cwk_head, from 12-05: OCR read the pixel font's 3
+    and 8 as 5 and 6, '31 WPM' as 51 and 351), else as read off the screen; the screen photographed either way"""
+    p = oa.shot(o, r, label)
+    try:
+        drawn = oa.cfg(r, "cwk_head")
+    except Refused:
+        drawn = None
+    if drawn not in (None, ""):
+        return str(drawn)
+    return " ".join(oa.ocr(p, box=CWK_HEAD, psm=6, scale=3).split())[:80]
 
 
 def _head_shows(head, wpm):
-    """The head reads wpm WPM, its digits matched loosely (the pixel font's slashed zero reads 8, 9, 4 ...)"""
+    """The head reads wpm WPM: exactly as drawn (cfg? cwk_head), else its OCR'd digits matched loosely (the pixel
+    font's slashed zero reads 8, 9, 4 ...)"""
+    if re.fullmatch(r"CW KEYBOARD - \d+ WPM", head):
+        return head == f"CW KEYBOARD - {wpm} WPM"
     return _pt()._ocr_like(head, f"{wpm}WPM")
 
 
@@ -956,7 +971,7 @@ def t_comp_ratio(o):
 
             def body(watch, comp=comp, got=got):
                 bench.ensure(M, {"comp": comp})
-                bench.ensure(Sp, {"vol": 60})
+                bench.ensure(Sp, {"vol": min(60, SPK_VOL_MAX.get(Sp.name, 60))})
                 hold, on_at, t_play, t0 = o.hold(), None, None, time.time()
                 while not watch.why and time.time() - t0 < play_s + 6:
                     M.send(f"key PTT 1 {hold}")

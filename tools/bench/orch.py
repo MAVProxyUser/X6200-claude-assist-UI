@@ -4446,7 +4446,7 @@ def comp_mic_test(o, mic, speaker, f=14200000, vol=VP_VOL):
         def body(watch):
             with o.step(f"{mic}'s Comp {comp}:1, {speaker}'s volume {vol}") as s:
                 bench.ensure(M, {"comp": comp})
-                bench.ensure(Sp, {"vol": vol})
+                bench.ensure(Sp, {"vol": min(vol, 55 if Sp.name == "x6100" else 100)})  # board.h BOARD_VOL_MAX
                 s.confirm(f"comp {M.state.get('comp')}")
             bench.ssh(M.host, "rm -f /tmp/bench_mic.raw; (parecord --server=/var/run/pulse/native -d "
                               "alsa_input.platform-sound.stereo-fallback --raw --format=s16le --channels=1 "

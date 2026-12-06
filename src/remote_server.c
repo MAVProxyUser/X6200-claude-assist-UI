@@ -1995,6 +1995,10 @@ static bool cfg_value(const char *name, char *out, size_t n) {
         dialog_cw_trainer_hint(out, n);
         return true;
     }
+    if (!strcmp(name, "cwk_head")) {            /* read only: the CW Keyboard's head as drawn ("" closed) */
+        dialog_cw_kbd_head(out, n);
+        return true;
+    }
     if (!strcmp(name, "cwt_heard")) {           /* read only: what the trainer heard of the answer ('*': not a character) */
         snprintf(out, n, "%s", dialog_cw_trainer_heard());
         return true;

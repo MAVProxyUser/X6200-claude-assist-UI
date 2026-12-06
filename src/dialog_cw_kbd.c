@@ -26,6 +26,7 @@
 #include "theme.h"
 
 #include <ctype.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -125,6 +126,11 @@ static lv_obj_t   *head, *head_right, *log_lbl, *input, *state_lbl, *hint;
 static lv_timer_t *timer;
 static bool        on_screen_kbd;
 
+/* The head's text as drawn ("" closed), for the remote's cfg? cwk_head (the bench's): OCR read the pixel font's 3
+ * and 8 as 5 and 6 (txcore3-cwkbd-open, 12-05). Written on the LVGL thread, read on the remote's */
+static pthread_mutex_t head_mux = PTHREAD_MUTEX_INITIALIZER;
+static char            head_txt[40];
+
 static char history[HISTORY_MAX + 1]; /* sent */
 static char sending[512];             /* being keyed */
 static char queue[512];               /* waiting */
@@ -198,7 +204,12 @@ static void update_view(void) {
                  lv_obj_get_style_text_letter_space(log_lbl, 0), w);
     lv_label_set_text(log_lbl, buf);
 
-    lv_label_set_text_fmt(head, "CW KEYBOARD - #%06x %i WPM#", theme_hex(TC_text), (int)param_i_get(cfg_key_speed));
+    int wpm = (int)param_i_get(cfg_key_speed);
+
+    lv_label_set_text_fmt(head, "CW KEYBOARD - #%06x %i WPM#", theme_hex(TC_text), wpm);
+    pthread_mutex_lock(&head_mux);
+    snprintf(head_txt, sizeof(head_txt), "CW KEYBOARD - %i WPM", wpm);
+    pthread_mutex_unlock(&head_mux);
     lv_label_set_text(head_right, keyboard_ready() ? "keyboard ready" : "no keyboard: MFK press");
 
     if (!cw_mode()) {
@@ -617,7 +628,16 @@ static void construct_cb(lv_obj_t *parent) {
     timer_cb(NULL);
 }
 
+void dialog_cw_kbd_head(char *out, size_t n) {
+    pthread_mutex_lock(&head_mux);
+    snprintf(out, n, "%s", head_txt);
+    pthread_mutex_unlock(&head_mux);
+}
+
 static void destruct_cb(void) {
+    pthread_mutex_lock(&head_mux);
+    head_txt[0] = 0;
+    pthread_mutex_unlock(&head_mux);
     cw_encoder_stop();
     if (on_screen_kbd) {
         textarea_window_close();
