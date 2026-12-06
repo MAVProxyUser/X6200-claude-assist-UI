@@ -1677,10 +1677,10 @@ def _l_settings(o, l, L, compact, info):
     cfg? and params.db; Settings closed"""
     ws = _ws()
     now = _display_row(o, L, TEXT_SIZES)
-    _dd_pick(L, now, compact)
+    _dd_pick(L, now, compact, options=TEXT_SIZES)
     got_c = str(oa.cfg(L, "digi_text_compact"))
     now = _display_row(o, L, INFOS)
-    _dd_pick(L, now, info)
+    _dd_pick(L, now, info, options=INFOS)       # a line at a time: a turn of -2 from Country left it there (12-05)
     got_i = str(oa.cfg(L, "ft8_info"))
     ws._settings_close(L)
     rows = {"digi_text_compact": _settled_param(L, "digi_text_compact"), "ft8_info": _row(L, "ft8_info")}
