@@ -86,6 +86,32 @@ OWN_CONTENT = {103: "its own GPS (the Bluetooth GPS serves one radio)", 105: "it
                "page E": "its own decodes", "page F": "its own system (battery, versions)",
                "page G": "its own walkie channel (G tunes each radio to its own)", "page H": "its own aircraft"}
 
+# where those screens show their own: masked, so their frames, titles, headings and keys are judged as any screen's
+# (a share over STILL_OK left is still only to look at). Measured on 12-04's and 12-05's pairs (all 23 then to look at
+# fell under 1 %; the 12-04 04:01 Settings pair with icon menus on one radio still over 4 %, as it should be).
+# LEGEND_BOX: the Sentry's key line over the buttons, each model's own keys (the X6100's MFK, the X6200's rings)
+LEGEND_BOX = (0, 400, 800, 426)
+# AIRSPACE (page H, app 130): the radar, the aircraft, the target, the rates, the receivers' line
+AIR_OWN = ((8, 50, 358, 400), (366, 75, 795, 380), (60, 30, 540, 48), LEGEND_BOX)
+OWN_BOXES = {
+    "page C": ((8, 75, 792, 355), (8, 358, 792, 398), LEGEND_BOX),       # its log and the line on the chosen row
+    "page D": ((630, 75, 795, 335), (8, 362, 792, 380), LEGEND_BOX),     # NOW and RX columns, the RX/TX line
+    "page E": (LEGEND_BOX,),
+    "page F": ((8, 75, 305, 312), (315, 75, 792, 208), (315, 238, 792, 312), LEGEND_BOX),  # its list's place, figures
+    "page G": ((0, 50, 52, 478), (55, 55, 182, 476), (184, 55, 356, 472), (358, 55, 532, 476), (624, 55, 795, 400)),
+    "page H": AIR_OWN, 130: AIR_OWN,
+    101: ((11, 125, 790, 418), (690, 66, 790, 92)),         # the waterfall, the TX marks and decodes, the TX offset
+    105: ((10, 386, 790, 422),),                            # the recordings' line
+    111: ((11, 150, 790, 225),),                            # the waterfall and the status line
+    113: ((10, 120, 795, 420),),                            # the spots
+    119: ((15, 175, 792, 378), (680, 122, 792, 156)),       # the bands' bars, counts and frame, the RBN state
+    121: ((11, 128, 790, 162), (640, 455, 798, 478)),       # the waterfall, the decode's quality on F5
+    122: ((11, 124, 795, 168),), 123: ((11, 124, 795, 167),),
+    134: (LEGEND_BOX,),
+    201: ((185, 125, 560, 155), (18, 240, 785, 390)),       # the list's place in the directory
+    "Wireless": ((405, 160, 595, 342),),                    # its own Tailscale login (QR)
+    "TX Cal": ((160, 120, 792, 422),), "Info": ((160, 120, 792, 422),)}   # each model's own rows
+
 # pages A and B show each radio's own receiver: the boxes' lines under their titles (its name, span, signals), the
 # spectrum and 3D panes, the legend that scrolls under them and the LISTEN key's receiver; masked, so their frame,
 # titles and keys are what is compared (all of it judged showed 14-17 % differing, every bit of it reception, 12-04)
@@ -95,8 +121,8 @@ PAGE_OWN = {"page A": RX_OWN, "page B": RX_OWN}
 # them; the buttons put on GEN's VOL 1:2 on both first (each kept the page it was left on: MFK 1:4 against 2:4, 12-04)
 CLASSIC_OWN = ((365, 0, 628, 64), (0, 145, 800, 426))
 # an app's window under the classic top bar: its S-meter (each radio's own signal: PSK31's needle and level 4-5 % of
-# the still parts with nothing else apart, 12-04)
-APP_OWN = ((365, 0, 628, 64),)
+# the still parts with nothing else apart, 12-04) and the DX lamp (its own cluster's spot)
+APP_OWN = ((365, 0, 628, 64), (300, 30, 362, 64))
 
 # files an app keeps its own place in, the X6100's made like the X6200's for the picture and put back after: Field
 # Ops opens on the tile and programme each radio last chose (XOTA and LOG: 72.8 % differing, 12-04)
@@ -809,7 +835,8 @@ def t_every_screen(o):
     start a guide by opening; RADE with a TCI client on each, as it wants) opened on both at once and seen within
     25 s (its window's name; the Modes menu: the Sentry gone), each pair against the Sentry's gold on black (cyan,
     blue, purple under 1 %), its still parts alike (the status row with the model, battery and clock masked; a pair
-    over 12 % fails, over 3 % to look at; the radios' own lists only to look at; pages A and B with each radio's own
+    over 12 % fails, over 3 % to look at; where a screen shows each radio's own, its lists, readings, aircraft and
+    each model's key line are masked, OWN_BOXES, the rest only to look at over 3 %; pages A and B with each radio's own
     receiver masked, RX_OWN; Field Ops with the X6100's start tile made like the X6200's, APP_STATE, and put back),
     its words' text heights alike (the same font and size: a median within 1 px, 80 % of them within 2 px or no more
     than two off, HEIGHT_MISREAD); the classic screen's spectrum and waterfall in the Sentry's warm gradient; then on each
@@ -854,8 +881,8 @@ def t_every_screen(o):
                         if off:
                             raise Refused(f"page {p}: not on it within 25 s: {off}")
                     time.sleep(1.5)
-                    b, lk, info = _judge_pair(o, f"page {p}", own=PAGE_OWN.get(f"page {p}", ()),
-                                              own_why=OWN_CONTENT.get(f"page {p}"))
+                    b, lk, info = _judge_pair(o, f"page {p}", own=PAGE_OWN.get(f"page {p}", ()) +
+                                              OWN_BOXES.get(f"page {p}", ()), own_why=OWN_CONTENT.get(f"page {p}"))
                     res["screens"][f"page {p}"] = info
                     look += lk
                     if b:
@@ -898,7 +925,8 @@ def t_every_screen(o):
                             raise Refused(f"{label}: did not open on {shut} within 25 s (the window reads "
                                           f"{[oa.win(o.r[n]) for n in shut]})")
                         time.sleep(1.5)
-                        b, lk, info = _judge_pair(o, label, own=APP_OWN, own_why=OWN_CONTENT.get(i))
+                        b, lk, info = _judge_pair(o, label, own=APP_OWN + OWN_BOXES.get(i, ()),
+                                                  own_why=OWN_CONTENT.get(i))
                         res["screens"][label] = info
                         look += lk
                         if b:
@@ -994,7 +1022,8 @@ TABS = ("General", "Display", "Audio", "Wireless", "Bluetooth", "Keys", "Cluster
 def t_settings_tabs(o):
     """Settings (open 104) on both, every tab in turn (its F key by its name, the tab pages stepped): its page at the
     top and at its end (the MFK 100 detents on), each photographed on both together: gold on black, the still parts
-    alike (a tab of each radio's own: Wireless, Bluetooth, TX Cal, Info only to look at), the same text size.
+    alike (the S-meter and DX lamp masked; a tab of each radio's own, Wireless, Bluetooth, TX Cal, Info, with its own
+    parts masked, OWN_BOXES, the rest only to look at over 3 %), the same text size.
     Wireless scans for networks as it opens (the bench's own link may stall a moment: planned). Settings closed, back
     on A"""
     ws = _ws()
@@ -1016,13 +1045,15 @@ def t_settings_tabs(o):
                 with o.step(f"Settings > {tab} on both: its top and its end photographed together") as s:
                     H.in_parallel(o, lambda n, r, tab=tab: ws._settings(o, r, tab), wait=40)
                     time.sleep(1.5)
-                    b, lk, info_top = _judge_pair(o, f"settings {tab} top", own_why=OWN_CONTENT.get(tab))
+                    b, lk, info_top = _judge_pair(o, f"settings {tab} top", own=APP_OWN + OWN_BOXES.get(tab, ()),
+                                                  own_why=OWN_CONTENT.get(tab))
 
                     def down(n, r):
                         oa.turn(r, "mfk", 50, ws.SET, rest=0.8)
                         oa.turn(r, "mfk", 50, ws.SET, rest=1.2)
                     H.in_parallel(o, down, wait=30)
-                    b2, lk2, info_end = _judge_pair(o, f"settings {tab} end", own_why=OWN_CONTENT.get(tab))
+                    b2, lk2, info_end = _judge_pair(o, f"settings {tab} end", own=APP_OWN + OWN_BOXES.get(tab, ()),
+                                                    own_why=OWN_CONTENT.get(tab))
                     res[tab] = {"top": info_top, "end": info_end}
                     look += lk + lk2
                     if b + b2:
