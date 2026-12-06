@@ -783,6 +783,36 @@ def _trainer_rx_close(o, r):
         o.changing -= 1
 
 
+def _lit(o, n, f, pitch, fn, label):
+    """fn() read on n while the other radio sends a 0.1 W carrier at f + pitch (a TCI tone of pitch Hz over its USB
+    dial f) on the cable, over orch_cable.offset_over: the signal the trainer's receiver tests need where no WWV
+    carrier reads over the floor (the cable). n may hold CW meanwhile (its trainer): the mode apart declared"""
+    l = _other(n)
+    L = o.r[l]
+    got = {}
+
+    def body(watch):
+        th = threading.Thread(target=lambda: bench.tci_send(L, [[pitch, 6.5]], watch=watch, max_s=10), daemon=True)
+        th.start()
+        try:
+            L.wait("on the air", lambda: L.tx or watch.why, 4)
+            time.sleep(1.0)
+            got["v"] = fn()
+        finally:
+            th.join(15)
+    with bench.apart({"mode": bench.STEPPED}, f"txcore3-cwtrainer-rx: {n}'s trainer holds CW, {l}'s carrier "
+                                              f"goes out in USB"):
+        try:
+            oc.offset_over(o, l, n, f, USB, label, body)
+        finally:
+            o.changing += 1                 # l in n's mode again (the trainer's CW) before the declaration ends
+            try:
+                bench.ensure(L, {"freq": int(o.r[n].state.get("freq", f)), "mode": int(o.r[n].state.get("mode", USB))})
+            finally:
+                o.changing -= 1
+    return got.get("v")
+
+
 def t_cwtrainer_rx(o, n):
     """The CW Trainer's receiver on n (#110), receive only first: both on a WWV carrier a CW pitch below it (the
     strongest of five, read on n's S-meter), RF gain 80 and PRE on both: n's 'm' read; the trainer opened: the meter
@@ -814,36 +844,80 @@ def t_cwtrainer_rx(o, n):
             if before is None:
                 raise Refused(f"{n}: no S-meter readings")
             st.confirm(f"{carrier / 1e6:g} MHz: {before:.1f} dBm")
-        floor_case = before < -115
-        with o.step(f"{n}: the trainer open: the meter at the floor, RF gain 80 kept") as st:
+        # On the cable no WWV carrier reads over the meter's floor (-121.0 dBm on both radios at every one, 12-06): the
+        # other radio's 0.1 W carrier at 14.040 + the pitch is the signal then, n's own spectrum at it the measure
+        # (its S-meter beside it): the spectrum reads the same in USB and in the trainer's CW, the RF gain (the X6100's
+        # base attenuator) before it, where the X6100's meter rises as its RF gain drops (orc-test gotchas)
+        lit = before < -115
+        fc = f + pitch
+        if lit:
+            f = F_CW
+            fc = f + pitch
+            o.both({"freq": f, "mode": USB})
+            o.both({"rfg": 80, "pre": 1, "att": 0})
+
+        def measure(label):
+            """n's (meter dBm, spectrum dB at the carrier): the meter alone with WWV"""
+            if not lit:
+                return _meter(r), None
+
+            def fn():
+                t0 = time.time() + 0.3
+                m = _meter(r, 2.0, 0.3)
+                sv, _ = bench.spectrum_level(r, fc, t0, time.time(), half=300)
+                return m, None if sv is None else round(sv, 1)
+            v = _lit(o, n, f, pitch, fn, f"cwtrainer-rx {n} {label}")
+            if v is None:
+                raise Refused(f"{n}: {label}: nothing read under {_other(n)}'s carrier")
+            return v
+
+        def level(v):
+            """what is judged of a measure(): the spectrum's level under the carrier, else the meter's"""
+            return v[1] if lit and v[1] is not None else v[0]
+
+        what = "its spectrum at the carrier" if lit else "the meter"
+        if lit:
+            with o.step(f"no WWV over the floor: {_other(n)}'s 0.1 W carrier at {fc / 1e6:.4f} MHz, {n} on "
+                        f"{f / 1e6:.4f} USB: its spectrum there") as st:
+                b = measure("before")
+                res["lit_before"] = b
+                before = level(b)
+                if before is None:
+                    raise Refused(f"{n}: no level at {fc / 1e6:.4f} MHz under the carrier ({b})")
+                st.confirm(str(b))
+        with o.step(f"{n}: the trainer open: {what} down 6 dB, RF gain 80 kept") as st:
             _trainer_rx_open(o, r)
-            during = _meter(r)
+            dv = measure("trainer open")
+            during = level(dv)
             rfg_in = (_st(r, "rfg"), str(oa.cfg(r, "rfgain")))
-            res.update(during=during, rfg_in=rfg_in, mode_in=_st(r, "mode"))
+            res.update(during=dv, rfg_in=rfg_in, mode_in=_st(r, "mode"))
             if rfg_in != (80, "80"):
                 raise Refused(f"{n}: the RF gain setting with the trainer open {rfg_in} (80 kept wanted)")
-            if not floor_case and (during is None or before - during < 6):
-                raise Refused(f"{n}: the meter {before:.1f} -> {during} dBm with the trainer open (6 dB down wanted)")
-            st.confirm(f"{before:.1f} -> {during} dBm, RF gain {rfg_in}")
-        with o.step(f"{n}: RF gain 70 turned with it open: applies (the meter back up)") as st:
+            if during is None or before - during < 6:
+                raise Refused(f"{n}: {what} {before:.1f} -> {during} with the trainer open (6 dB down wanted; "
+                              f"meter, spectrum {dv})")
+            st.confirm(f"{before:.1f} -> {during} ({dv}), RF gain {rfg_in}")
+        with o.step(f"{n}: RF gain 70 turned with it open: applies ({what} back up)") as st:
             o.both({"rfg": 70})
-            turned = _meter(r)
-            res["turned"] = turned
-            if not floor_case and (turned is None or during is None or turned - during < 6):
-                raise Refused(f"{n}: RF gain 70 with the trainer open: the meter {during} -> {turned} dBm (up 6 dB "
-                              f"wanted: what the user sets is what they get)")
+            tv = measure("RF gain 70")
+            turned = level(tv)
+            res["turned"] = tv
+            if turned is None or during is None or turned - during < 6:
+                raise Refused(f"{n}: RF gain 70 with the trainer open: {what} {during} -> {turned} (up 6 dB wanted: "
+                              f"what the user sets is what they get; meter, spectrum {tv})")
             o.both({"rfg": 80})
-            st.confirm(f"{during} -> {turned} dBm")
-        with o.step(f"{n}: closed: the meter back, RF gain 80, the mode back") as st:
+            st.confirm(f"{during} -> {turned} ({tv})")
+        with o.step(f"{n}: closed: {what} back, RF gain 80, the mode back") as st:
             _trainer_rx_close(o, r)
             res["mode_out"] = _st(r, "mode")
             o.both({"freq": f, "mode": USB})
-            after = _meter(r)
-            res.update(after=after, rfg_out=_st(r, "rfg"))
+            av = measure("closed")
+            after = level(av)
+            res.update(after=av, rfg_out=_st(r, "rfg"))
             if after is None or abs(after - before) > 4 or res["rfg_out"] != 80 or res["mode_out"] != USB:
-                raise Refused(f"{n}: closed: the meter {after} dBm ({before:.1f} before), RF gain {res['rfg_out']}, "
+                raise Refused(f"{n}: closed: {what} {after} ({before:.1f} before; {av}), RF gain {res['rfg_out']}, "
                               f"mode {res['mode_out']} ({USB} before it opened)")
-            st.confirm(f"{after:.1f} dBm")
+            st.confirm(f"{after:.1f} ({av})")
         with o.step(f"{n}: opened again, the GUI restarted with it open (a power-off): the setting sent at the "
                     f"start") as st:
             train0 = int(oa.cfg(r, "key_train"))
@@ -865,12 +939,13 @@ def t_cwtrainer_rx(o, n):
                               f"({USB} before)")
             o.both({"freq": f, "mode": USB})
             o.both({"rfg": 80, "pre": 1, "att": 0})
-            back = _meter(r)
-            res.update(open_again=low, after_restart=back, rfg_restart=str(oa.cfg(r, "rfgain")))
+            bv = measure("after the restart")
+            back = level(bv)
+            res.update(open_again=low, after_restart=bv, rfg_restart=str(oa.cfg(r, "rfgain")))
             if res["rfg_restart"] != "80" or back is None or abs(back - before) > 4:
-                raise Refused(f"{n}: after the restart RF gain {res['rfg_restart']}, the meter {back} dBm ({before:.1f} "
-                              f"before)")
-            st.confirm(f"{low} -> {back:.1f} dBm")
+                raise Refused(f"{n}: after the restart RF gain {res['rfg_restart']}, {what} {back} ({before:.1f} "
+                              f"before; {bv})")
+            st.confirm(f"{low} -> {back:.1f} ({bv})")
         with o.step(f"{n}: train mode on 14.040 CW: TCI CW in KEY Manual, Auto-L, Auto-R: 0 W, nothing heard") as st:
             o.both({"rfg": keep["rfg"] if keep["rfg"] is not None else 100, "pre": keep["pre"] or 0,
                     "att": keep["att"] or 0})
@@ -896,11 +971,10 @@ def t_cwtrainer_rx(o, n):
                             raise Refused(f"{n}: KEY mode {km}: {_other(n)} heard it {zero[km]['rise']} dB up")
             res["train"] = zero
             st.confirm(str(zero))
-        says = f"{n}'s trainer: the meter {before:.1f} -> {res['during']} dBm open, RF gain 80 kept, 70 applied " \
-               f"({res['turned']}), back {res['after']:.1f} closed and {res['after_restart']:.1f} after a restart; 0 W " \
-               f"in every key mode {res['train']}"
-        if floor_case:
-            return None, says + f" (the strongest carrier read {before:.1f} dBm, at the floor: no drop to see; look)", res
+        says = (f"{n}'s trainer: {what} {before:.1f} -> {during} open, RF gain 80 kept, 70 applied ({turned}), back "
+                f"{after} closed and {back} after a restart" + (f" (under {_other(n)}'s 0.1 W carrier at "
+                f"{fc / 1e6:.4f} MHz: no WWV over the meter's floor)" if lit else "") +
+                f"; 0 W in every key mode {res['train']}")
         return True, says, res
     except Refused as e:
         return False, str(e), res
@@ -4119,8 +4193,9 @@ PAIRS = [
 
 # (name, fn(o, n), est s, role ({n} the radio, {o} the other), what): one test per radio
 EACH = [
-    ("txcore3-cwtrainer-rx", t_cwtrainer_rx, 300, "{n} keyed at 0 W (train), {o} RX", "the CW Trainer's receiver: the "
-     "meter down with RF gain 80 kept, 70 applied, back closed and after a restart; 0 W in every key mode"),
+    ("txcore3-cwtrainer-rx", t_cwtrainer_rx, 420, "{n} keyed at 0 W (train), {o} RX (its 0.1 W carrier on the cable "
+     "when no WWV reads)", "the CW Trainer's receiver: the meter (or the spectrum under the other radio's carrier) down "
+     "with RF gain 80 kept, 70 applied, back closed and after a restart; 0 W in every key mode"),
     ("txcore3-swr-protect", t_swr_protect, 400, "{n} TX 0.1 W into the owner's mismatched load, {o} RX", "SWR protection "
      "2.0, Off, 1.5, 5.0 into a mismatched load, nothing locked, TUNE stands aside; tools/tune"),
     ("txcore3-base-hold", t_base_hold, 600, "{n} keyed by the owner at 0 W on 27.185 (the hold), then TX 0.1 W on "
