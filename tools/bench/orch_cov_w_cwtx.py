@@ -3024,10 +3024,15 @@ def t_rade_over(o, s, l):
                     if abs(S.pwr() - H.W) > 0.05:
                         raise Refused(f"{s}'s PWR read {S.pwr()} W after RADE's send ({H.W} before)")
                     if not res["send"]["sync"] or not res["send"]["last_over"]:
+                        try:        # the listener's over ends (freedv_rx.c): no End-of-Over, or one unread
+                            res["send"]["rx_log"] = str(oa.ssh(L, "grep 'rade: ' /tmp/x6100_log.txt | tail -4")
+                                                        ).splitlines()
+                        except (Refused, OSError):
+                            pass
                         raise Refused(f"{l}'s RADE: SYNC {res['send']['sync']} (mid-over SNR {res['send']['snr_db']} "
                                       f"dB, input {res['send']['level_pct']} %, too loud {res['send']['too_loud']}), "
                                       f"'last over: {call}' {res['send']['last_over']} "
-                                      f"({' '.join(after.split())[:120]!r})")
+                                      f"({' '.join(after.split())[:120]!r}; its log {res['send'].get('rx_log')})")
                     st.confirm(str(res["send"]))
                 with o.step(f"{s}: Send again, Stop 1 s in: 'RADE: not sent'") as st:
                     time.sleep(2.0)

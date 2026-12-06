@@ -26,6 +26,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -238,7 +239,27 @@ static void *decode_thread(void *arg)
             if (eoo)
                 memcpy(rx.st.callsign, call, sizeof(rx.st.callsign));
         }
+        float snr = rx.st.snr_db;
         pthread_mutex_unlock(&rx.lock);
+
+        /* An over's ends in the log (12-06: a listener in SYNC at 14.6 dB showed no 'last over' after it, and nothing
+         * told whether its End-of-Over never came or came with a callsign that did not read) */
+        static bool     was_sync;
+        static uint32_t sync_rounds;
+        static float    snr_last;
+        if (sync) {
+            sync_rounds++;
+            snr_last = snr;
+        }
+        if (has_eoo)
+            fprintf(stderr, "rade: end of over after %.1f s in sync, its callsign %s%s%s\n", sync_rounds * 0.12,
+                    eoo && call[0] ? "'" : "", eoo && call[0] ? call : "not readable", eoo && call[0] ? "'" : "");
+        if (was_sync && !sync) {
+            fprintf(stderr, "rade: sync lost after %.1f s (SNR %.1f dB)%s\n", sync_rounds * 0.12, snr_last,
+                    has_eoo ? ", at its End-of-Over" : "");
+            sync_rounds = 0;
+        }
+        was_sync = sync;
 
         if (n_out > 0) {
             int frames = n_out / RADE_NB_TOTAL_FEATURES;
