@@ -3122,7 +3122,13 @@ def gui_restart(o, n, why, between="true"):
         oc._reconnect(o, n, why)
         r.take_control()
         other = next(x for m, x in o.r.items() if m != n)
-        bench.ensure(r, {"freq": int(other.state.get("freq", 0)), "mode": int(other.state.get("mode", 0))})
+        try:
+            bench.ensure(r, {"freq": int(other.state.get("freq", 0)), "mode": int(other.state.get("mode", 0))})
+        except Refused as e:
+            # the GUI back where it was (/mnt/gui_state.conf): an app open again holds its dial and mode (the CW
+            # Trainer's CW, txcore3-cwtrainer-rx 12-05): the other radio follows it instead
+            o.st.ev(f"{n}: back in {win(r)!r}, which holds its dial ({e}): {other.name} follows it", "radio")
+            bench.ensure(other, {"freq": int(r.state.get("freq", 0)), "mode": int(r.state.get("mode", 0))})
     finally:
         o.changing -= 1
         o.planned.pop(n, None)

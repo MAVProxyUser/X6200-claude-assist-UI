@@ -825,6 +825,11 @@ def t_cwtrainer_rx(o, n):
             _trainer_rx_open(o, r)
             low = _meter(r, 1.5)
             oa.gui_restart(o, n, "cwtrainer: the RF gain given back after a power-off with the trainer open")
+            # the GUI comes back where it was (/mnt/gui_state.conf): the trainer open again, holding CW (12-05);
+            # closed here, as the operator would, before the dial is set
+            res["restart_win"] = oa.win(r)
+            if res["restart_win"] == "CW Trainer":
+                _trainer_rx_close(o, r)
             o.both({"freq": f, "mode": USB})
             o.both({"rfg": 80, "pre": 1, "att": 0})
             back = _meter(r)
