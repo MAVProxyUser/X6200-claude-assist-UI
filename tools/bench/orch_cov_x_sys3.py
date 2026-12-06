@@ -760,10 +760,12 @@ def t_text_log(o, s, l):
         with o.step(f"Contestia (the Mode stepped on both): {l}'s RX line in it") as st:
             contestia = True
             took = _olivia_mode_to(o, "Contestia")
-            ok, says, _ = H.olivia_text(o, s, l, f"sy3-text-log contestia {s}")
-            tl = ab.tl_new(L.host, tl0[l])
-            res["contestia"] = {"mode_presses": took, "says": says[:160],
-                                "rx": [x for x in tl if " RX " in x and "CONTESTIA" in x.upper()][-1:]}
+            ok, says, got = H.olivia_text(o, s, l, f"sy3-text-log contestia {s}")
+            # olivia_text takes its lines out of both text logs as it ends: its own read of the RX lines is the
+            # judge (a read of the log after it found none, 12-05)
+            res["contestia"] = {"mode_presses": took, "says": says[:160], "variant": (got or {}).get("variant"),
+                                "rx": [x for x in (got or {}).get("rx") or [] if " RX " in x and "CONTESTIA" in
+                                       x.upper()][-1:]}
             if not ok or not res["contestia"]["rx"]:
                 raise Refused(f"Contestia: {says}; {l}'s Contestia RX lines {res['contestia']['rx']}")
             _olivia_mode_to(o, "Olivia")
