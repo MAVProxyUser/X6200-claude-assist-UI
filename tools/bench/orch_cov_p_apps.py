@@ -1723,6 +1723,17 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
                       int(L.state.get("freq") or 0)))
 
     def body(watch):
+        # and again as the carrier is about to key: a lock that came after the check above holds A away from it (12-06
+        # 00:04: A locked on 14.057 8 s after its place was set, held it STAY 15 S's 15 s, took the carrier 20 s in
+        # and held it past the carrier's end, the step's 'held None')
+        for _ in range(3):
+            other = int(L.state.get("alock") or 0)
+            if not other or _a_near(other, f):
+                break
+            o.st.ev(f"{l}'s A locked on {other} as the carrier at {f / 1e6:.3f} keys (something in its view): let go",
+                    "radio")
+            sc.let_go()
+            time.sleep(2.0)
         th = threading.Thread(target=_a_chain, args=(S, tones, watch, spans), daemon=True)
         th.start()
         t0 = time.time()
