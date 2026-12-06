@@ -4165,8 +4165,9 @@ def _gui_since(r, n0, pattern, most=40):
 def t_split_ptt(o):
     """The X6200's PTT in split goes out on the TX frequency in the listen VFO's mode and the VFO comes back: A 14.100
     USB, B 14.150 USB, split on (the classic screen), the X6100 on 14.150 (declared): a TCI tone of 1000 Hz rises at
-    14.151; 'knob main 5' under it (the remote taking control first, as the radio's knob does: the client's over goes
-    on) moves the dial (A) but the tone stays at 14.151; after the over the X6200 listens on A again (vfo 0, split 1,
+    14.151; the radio's own knob turned 5 detents under it (written into its input device: it takes control from the
+    client, whose over goes on; the remote may not take it while the radio transmits) moves the dial (A) but the tone
+    stays at 14.151; after the over the X6200 listens on A again (vfo 0, split 1,
     A as the knob left it). (B moved under it is not tried: the TCI server sets no channel 1, vfo:0,1 is answered with
     A's frequency, 12-05.) The X6100 on 14.100: a TCI tone rises nothing at 14.101 (its level at 14.151 kept too). A
     in AM, B 14.150 USB: the remote's PTT puts AM's carrier on 14.150 (the listen VFO's mode). Split and B put back"""
@@ -4197,26 +4198,34 @@ def t_split_ptt(o):
                     f_before = int(S.state.get("freq", 0))
                     t_ctl = time.time()
                     # the TCI client holds control: the remote's knob was refused ('controlled by a TCI client',
-                    # 12-05). The radio's own knob takes it, and the client's over goes on (tci_server.c C01)
-                    S.take_control()
-                    t_knob = time.time()
-                    got["ctl_s"] = round(t_knob - t_ctl, 1)
-                    S.send("knob main 5")
+                    # 12-05), and so is the remote's claim while the radio transmits ('busy: the radio is
+                    # transmitting', ctl_claim, 12-06). The radio's own knob takes it under the over and the
+                    # client's over goes on (tci_server.c C01): five detents written into its input device
+                    import orch_cov_w_screens as ws
+                    o.own_local += 1                # the knob's claim at the radio is the test's own: not rerun for it
                     try:
-                        S.wait("the dial moved", lambda: int(S.state.get("freq", 0)) != f_before, 3)
-                    except Refused:
-                        pass
-                    t1 = time.time() + 0.5      # the second after the dial moved, the tone judged there
-                    time.sleep(2.0)
-                    got["knob_freq"] = (f_before, int(S.state.get("freq", 0)))
-                    _joined(th, kg)
-                    # read once the over is through: the listener's spectrum frames come late, and the second up to
-                    # 'now' had none yet (12-05 00:02: 0.5 dB read there, where the same second read 84 dB after)
-                    got["b1_after_knob"] = _rise(q1, _lvl(L, fb + 1000, t1, t1 + 1.0, 200))
-                    if not any(a <= t1 and (b is None or b >= t1 + 1.0) for a, b in oc.tx_spans(S, t0 - 5.0)):
-                        raise Refused(f"{s}'s over ended before the second after the knob (control took "
-                                      f"{got['ctl_s']} s): not judged")
-                    S.take_control()
+                        ws._detents(S, 5)
+                        t_knob = time.time()
+                        got["ctl_s"] = round(t_knob - t_ctl, 1)
+                        try:
+                            S.wait("the dial moved", lambda: int(S.state.get("freq", 0)) != f_before, 3)
+                        except Refused:
+                            pass
+                        t1 = time.time() + 0.5      # the second after the dial moved, the tone judged there
+                        time.sleep(2.0)
+                        got["knob_freq"] = (f_before, int(S.state.get("freq", 0)))
+                        _joined(th, kg)
+                        # read once the over is through: the listener's spectrum frames come late, and the second up to
+                        # 'now' had none yet (12-05 00:02: 0.5 dB read there, where the same second read 84 dB after)
+                        got["b1_after_knob"] = _rise(q1, _lvl(L, fb + 1000, t1, t1 + 1.0, 200))
+                        if not any(a <= t1 and (b is None or b >= t1 + 1.0) for a, b in oc.tx_spans(S, t0 - 5.0)):
+                            raise Refused(f"{s}'s over ended before the second after the knob (control took "
+                                          f"{got['ctl_s']} s): not judged")
+                    finally:
+                        try:
+                            S.take_control(force=True)      # the bench's again, the over through
+                        finally:
+                            o.own_local -= 1
                     time.sleep(1.5)
                     got["after"] = (int(S.state.get("freq", 0)), int(S.state.get("vfo", -1)), int(S.state.get("split", -1)))
                     # the evidence when the tone leaves B (12-05: three runs, the GUI resent A's dial at the knob): B's
