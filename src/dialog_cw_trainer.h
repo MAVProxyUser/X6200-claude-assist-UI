@@ -19,6 +19,9 @@ const char *dialog_cw_trainer_state(void);
  * character): for tests (the remote's cfg? cwt_hint, cwt_heard), where reading the screen misread the pixel font */
 void        dialog_cw_trainer_hint(char *out, size_t n);
 const char *dialog_cw_trainer_heard(void);
+/* At the start, before the GUI goes back where it was: KEY Train and the mode the trainer found, given back if the GUI
+ * went down with it open (its Train and CW are kept in the settings) */
+void        dialog_cw_trainer_give_back(void);
 
 #ifdef __cplusplus
 }

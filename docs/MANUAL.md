@@ -7786,6 +7786,12 @@ checks your keying as extra letters (#110; on an X6200 the receiver's level
 fell to an eighth). The RF gain setting stays as it was, the base gets it back
 when the trainer closes, and a power-off with the trainer open starts with it
 too. Turning the RF gain while the trainer is open gives you what you set.
+The same goes for KEY Train and the mode: a radio switched off (or its GUI
+restarted) with the trainer open comes back with the trainer open, and closing
+it gives back the Train setting and the mode you had before you opened it. Up
+to now the trainer took its own Train and CW for yours after such a start, and
+KEY Train stayed on after it closed: the radio sounded the sidetone and sent
+nothing in CW until you turned Train off.
 
 The decoder that checks your keying listens for the side tone alone while the
 trainer is open: it stays on the key tone (KEY > Tone) instead of following

@@ -958,6 +958,8 @@ bool main_screen_restore(void) {
     int  place = gui_state_start_place();
     bool back  = false;
 
+    dialog_cw_trainer_give_back();  /* first: a trainer opened again below finds the operator's Train and mode */
+
     lv_timer_create(place_cb, 500, NULL);
     if (!place || walkie_on()) return false;
     home_paused = gui_state_get("paused", 0);

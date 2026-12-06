@@ -44,6 +44,7 @@
 #include "cw_trainer_score.h"
 #include "dialog.h"
 #include "events.h"
+#include "gui_state.h"
 #include "keyboard.h"
 #include "main_screen.h"
 #include "msg.h"
@@ -282,6 +283,29 @@ void dialog_cw_trainer_hint(char *out, size_t n) {
     pthread_mutex_lock(&hint_mux);
     snprintf(out, n, "%s", active ? hint_txt : "");
     pthread_mutex_unlock(&hint_mux);
+}
+
+/* KEY Train and the mode as the trainer found them, given back at a start after the GUI went down with it open (a
+ * power-off, a crash, an update): it sets Train on and CW in the settings, which keep them. Before, it came back open
+ * (gui_state), took the Train and CW it had set for the operator's own, and left them as it closed: KEY Train on for
+ * good, the radio sending nothing in CW (txcore3-cw-keyer after txcore3-cwtrainer-rx's restart, 12-05). Called before
+ * the GUI goes back where it was: a trainer opened again finds the operator's settings */
+static bool is_cw(void);
+
+void dialog_cw_trainer_give_back(void) {
+    int32_t train = gui_state_get("cwt.train", -1), mode = gui_state_get("cwt.mode", -1);
+
+    if (train >= 0) {
+        param_i_set(cfg_key_train, train);
+        gui_state_set("cwt.train", -1);
+    }
+    if (mode >= 0) {
+        if (is_cw()) cparam_i_set(cfg_cur_mode, mode);     /* not when the operator changed the mode since */
+        gui_state_set("cwt.mode", -1);
+    }
+    if (train >= 0 || mode >= 0)
+        fprintf(stderr, "cw trainer: the GUI went down with it open: KEY Train %d%s given back\n", (int)train,
+                mode >= 0 ? " and the mode" : "");
 }
 
 const char *dialog_cw_trainer_heard(void) {
@@ -1673,6 +1697,10 @@ static void construct_cb(lv_obj_t *parent) {
         prev_mode = (radio_mode_t)cparam_i_get(cfg_cur_mode);
         cparam_i_set(cfg_cur_mode, radio_mode_cw);
     }
+    /* What it found, kept in the GUI's state till it closes: given back at the next start if the GUI goes down with
+     * it open (dialog_cw_trainer_give_back) */
+    gui_state_set("cwt.train", prev_train);
+    gui_state_set("cwt.mode", mode_changed ? (int32_t)prev_mode : -1);
     main_screen_lock_mode(true);
     panel_hide();
     /* The receiver down while it is open: the band's noise neither under the side tone nor taken by the decoder for
@@ -1847,6 +1875,8 @@ static void destruct_cb(void) {
         param_i_set(cfg_key_train, prev_train);
         saved = false;
     }
+    gui_state_set("cwt.train", -1);
+    gui_state_set("cwt.mode", -1);
     lv_group_remove_obj(dialog.obj);
     main_screen_lock_mode(false);
     panel_update_visibility(false);

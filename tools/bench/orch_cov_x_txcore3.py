@@ -837,14 +837,23 @@ def t_cwtrainer_rx(o, n):
             st.confirm(f"{after:.1f} dBm")
         with o.step(f"{n}: opened again, the GUI restarted with it open (a power-off): the setting sent at the "
                     f"start") as st:
+            train0 = int(oa.cfg(r, "key_train"))
             _trainer_rx_open(o, r)
             low = _meter(r, 1.5)
             oa.gui_restart(o, n, "cwtrainer: the RF gain given back after a power-off with the trainer open")
             # the GUI comes back where it was (/mnt/gui_state.conf): the trainer open again, holding CW (12-05);
-            # closed here, as the operator would, before the dial is set
+            # closed here, as the operator would, before the dial is set. Closed, KEY Train and the mode are the
+            # operator's again: the trainer kept Train on and CW in the settings, and back open after the restart
+            # it took them for the operator's own and left Train on for good (the X6100 then sent nothing in CW,
+            # txcore3-cw-keyer 12-05; dialog_cw_trainer_give_back)
             res["restart_win"] = oa.win(r)
             if res["restart_win"] == "CW Trainer":
                 _trainer_rx_close(o, r)
+            res["train_back"] = (train0, int(oa.cfg(r, "key_train")), _st(r, "mode"))
+            if res["train_back"][1] != train0 or res["train_back"][2] != USB:
+                raise Refused(f"{n}: after the restart with the trainer open and its close: KEY Train "
+                              f"{res['train_back'][1]} ({train0} before it opened), mode {res['train_back'][2]} "
+                              f"({USB} before)")
             o.both({"freq": f, "mode": USB})
             o.both({"rfg": 80, "pre": 1, "att": 0})
             back = _meter(r)
@@ -3308,7 +3317,9 @@ def t_cw_keyer(o):
         for s, l in ((H.A, H.B), (H.B, H.A)):
             S = o.r[s]
             with o.step(f"{s} at 25 WPM (set through TCI): PARIS PARIS decoded by {l}, about 4.8 s keyed") as st:
-                with oa.cfg_kept(S, {"key_speed": 20}):
+                # KEY Train off for the over, as found after: the X6100 under Train sounds its sidetone and keys no
+                # base (12-05: Train found on, left by a trainer's restart, 'the meter showed no power')
+                with oa.cfg_kept(S, {"key_speed": 20, "key_train": 0}):
                     _tci_on(S, ["cw_keyer_speed:25;"], 1.0)
                     oa.wait_cfg(S, "KEY Speed 25", lambda x: str(x) == "25", "key_speed", 5)
                     n0 = _keyer_sends(S)
