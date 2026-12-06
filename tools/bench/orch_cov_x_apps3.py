@@ -3097,7 +3097,9 @@ def t_ft8_timing(o, s, l):
                 out = bench.ssh(S.host, "python3 -", input=jump, timeout=30)
                 if "done" not in str(out):
                     raise Refused(f"{s}: the clock's jump did not run: {str(out)[-200:]!r}")
-                info = _until(lambda: [x for x in S.rows[m0:] if "too late into the slot" in bench.norm(x.get("x"))],
+                # bench.norm upper-cases the row: the note looked for in lower case never matched (12-06: the
+                # X6100 logged "TX 3.36 s into the slot ... not sent" and its row came, the step failed on it)
+                info = _until(lambda: [x for x in S.rows[m0:] if "TOO LATE INTO THE SLOT" in bench.norm(x.get("x"))],
                               6, 0.3)
                 keyed_late = _tx_start(S, start + 14.5, 4.0)
                 nxt = start + 45.0
