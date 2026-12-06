@@ -737,12 +737,17 @@ def t_text_log(o, s, l):
         with o.step(f"PSK31 from {s}'s app: {s}'s TX line, {l}'s RX line") as st:
             p0 = {n: ab.tl_sizes(r.host) for n, r in _both(o)}
             ps._psk_macro(o, s, l, "TEXT LOG PSK CHECK K", f"sy3-text-log psk {s}")
-            rx = [x for x in ab.tl_wait(L.host, p0[l], lambda ls: any("PSK CHECK" in x.upper() for x in ls))
-                  if " RX " in x and "PSK" in x]
+            # the RX lines' texts joined (a pause in the decode starts a new line): the macro's words in them, not
+            # any RX line (12-05 both ways passed on 'Q97% g 5o eeonn', the words nowhere)
+            def heard(ls):      # spaces left out: a line may break inside a word
+                return re.sub(r"\s+", "", "".join(re.sub(r"^.*? RX (Q\d+% )?", "", x) for x in ls
+                                                   if " RX " in x and "PSK" in x)).upper()
+            rx_all = ab.tl_wait(L.host, p0[l], lambda ls: "PSKCHECK" in heard(ls))
+            rx = [x for x in rx_all if " RX " in x and "PSK" in x]
             tx = [x for x in ab.tl_new(S.host, p0[s]) if " TX " in x and "PSK CHECK" in x.upper()]
-            res["psk"] = {"tx": tx[-1:], "rx": rx[-1:]}
-            if not tx or not rx:
-                raise Refused(f"PSK31: {s}'s TX line {tx[-1:]}, {l}'s RX line {rx[-1:]}")
+            res["psk"] = {"tx": tx[-1:], "rx": rx[-4:]}
+            if not tx or "PSKCHECK" not in heard(rx):
+                raise Refused(f"PSK31: {s}'s TX line {tx[-1:]}, {l}'s RX lines {rx[-4:]}: 'PSK CHECK' not in them")
             st.confirm(str(res["psk"]))
         with o.step(f"RTTY into {s}'s TCI: {l}'s RTTY RX line") as st:
             ok, says, _ = H.digi_text(o, s, l, "rtty", f"sy3-text-log rtty {s}")
