@@ -4057,8 +4057,9 @@ def t_js8_translate(o, s, l):
     """JS8 at 0.1 W, the listener's GUI in Dutch (restarted, planned; put back), GhostNet's Translate arriving off
     (ghostnet.conf kept): s's English text with a call, a locator and a group in it, Translate (page 7) on its row:
     its 'NL:' line, the helper's cache key with the call, locator and group masked ([1]...); MyMemory's address blocked
-    in /etc/hosts (kept, put back): Translate on a new text says 'No answer from MyMemory'; the helper's cache saying
-    the day's amount is used up: 'MyMemory's free translations of today are used up'; a cache of 310 texts: 300 kept
+    in /etc/hosts (kept, put back): Translate on a new text says 'No answer from MyMemory' (in Dutch: 'Geen antwoord
+    van MyMemory'); the helper's cache saying the day's amount is used up: 'MyMemory's free translations of today are
+    used up' (Dutch too); a cache of 310 texts: 300 kept
     after a translation. /etc/hosts and the cache put back"""
     H.owner_gate("internet", "JS8's translations through MyMemory (the message text only)")
     bt = _mod("orch_cov_w_btinput")
@@ -4099,7 +4100,8 @@ def t_js8_translate(o, s, l):
                 with o.step("MyMemory blocked: Translate on a new text: 'No answer from MyMemory'") as st:
                     oa.ssh(L, "echo '127.0.0.1 api.mymemory.translated.net' >> /etc/hosts")
                     t1 = text_and_translate(f"PLEASE CHECK IN TONIGHT {u}B", f"{u}B")
-                    said = oa.wait_msg(L, t1, r"No answer from MyMemory", 25)
+                    # the GUI is in Dutch here: its own words (po/nl.po) or the English
+                    said = oa.wait_msg(L, t1, r"No answer from MyMemory|Geen antwoord van MyMemory", 25)
                     res["no_answer"] = said
                     st.confirm(said)
                 with o.step("the day's amount used up (the cache's limit): 'free translations of today are used "
@@ -4107,7 +4109,8 @@ def t_js8_translate(o, s, l):
                     oa.ssh(L, f"python3 -c \"import json,time;json.dump({{'until': int(time.time()) + 7200, "
                               f"'done': {{}}}}, open('{bt.TR_CACHE}', 'w'))\"")
                     t1 = text_and_translate(f"SEE YOU ON THE NET {u}C", f"{u}C")
-                    said = oa.wait_msg(L, t1, r"free translations of today are used up", 25)
+                    said = oa.wait_msg(L, t1, r"free translations of today are used up|"
+                                                  r"gratis vertalingen van MyMemory voor vandaag zijn op", 25)
                     res["limit"] = said
                     st.confirm(said)
                 with o.step("a cache of 310 texts: 300 kept after a translation") as st:
