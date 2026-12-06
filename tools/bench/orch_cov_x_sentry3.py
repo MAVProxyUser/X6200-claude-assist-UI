@@ -1504,19 +1504,36 @@ def _air_icaos(t):
             if re.search(r"\d", m)}
 
 
-def _sbs_icaos(r, secs=10):
-    """The ICAOs dump1090 has on its SBS port (30003) in secs (BusyBox nc, read only)"""
-    out = oa.ssh(r, f"nc 127.0.0.1 30003 > /tmp/bench_sbs.txt 2>/dev/null & p=$!; sleep {secs}; kill $p 2>/dev/null; "
-                    f"cut -d, -f5 /tmp/bench_sbs.txt | sort -u; rm -f /tmp/bench_sbs.txt; true", secs + 25)
-    return {x.strip().upper() for x in out.split() if re.fullmatch(r"[0-9A-Fa-f]{6}", x.strip())}
+# AIRSPACE's dump1090s' raw ports (--net-ro-port, from their command lines; SBS and the rest are off: 0), each read
+# by socat for a while, the frames gathered. Neither radio has an nc: the SBS read before this never ran
+D1090_RAW_SH = ("f=/tmp/bench_raw.txt; rm -f $f; ns=; "
+                "for p in $(pidof dump1090-fa); do "
+                "P=$(tr '\\0' '\\n' < /proc/$p/cmdline | grep -A1 -x -e --net-ro-port | tail -1); "
+                "[ -n \"$P\" ] && { socat -u TCP:127.0.0.1:$P STDOUT >> $f 2>/dev/null & ns=\"$ns $!\"; }; done; "
+                "sleep {secs}; [ -n \"$ns\" ] && kill $ns 2>/dev/null; cat $f 2>/dev/null; rm -f $f; true")
+
+
+def _d1090_icaos(r, secs=10):
+    """The ICAOs AIRSPACE's dump1090 decodes in secs, from its raw frames ('*', hex digits, ';'): the address is in
+    the clear in DF11 (56 bits) and DF17/18 (112 bits), the 6 hex digits after the first byte. Not its SBS port
+    (30003): AIRSPACE starts dump1090 with it off, and it was read by an nc neither radio has (nothing in every run
+    till 12-06)"""
+    out = oa.ssh(r, D1090_RAW_SH.replace("{secs}", str(int(secs))), secs + 25)
+    got = set()
+    for fr in re.findall(r"\*([0-9A-Fa-f]{14}|[0-9A-Fa-f]{28});", out):
+        df = int(fr[:2], 16) >> 3
+        if (len(fr) == 14 and df == 11) or (len(fr) == 28 and df in (17, 18)):
+            got.add(fr[2:8].upper())
+    return got
 
 
 def t_airspace_scope(o):
-    """AIRSPACE on each radio with an SDR (its 1090 MHz antenna): aircraft in the list (LIVE in the head, rows with
-    an ICAO, a height and a track), the same ICAOs as dump1090's SBS port 30003 gives (one at least, compared loosely);
-    F1 steps the range by size (0.5, 1, 5 ... 250 NM, round: adsb_range and F1's 'RANGE <x> NM'), the VFO 3 clicks one
-    step out and 3 back; the MFK chooses another aircraft (the TARGET lines change, with two or more); F2 steps DECAY
-    (OFF, 1, 2, 5 MIN ... HOLD: adsb_decay, the label), 5 MIN its default (the setting's). Range and decay put back"""
+    """AIRSPACE on each radio with an SDR (its 1090 MHz antenna), its list forgotten first (F5 held): aircraft in the
+    list (LIVE in the head, rows with an ICAO, a height and a track), the same ICAOs as dump1090's raw frames carry
+    (one at least, compared loosely); F1 steps the range by size (0.5, 1, 5 ... 250 NM, round: adsb_range and F1's
+    'RANGE <x> NM'), the VFO 3 clicks one step out and 3 back; the MFK chooses another aircraft (the TARGET lines
+    change, with two or more); F2 steps DECAY (OFF, 1, 2, 5 MIN ... HOLD: adsb_decay, the label), 5 MIN its default
+    (the setting's). Range and decay put back"""
     res = {}
     try:
         for n, r in ws._sdr_ones(o):
@@ -1526,24 +1543,36 @@ def t_airspace_scope(o):
                 with o.step(f"{n}: AIRSPACE: aircraft listed, dump1090's ICAOs among them") as s:
                     r.send("open sentry H")
                     r.wait("AIRSPACE", lambda: oa.win(r) == "Airspace", 10)
+                    # the list forgotten first: an earlier run's aircraft, still chosen, kept the list scrolled to
+                    # it, 10 minutes old, and the one live aircraft above out of sight (12-06 15:09: 1 live, 9 old)
+                    ws._hold(r, "F5", 1.6)
+                    time.sleep(0.6)
                     c = ws._until(lambda: (lambda c: c if c and c[0] > 0 else None)(
                         ws._airspace_counts(o, r, f"{n} airspace counts")), 150, 6.0)
                     if not c:
                         # dump1090 itself asked: nothing there either is the antenna (the owner's: the X6200's stick
                         # heard none in two runs on 12-04 while the X6100's listed aircraft), else the screen's fault
-                        sbs = _sbs_icaos(r, 15)
+                        sbs = _d1090_icaos(r, 15)
                         if not sbs:
                             raise Refused(f"needs the owner's word: a 1090 MHz antenna on {n}'s SDR stick (AIRSPACE "
-                                          f"and dump1090's SBS port heard no aircraft in 150 s)")
+                                          f"and dump1090's frames had no aircraft in 150 s)")
                         raise Refused(f"{n}: AIRSPACE listed no aircraft in 150 s, dump1090 has {sorted(sbs)[:6]}")
-                    p = oa.shot(o, r, f"{n} airspace list")
-                    t = oa.ocr(p, AIR_LIST_BOX, psm=6, stretch=True) + "\n" + oa.ocr(p, AIR_LIST_BOX, psm=11)
+                    # dump1090's ICAOs 10 s at a time, the list read again each time, for up to a minute till one is
+                    # on it: an aircraft far off is heard now and then. Read loosely: the font's slashed 0 read B and
+                    # its 5 S (12-06)
+                    sbs, common, t = set(), [], ""
+                    for k in range(6):
+                        sbs |= _d1090_icaos(r)
+                        p = oa.shot(o, r, f"{n} airspace list")
+                        t = oa.ocr(p, AIR_LIST_BOX, psm=6, stretch=True) + "\n" + oa.ocr(p, AIR_LIST_BOX, psm=11)
+                        common = sorted(b for b in sbs if oa.ocr_alike(t, b))
+                        if common:
+                            break
                     seen = _air_icaos(t)
-                    sbs = _sbs_icaos(r)
-                    common = {a for a in seen if oa.squash(a) in {oa.squash(b) for b in sbs}}
-                    rows = [ln for ln in t.upper().splitlines() if re.search(r"[0-9A-F]{6}", ln) and
-                            re.search(r"\b\d{3,5}\b", ln)]
-                    out["list"] = {"counts": c, "icaos": sorted(seen)[:8], "sbs": len(sbs), "common": sorted(common),
+                    # a row: an ICAO and a height (FL400 or 12000 ft)
+                    rows = [ln for ln in t.upper().splitlines() if _air_icaos(ln) and
+                            re.search(r"FL\s?\d{3}\b|\b\d{3,5}\b", ln)]
+                    out["list"] = {"counts": c, "icaos": sorted(seen)[:8], "sbs": len(sbs), "common": common,
                                    "rows": len(rows)}
                     if not rows or not common:
                         raise Refused(f"{n}: AIRSPACE's list {out['list']} (rows with an ICAO and a height, one "
