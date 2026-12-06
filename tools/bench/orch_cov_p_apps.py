@@ -7783,12 +7783,19 @@ def _d_timing_one(o, n, out):
                 raise Refused(f"{n}: {label}: the short answer ended {dt} s after it, not at its word space ({short})")
         out["short"] = short
         bench.cfg_set(r, "key_ratio", 3.0)
-        # a word space ends a Learn answer: its first character alone heard, wrong
-        g, a, h, right, dt = _d_round(o, r, go, lambda x: x[0] + " " + x[1:], "a word space, 20 WPM")
-        out["space"] = (g, a, h, right)
-        if right or h != g[:1]:
-            raise Refused(f"{n}: {a!r} to {g!r}: heard {h!r} ({'right' if right else 'wrong'}): the word space did "
-                          f"not end the answer at its first character")
+        # a word space ends a Learn answer: its first character alone heard, wrong. Four rounds, each kept: 12-05 the
+        # one round had '.' heard as no character before the space on both radios ('*', '*E'), where the host test's
+        # decoder (tools/cw_trainer, the same keying) reads '.' and ',' alone; which characters, and how often, tell
+        # the keying from the decoder
+        spaces = []
+        for _ in range(4):
+            g, a, h, right, dt = _d_round(o, r, go, lambda x: x[0] + " " + x[1:], "a word space, 20 WPM")
+            spaces.append((g, a, h, right, dt))
+        out["space"] = spaces
+        bad = [x for x in spaces if x[3] or x[2] != x[0][:1]]
+        if bad:
+            raise Refused(f"{n}: a word space after the first character: {len(bad)} of {len(spaces)} rounds did not "
+                          f"end the answer at that character alone (group, keyed, heard, right, s): {spaces}")
         # a character begun within two dots of the group's end goes with it: in a group of one 'Your turn' stays
         bench.cfg_set(r, "cwt_group", 1)
         bench.cfg_set(r, "key_speed", 5)
@@ -8118,21 +8125,46 @@ def _d_refusals_one(o, n, out):
     if n != "x6200":
         return
     with o.step(f"{n}: receive only (100.000 MHz, FM broadcast): Start refused 'Receive only there', nothing keyed") as s:
-        with oa.trainer_on(o, n, f"cwtrainer-whole rx-only {n}", {"cwt_level": 2, "cwt_group": 2}):
-            with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED},
-                             "cwtrainer-whole: the X6200 alone on 100 MHz (the X6100 tunes none of it)"):
-                o.changing += 1
-                try:
-                    bench.ensure(r, {"freq": 100000000, "mode": 4})
-                finally:
-                    o.changing -= 1
-                try:
-                    if oa.win(r) != "CW Trainer":
-                        raise Refused(f"{n}: on 100 MHz CW the trainer is gone ({oa.win(r)!r}, mode {r.state.get('mode')})")
-                    out["rx_only"] = _d_refused(o, r, time.time(), "100.000", r"Receive only there")
-                finally:
+        # CW in 100 MHz's band memory first (its own mode, WFM, came with the dial and closed the trainer, 12-05), as
+        # for 14.250; the memory's mode put back after, the trainer closed
+        with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED},
+                         "cwtrainer-whole: the X6200 alone on 100 MHz (the X6100 tunes none of it)"):
+            mode100 = None
+            o.changing += 1
+            try:
+                bench.ensure(r, {"freq": 100000000})
+                time.sleep(1.0)
+                mode100 = int(r.state.get("mode", -1))
+                bench.ensure(r, {"mode": 4})
+                bench.ensure(r, {"freq": 14040000, "mode": 4})
+            finally:
+                o.changing -= 1
+            out["mode_100"] = mode100
+            try:
+                with oa.trainer_on(o, n, f"cwtrainer-whole rx-only {n}", {"cwt_level": 2, "cwt_group": 2}):
                     o.changing += 1
                     try:
+                        bench.ensure(r, {"freq": 100000000, "mode": 4})
+                    finally:
+                        o.changing -= 1
+                    try:
+                        if oa.win(r) != "CW Trainer":
+                            raise Refused(f"{n}: on 100 MHz CW the trainer is gone ({oa.win(r)!r}, mode "
+                                          f"{r.state.get('mode')}, the memory's {mode100})")
+                        out["rx_only"] = _d_refused(o, r, time.time(), "100.000", r"Receive only there")
+                    finally:
+                        o.changing += 1
+                        try:
+                            bench.ensure(r, {"freq": 14040000, "mode": 4})
+                        finally:
+                            o.changing -= 1
+            finally:
+                if mode100 is not None and mode100 not in (-1, 4):
+                    o.changing += 1
+                    try:
+                        bench.ensure(r, {"freq": 100000000})
+                        time.sleep(1.0)
+                        bench.ensure(r, {"mode": mode100})
                         bench.ensure(r, {"freq": 14040000, "mode": 4})
                     finally:
                         o.changing -= 1
