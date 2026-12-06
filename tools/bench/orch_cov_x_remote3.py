@@ -2536,6 +2536,7 @@ def _page_why(o, r, page, since):
                        page.evaluate("window.__sent ? window.__sent.slice() : []") if at >= since][:20]
         got = page.evaluate("window.__got ? window.__got.slice() : []")
         out["got"] = [(round((at - since) / 1000, 2), t[:100]) for at, u, t in got if at >= since and
+                      not t.startswith("rx_smeter") and   # ten a second: they hid the rest (12-06)
                       (u.endswith("tci") or ":50001" in u or re.match(r"(err|ctl|tx|role) ", t))][:30]
     except Exception as e:  # noqa: BLE001  (the page gone)
         out["page"] = f"{type(e).__name__}: {e}"
@@ -2570,13 +2571,15 @@ def t_panel_mic(o, s, l):
             with nw._page(S, "/panel", kind="tx", https=True, wav=wav, extra_js=(GOT_JS,)) as (page, ctx):
                 nw._in_control(page)
                 btn = page.locator("#pttbtn")
-                btn.scroll_into_view_if_needed()
-                bb = btn.bounding_box()
-                cx, cy = bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
 
                 def hold(secs):
                     ms = nw._now(page)
-                    page.mouse.move(cx, cy)
+                    # the button found as it is pressed: the Mic's status line ("Microphone ready: ...") wraps the
+                    # bar above and moves the panel down, and a press at the place measured before it hit nothing
+                    # (12-06: no 'trx' sent, the page's status still the Mic's, both radios). hover() waits until
+                    # the button is where it is drawn and is what a press there reaches
+                    btn.scroll_into_view_if_needed()
+                    btn.hover(timeout=5000)
                     page.mouse.down()
                     try:
                         try:
