@@ -3426,6 +3426,15 @@ def t_gcfix5_x6100(o):
 ACT_SWRSCAN, ACT_CW_KBD = 102, 117          # params.h press_action_t
 
 
+def _swr_run(r):
+    """SWR Scan's Run pressed (its window open): the scan, and its refusal, start there; the window alone says nothing
+    (12-05: swr_scan None on 100 and 118 MHz)"""
+    import orch_cov_w_catsdr as cs
+    time.sleep(1.0)
+    k, _ = cs._to_page(r, r"^Run", cs.SWR_NAMES)
+    oa.press(r, k, cs.SWR_NAMES, rest=0.3)
+
+
 def _no_key(o, r, what, fn, secs=6.0, pattern=None):
     """fn() (a way to the air) on r: nothing keyed within secs (r stopped and Refused if it was); the message r said
     matching pattern, else its last two"""
@@ -3571,7 +3580,8 @@ def t_refuse_oob(o, owner=False):
                                                  r"No tuner|No TX")
                             r.take_control()
                             r.send(f"open {ACT_SWRSCAN}")
-                            got["swr_scan"] = _no_key(o, r, "the SWR scan", lambda: None, 6, r"No TX|SWR")
+                            got["swr_scan"] = _no_key(o, r, "the SWR scan's Run", lambda: _swr_run(r), 6,
+                                                      r"No TX|SWR")
                             bench.close_apps(r)
                             bench.ensure(r, {"mode": CW})
                             got["paddle"] = _owner_wait(
@@ -3641,15 +3651,21 @@ def t_refuse_rx_only(o):
                             bench.ensure(R, {"freq": f, "mode": USB})
                         finally:
                             o.changing -= 1
+                        t_said = time.time()
                         got = _refusals(o, H.B, f, tr.RX_ONLY)
                         p, txt = oa.shot_text(o, R, f"txp-refuse-rx-only {f}")
-                        got["screen_rx_only"] = _ocr_like(txt, "RECEIVEONLYTHERE") or _ocr_like(txt, "NOTXON")
+                        # the screen's message box as the remote passed it on ('Receive only there' under the PTT's
+                        # 'No TX on'), or the picture: taken after the nine refusals it had faded (12-05)
+                        said = [m for m in oc.msgs_since(R, t_said) if re.search(r"Receive only there|No TX on", m)]
+                        got["screen_rx_only"] = (said[:1] or _ocr_like(txt, "RECEIVEONLYTHERE") or
+                                                 _ocr_like(txt, "NOTXON"))
                         oc.classic(R)
                         got["atu"] = _no_key(o, R, "the ATU's tune", lambda: _press_hold(R, "ATU"), 6,
                                              r"No tuner|No TX|Receive only")
                         R.take_control()
                         R.send(f"open {ACT_SWRSCAN}")
-                        got["swr_scan"] = _no_key(o, R, "the SWR scan", lambda: None, 6, r"No TX|Receive only|SWR")
+                        got["swr_scan"] = _no_key(o, R, "the SWR scan's Run", lambda: _swr_run(R), 6,
+                                                  r"No TX|Receive only|SWR")
                         bench.close_apps(R)
                         res[f] = got
                         st.confirm(str(got))
