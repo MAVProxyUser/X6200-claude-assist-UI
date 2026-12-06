@@ -1486,7 +1486,7 @@ def t_a_sstv_reply_replay(o, s, l):
             with o.step("the Reply's calls; the Replay's miniature of the picture received") as st:
                 top = _a_pic_text(pics["REPLY TO"], (0, 0, 160, 28))
                 bot = _a_pic_text(pics["REPLY TO"], (0, 92, 160, 120))
-                words = oa._call_read(top, cs) and oa._call_read(bot, cl)
+                words = _a_pic_call(top, cs) and _a_pic_call(bot, cl)    # outlined letters, Q look-alikes
                 thumb = _a_thumb(pics["REPLAY TO"], rx_cq)
                 plain = _a_thumb(pics["REPLY TO"], rx_cq)
                 res.update(top=" ".join(top.split())[:60], bottom=" ".join(bot.split())[:60], replay=thumb, reply=plain)
