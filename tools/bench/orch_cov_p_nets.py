@@ -3416,8 +3416,21 @@ def t_wl_xara_id(o, s, l):
             if bare not in oa.squash(heard):
                 # the live decoder came to the ID at the bench's 20 WPM, and XARA keys ~33 in a 3 s burst after its
                 # data: judged by the same decoder fresh on l's recording (12-05: live 'IIS EIE', replay 'EN Q1TST')
-                rt, rw = oc.replay_text(os.path.join(o.st.run_dir, res.get("wav") or ""))
-                res.update(replay=rt, replay_wpm=rw)
+                # XARA's data carriers go on beside the ID: narrower bands round l's key tone, as an operator narrows
+                # the filter (12-05: 300-1100 Hz read 'EII<ERR>...', 650-760 'I IE Q1TST' and 'I Q2TST')
+                wav = os.path.join(o.st.run_dir, res.get("wav") or "")
+                try:
+                    pitch = int(bench.cfg_get(L, "key_tone", 4.0) or 700)
+                except (Refused, ValueError, TypeError):
+                    pitch = 700
+                reads = {}
+                rt, rw = None, None
+                for lo, hi in ((300, 1100), (pitch - 200, pitch + 200), (pitch - 55, pitch + 55)):
+                    rt, rw = oc.replay_text(wav, lo, hi)
+                    reads[f"{lo}-{hi}"] = rt
+                    if rt and bare in oa.squash(rt):
+                        break
+                res.update(replay=rt, replay_wpm=rw, replays=reads)
                 if not rt or bare not in oa.squash(rt):
                     return None, f"{s} keyed after the cancel, but {l}'s decoder read {heard[-60:]!r}, its recording " \
                                  f"{rt!r}, not {own} (the CW ID's tone assumed at {XARA_ID_HZ} Hz): {res}", res
