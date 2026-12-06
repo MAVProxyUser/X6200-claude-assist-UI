@@ -1801,6 +1801,23 @@ def _a_changes(track, t_ref):
     return out[-12:]
 
 
+def _a_after(L, f, on, secs):
+    """What l's own spectrum showed after s's carrier at f: the level at f (A's lock bins, 1.5 kHz) and at s's dial
+    under it (_A_TONE_HZ, 300 Hz) over the 2 s before the carrier ({"before"}) and each second after it ({"after":
+    [(s, at f, at the dial)]}), dB as l's frames read them: the evidence when a lock outlives GO ON AFTER (12-06: the
+    X6200 held 14.022 16 s past the carrier at GO ON AFTER 5 s; 12-05: 9.8 s for 3)"""
+    if not on or not on[0][0] or not on[-1][1]:
+        return {}
+    t_on, end = on[0][0], on[-1][1]
+
+    def at(hz, a, b, half):
+        v, _ = bench.spectrum_level(L, hz, a, b, half=half)
+        return None if v is None else round(v, 1)
+    return {"before": (at(f, t_on - 2.5, t_on - 0.5, 1500), at(f - _A_TONE_HZ, t_on - 2.5, t_on - 0.5, 300)),
+            "after": [(k, at(f, end + k, end + k + 1, 1500), at(f - _A_TONE_HZ, end + k, end + k + 1, 300))
+                      for k in range(int(secs))]}
+
+
 def _a_lock(track, f, after=0.0):
     """The first lock on f in the track (at or after after): (its start, its end or None, held seen)"""
     t_on = t_off = None
@@ -1828,8 +1845,19 @@ def _a_scan_ready(o, s, l, label):
     """Both on A, 14.200 USB at 0.1 W; l's A not scanning, no PRIORITY, its style one of the five (put back to it
     after); C LOG as found kept: (the _AScan, the style found, C LOG's text, its entries' frequencies)"""
     import suite_air_c as ac
-    with o.step(f"both on A, 14.200 USB; {l}'s A idle, SCAN CFG as found") as st:
+    with o.step(f"both on A, 14.200 USB; {s}'s A by hand, {l}'s A idle, SCAN CFG as found") as st:
         o.both_page("A")
+        # s's A by hand (a VFO step: MAN-OVERRIDE, kept till a scan of its own starts): its SCAN CFG style's AUTO lock
+        # otherwise moves the sender's dial and mode onto what it hears (12-06: the X6100 to 14.2135 a second after
+        # the set, OUT OF SYNC; to 14.0167 in CW between the test's own sets)
+        S = o.r[s]
+        S.take_control()
+        o.changing += 1
+        try:
+            S.send("knob main 1")
+            time.sleep(1.0)
+        finally:
+            o.changing -= 1
         o.both({"freq": 14200000, "mode": 2, "pwr": H.W})
         sc = _AScan(o, o.r[l])
         g = sc.cb.gstate(sc.h)
@@ -1949,6 +1977,7 @@ def t_a_scancfg_stay(o, s, l):
                             f"{_A_QUIET_S[q]} s after") as st:
                     f = next(fs)
                     sc.set(stay=4, quiet=q)
+                    n_log = _a_log_n(o.r[l])
                     track, on = _a_carrier(o, s, l, f, [8.0], f"scancfg-whole-stay talks {_A_QUIET_S[q]} {s}>{l}", sc,
                                            after_s=_A_QUIET_S[q] + 8)
                     t_on, t_off, _ = _a_lock(track, f)
@@ -1956,12 +1985,18 @@ def t_a_scancfg_stay(o, s, l):
                     g = (t_off - end) if t_off and end else None
                     gone[q] = g
                     res[f"talks {_A_QUIET_S[q]} s"] = {"f": f, "gone_s": g and round(g, 1)}
+                    if g is None or not _A_QUIET_S[q] - 0.5 <= g <= _A_QUIET_S[q] + tol:
+                        res[f"talks {_A_QUIET_S[q]} s"]["spectrum"] = _a_after(o.r[l], f, on, _A_QUIET_S[q] + 8)
+                        res[f"talks {_A_QUIET_S[q]} s"]["sentry"] = [
+                            x[:160] for x in _a_log_since(o.r[l], n_log, "sentry")][-8:]
                     if t_on is None or end is None:
                         raise Refused(f"WHILE IT TALKS: A never locked on {f / 1e6:.3f} (or the carrier's end unseen)")
                     if t_off is not None and t_off < end - 0.3:
                         raise Refused(f"WHILE IT TALKS: left {end - t_off:.1f} s before the carrier ended")
                     if g is None or not _A_QUIET_S[q] - 0.5 <= g <= _A_QUIET_S[q] + tol:
-                        raise Refused(f"GO ON AFTER {_A_QUIET_S[q]} s: left {g} s after the carrier")
+                        k = res[f"talks {_A_QUIET_S[q]} s"]
+                        raise Refused(f"GO ON AFTER {_A_QUIET_S[q]} s: left {g} s after the carrier ({l}'s spectrum at "
+                                      f"the lock, at {s}'s dial: {k.get('spectrum')}; {k.get('sentry')})")
                     st.confirm(str(res[f"talks {_A_QUIET_S[q]} s"]))
             if not gone[0] < gone[1] < gone[2] < gone[3]:
                 raise Refused(f"GO ON AFTER 1, 3, 5, 10 s left after {[round(gone[q], 1) for q in range(4)]} s: not in "
