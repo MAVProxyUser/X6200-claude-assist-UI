@@ -1787,6 +1787,11 @@ def _tune_tried(o, S, secs=2.0):
     return (e[-1] if e else None), went
 
 
+def _player_keys(r):
+    """How many times r's tx_player has keyed (the GUI log's 'tx_player: keyed' lines: an app's send or a tone)"""
+    return int(oa.ssh(r, "grep -c 'tx_player: keyed' /tmp/x6100_log.txt || true", 20).strip() or 0)
+
+
 def t_tune_refused(o, s, l):
     """TUNE (an external tuner's) refused where the radio is on the air: s sending a TCI tone at 0.1 W: the remote's
     'tune 1' refused ('err tune: on the air', or 'controlled by a TCI client': the Panel's press needs control, which
@@ -1863,15 +1868,24 @@ def t_tune_refused(o, s, l):
                     time.sleep(0.5)
                 S.send("tune 0")
                 t_off = time.time()
+                k1 = _player_keys(S)
                 S.wait("TUNE off", lambda: S.state.get("tune") == 0 and not S.tx, 4)
                 while time.time() < local + 13.0 and not watch.why:
                     sending.append(S.ft8.get("sending"))
                     time.sleep(0.2)
                 S.send("ft8 stop")
                 time.sleep(2.0)
+                # every span from the TUNE's end on, kept (s from 'tune 0'); a keying after it is one that starts a
+                # second later or lasts over 1.5 s (a late FT8 send): the TUNE's own end showed one more short
+                # span in the TX history on the X6100 (12-05, nothing sent: sending 0, nothing heard, no FT8 key in
+                # its log)
+                after = [(round(a_ - t_off, 2), round((b_ or time.time()) - a_, 2))
+                         for a_, b_ in oc.tx_spans(S, t_off, local + 13.0)]
+                keys_after = _player_keys(S) - k1         # the app's sends keyed in the GUI after 'tune 0'
                 slot.update(tune_seen=1 in _seen(S, "tune", t_tune, t_off), sending=sorted({x for x in sending
                                                                                            if x is not None}),
-                            keyed_after=len(oc.tx_spans(S, t_off + 0.5, local + 13.0)),
+                            spans_after=after, player_keys_after=keys_after,
+                            keyed_after=len([x for x in after if x[0] >= 1.0 or x[1] > 1.5]) + keys_after,
                             heard=[bench.msg(r) for r in L.rows[n0:] if call in bench.msg(r)])
             res["slot"] = slot
             st.confirm(str(slot))
@@ -1919,7 +1933,8 @@ def t_tune_refused(o, s, l):
         if not sl["tune_seen"]:
             bad.append("the TUNE over the slot never came on: nothing to judge")
         if 1 in sl["sending"] or sl["keyed_after"] or sl["heard"]:
-            bad.append(f"the slot under the TUNE: sending {sl['sending']}, keyed after it {sl['keyed_after']}, "
+            bad.append(f"the slot under the TUNE: sending {sl['sending']}, keyed after it {sl['keyed_after']} "
+                       f"(spans from 'tune 0' {sl.get('spans_after')}, the app's keys {sl.get('player_keys_after')}), "
                        f"{l} heard {sl['heard']}")
         w = res["winlink"]
         if not w.get("framed"):
