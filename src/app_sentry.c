@@ -7308,7 +7308,10 @@ static void go(scr_t s) {
 
 /* ---- Tuning and tracking ---- */
 
-static bool tune(int32_t hz, int mode) {
+/* A mode the Sentry changes is logged with its caller's address (addr2line on the build's x6100_gui: the binary is not
+ * PIE): armed in CW on 14.030 and locked by page C, both radios went from CW to USB on the dial a second after the
+ * lock put CW back, by nothing the log named (sentry3-ab-arm, 12-06) */
+static __attribute__((noinline)) bool tune(int32_t hz, int mode) {
     if (!cfg_is_valid_hw_freq(hz)) {
         msg_update_text_fmt("The radio can't tune %d.%03d MHz", hz / 1000000, (hz / 1000) % 1000);
         return false;
@@ -7318,7 +7321,14 @@ static bool tune(int32_t hz, int mode) {
         return false;
     }
     main_screen_set_freq(hz);
-    if (mode >= 0 && !main_screen_mode_locked()) cparam_i_set(cfg_cur_mode, mode);
+    if (mode >= 0 && !main_screen_mode_locked()) {
+        int was = cparam_i_get(cfg_cur_mode);
+
+        if (was != mode)
+            fprintf(stderr, "sentry: tuned to %d Hz, the mode %d -> %d (page %d, routine %d, A's lock %s; from %p)\n",
+                    (int)hz, was, mode, (int)scr, (int)routine, trk.on ? "on" : "off", __builtin_return_address(0));
+        cparam_i_set(cfg_cur_mode, mode);
+    }
     a_dial_own = cparam_i_get(cfg_fg_freq);
     return true;
 }
@@ -7343,6 +7353,8 @@ static void track_start(int32_t hz, bool auto_) {
         }
     }
     if (!tune(id.tune_hz, id.mode)) return;
+    fprintf(stderr, "sentry: A locked on %d Hz (%s, '%s', heard at %d Hz)\n", (int)id.tune_hz, auto_ ? "AUTO" : "a tap",
+            id.label, (int)hz);
     if (emer_scan) e_hear(HEAR_X6200);  /* EMERGENCY's scan: heard, the one that stopped (E's LISTEN AUTO) */
     memset(&trk, 0, sizeof(trk));
     trk_prio      = false;      /* a new lock is not the priority's till a_prio_lock says so */
