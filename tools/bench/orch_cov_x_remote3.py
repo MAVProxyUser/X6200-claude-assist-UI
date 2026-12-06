@@ -2503,6 +2503,50 @@ def t_wl_queue(o):
 
 # ==== On the air: the Panel's Mic and PTT (panel-mic-ptt) ====
 
+# What a page's WebSockets receive as text, the last 400 (window.__got: [ms, url, text]): panel-mic's evidence when
+# the radio does not key (12-06: neither radio keyed for the page's Mic and its own error said nothing of why)
+GOT_JS = r"""
+(() => {
+  if (window.__got) return;
+  window.__got = [];
+  const W = window.WebSocket;
+  function P(url, prot) {
+    const ws = prot === undefined ? new W(url) : new W(url, prot);
+    ws.addEventListener("message", e => {
+      if (typeof e.data !== "string") return;
+      window.__got.push([Date.now(), String(url), e.data.slice(0, 200)]);
+      if (window.__got.length > 400) window.__got.splice(0, 100);
+    });
+    return ws;
+  }
+  P.prototype = W.prototype; P.CONNECTING = 0; P.OPEN = 1; P.CLOSING = 2; P.CLOSED = 3;
+  window.WebSocket = P;
+})();
+"""
+
+
+def _page_why(o, r, page, since):
+    """Why r did not key for the page: its PTT button and status line, what its links sent and got since the page's
+    ms clock read since (the TCI link's all, the remote link's err/ctl/tx/role), r's last errors and TCI log lines"""
+    out = {}
+    try:
+        out["ptt"] = nw._text(page, "#pttbtn")
+        out["status"] = nw._text(page, "#st")
+        out["sent"] = [(round((at - since) / 1000, 2), t[:80]) for at, _, t in
+                       page.evaluate("window.__sent ? window.__sent.slice() : []") if at >= since][:20]
+        got = page.evaluate("window.__got ? window.__got.slice() : []")
+        out["got"] = [(round((at - since) / 1000, 2), t[:100]) for at, u, t in got if at >= since and
+                      (u.endswith("tci") or ":50001" in u or re.match(r"(err|ctl|tx|role) ", t))][:30]
+    except Exception as e:  # noqa: BLE001  (the page gone)
+        out["page"] = f"{type(e).__name__}: {e}"
+    out["errs"] = list(r.errs[-3:])
+    try:
+        out["log"] = str(oa.ssh(r, "grep -E 'tci|ctl|control|ptt' /tmp/x6100_log.txt | tail -8")).splitlines()[-8:]
+    except Exception as e:  # noqa: BLE001  (evidence only)
+        out["log"] = f"{type(e).__name__}: {e}"
+    return out
+
+
 def t_panel_mic(o, s, l):
     """s's Panel over https in headless Chromium with a fake microphone (a WAV of a 1 kHz tone), the bench's TX session
     in control, s on its classic screen at 0.1 W into the cable, l listening (both 14.200 USB, its TCI audio recorded),
@@ -2523,7 +2567,7 @@ def t_panel_mic(o, s, l):
         rx = TciRx(L.host)
         with oc.session(o, f"remote3-panel-mic {s}", [s], oc.F_USB) as watch:
             oc.role(o, s)
-            with nw._page(S, "/panel", kind="tx", https=True, wav=wav) as (page, ctx):
+            with nw._page(S, "/panel", kind="tx", https=True, wav=wav, extra_js=(GOT_JS,)) as (page, ctx):
                 nw._in_control(page)
                 btn = page.locator("#pttbtn")
                 btn.scroll_into_view_if_needed()
@@ -2531,10 +2575,15 @@ def t_panel_mic(o, s, l):
                 cx, cy = bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
 
                 def hold(secs):
+                    ms = nw._now(page)
                     page.mouse.move(cx, cy)
                     page.mouse.down()
                     try:
-                        S.wait("on the air", lambda: S.tx or watch.why, 6)
+                        try:
+                            S.wait("on the air", lambda: S.tx or watch.why, 6)
+                        except Refused as e:
+                            res["why"] = _page_why(o, S, page, ms)
+                            raise Refused(f"{e}; {res['why']}") from None
                         t_on = time.time()
                         end = t_on + secs
                         while time.time() < end and not watch.why:
@@ -3071,8 +3120,11 @@ def t_tci_level(o):
     """The X6100 sends an FT8 message (made here, 1500 Hz) through its TCI (a client on the radio) at 0.1 W, then at
     1 W, twice each, into the cable, both FT8 apps open, the X6200 listening (its TCI audio recorded, the Watch): the
     X6200 decodes all four; at 1 W the X6100's 't' meter after the first second within 0.6-1.4 W and never over
-    1.5 (levelled, no climb past it), at 0.1 W never over 0.3; each over fades in: its first 0.3 s at the X6200 at least
-    4 dB under its level 2-3 s in (the window from 0.25 s on)"""
+    1.5 (levelled, no climb past it), at 0.1 W never over 0.3; each over starts no hotter than it goes on: its first
+    0.3 s at the X6200 (the window from 0.25 s on) no more than 1 dB over its level 2-3 s in. The GUI fades TCI's audio
+    in from 6 dB under over 1.5 s (tx_hold.h) so that Xiegu's loop, whose gain climbed in the pause, follows it down:
+    the RF holds the setting through the fade, so the receiver hears a level start, not the fade (1.3 dB under,
+    12-06); before the fade the start went out 10-20 dB hot (0.9-1.0 W at 0.1 W)"""
     import orch_cable as oc
     from tones import TciRx
     s, l = H.A, H.B
@@ -3121,8 +3173,9 @@ def t_tci_level(o):
                             raise Refused(f"{s} at 1 W: the meter after the first second {row['meter']}")
                         if w < 1.0 and watts and max(watts) > 0.3:
                             raise Refused(f"{s} at 0.1 W: the meter up to {max(watts)} W")
-                        if fade is None or fade < 4.0:
-                            raise Refused(f"{s}'s over not faded in at {l}: first 0.3 s {fade} dB under 2-3 s in")
+                        if fade is None or fade < -1.0:
+                            raise Refused(f"{s}'s over started hot at {l}: its first 0.3 s "
+                                          f"{None if fade is None else round(-fade, 1)} dB over its level 2-3 s in")
                         st.confirm(str(row))
         return True, f"the X6100's TCI transmit level at 0.1 and 1 W, four of four decoded: {res}", res
     except CATCH as e:
@@ -3923,7 +3976,7 @@ def tests(Test, A, B):
         Test("remote3-tci-knob", "X6100 TX (the owner's VFO-Knob), X6200 RX", "the VFO-Knob over TCI worked by the "
              "owner: tune, mode, filter, AGC, its PTT and mic at 0.1 W (owner)", t_tci_knob, 1800),
         Test(f"remote3-tci-level {A}>{B}", f"{A.upper()} TX, {B.upper()} RX", "the X6100's TCI FT8 audio at 0.1 W and 1 "
-             "W: four of four decoded, the meter levelled at 1 W, faded in", t_tci_level, 300),
+             "W: four of four decoded, the meter levelled at 1 W, no hot start", t_tci_level, 300),
         *both_ways("remote3-panel-mic", "the Panel's Mic (a fake microphone) keys over TCI with the page's key and is "
                    "heard; Mic off, PTT keys the radio's own mic", t_panel_mic, 120),
         *both_ways("remote3-ext-tune", "TUNE from the page at 0.5 W: tune/tune_s/tx, 't W SWR ALC' (none in RX), the "
