@@ -883,7 +883,7 @@ COMP_SET = (1, 2, 3, 4, 7, 8)       # the X6200's base: 2-3 -> 1:2, 4-7 -> 1:4, 
 
 
 def _comp_knob(o, M):
-    """MFK 2:4's Comp pressed (on the MFK), the MFK stepped: [(comp, the message box's word)] up to 8:1 and back"""
+    """MFK 2:4's Comp pressed (on the MFK), the MFK stepped: [(comp, the knob's words)] up to 8:1 and back"""
     texts = _key_page(M, "MFK 2:4")
     k = next((i for i, t in enumerate(texts) if t.startswith("Comp")), None)
     if k is None:
@@ -894,7 +894,9 @@ def _comp_knob(o, M):
         t0 = time.time()
         M.send(f"knob mfk {d}")
         time.sleep(0.7)
-        seen.append((_st(M, "comp"), _msg_any(M, t0, r"Compressor ratio")))
+        # the knob line first ("Compressor: 4:1 (edit)" with Knob info on), the message line with it off: the
+        # messages alone said None on each click (12-05)
+        seen.append((_st(M, "comp"), _knob_said(M, t0, r"Compressor")))
     return seen
 
 
