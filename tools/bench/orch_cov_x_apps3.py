@@ -3650,19 +3650,28 @@ def t_rade_send(o, s, l):
                         raise Refused(f"{s}: no 'over ready'")
                     st.confirm("over ready")
                 with o.step(f"{s}'s PTT held at 0.1 W: Send sends nothing more ('RADE: not sent')") as st:
+                    # judged by the player: its 'keyed' log line (the one each transmission it plays writes) and its
+                    # refusal; the meter is evidence only. The X6100's PTT over at 0.1 W read 0.6 W at once on its own
+                    # meter (12-06) where RADE's whole 0.5 W over reads 0.3 median, 0.5 at most: no line between them
+                    played = "grep -c 'tx_player: keyed' /tmp/x6100_log.txt; true"
+                    n0 = int((str(oa.ssh(S, played)).split() or ["0"])[0])
                     hold = o.hold()
                     t0 = time.time()
                     S.send(f"key PTT 1 {hold}")
                     S.wait("on the air (PTT)", lambda: S.tx or watch.why, 4)
+                    t_send = time.time()
                     oa.press_label(S, r"^Send", RDN, rest=0.3)
                     S.send(f"key PTT 1 {hold}")
                     said = oa.wait_msg(S, t0, r"RADE: not sent|another transmission|on the air already", 6)
-                    fr = [x[1] for x in _oc().t_frames(S, t0)]
+                    fr = _oc().t_frames(S, t0)
                     S.send("key PTT 0")
                     S.wait("off the air", lambda: not S.tx, 4)
-                    res["during_tx"] = {"said": said, "w_max": max(fr or [0])}
-                    if max(fr or [0]) > 0.35:
-                        raise Refused(f"{s}: RADE's 0.5 W went out over the PTT's over: {res['during_tx']}")
+                    n1 = int((str(oa.ssh(S, played)).split() or ["0"])[0])
+                    res["during_tx"] = {"said": said, "player keyed": n1 - n0, "pwr": S.state.get("pwr"),
+                                        "w_max before Send": max([x[1] for x in fr if x[0] < t_send] or [0]),
+                                        "w_max after": max([x[1] for x in fr if x[0] >= t_send] or [0])}
+                    if not said or n1 > n0:
+                        raise Refused(f"{s}: RADE's Send under the PTT's over: {res['during_tx']}")
                     st.confirm(str(res["during_tx"]))
                 with o.step(f"both on 14.355 USB: {s}'s PTT refused there; Send keys nothing") as st:
                     o.roles = {H.A: "RX", H.B: "RX"}
