@@ -469,6 +469,12 @@ static void adjust_timing(navtex_decoder_t *d) {
 
     double step = (d->e_late - d->e_early) / (d->e_prompt + 0.1) * 22;
 
+    /* A quarter bit at most. After a quiet spell the three are tiny (1e-10, a signal's 1e7) and the first strong
+     * samples land in one before the others: over the prompt (+0.1 is nothing at these sizes) a step ran to ten
+     * seconds, no bits came till then, and a DSC call after the radio's own hiss was lost (1 in 100). In step a step
+     * is under 0.2 bit anyway: NAVTEX in noise reads as before */
+    step = fmax(-d->spb / 4, fmin(d->spb / 4, step));
+
     if (d->e_prompt > d->e_early && d->e_prompt > d->e_late)
         step /= 2;
     d->t_early += step;
