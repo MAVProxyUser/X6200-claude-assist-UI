@@ -3307,7 +3307,7 @@ def _fax_mean(path):
 
 
 def t_wefax_save_clear(o, s, l):
-    """l's WeFax open in Cont on 14.100 USB, s sends 16 s of a chart through its TCI at 0.1 W: 7 s in, l's Save button
+    """l's WeFax open in Cont on 14.100 USB, s sends 13 s of a chart through its TCI at 0.1 W: 7 s in, l's Save button
     (page 2) writes a PNG in /mnt/wefax and the fax goes on; after it 'wefax save' (the remote) writes another; Clear
     (page 1) leaves the fax area as the app's empty screen; a second fax, 'wefax clear' (the remote) empties it too.
     The test's faxes taken off the card"""
@@ -3332,7 +3332,9 @@ def t_wefax_save_clear(o, s, l):
             time.sleep(1.0)
             res["empty"] = round(_fax_mean(_pic(o, L, "wefax empty")), 1)
             st.confirm(str(res["empty"]))
-        x = ab.fax_audio([("chart", 16.0)])
+        # 13 s: 16 s of audio keyed the sender a little longer than that, over the bench's 16 s limit (MAX_KEY_S),
+        # and the Watch stopped the run (12-06); 6 s still play after the Save at 7 s
+        x = ab.fax_audio([("chart", 13.0)])
         local = os.path.join(o.st.run_dir, f"fax_save_{s}.raw")
         secs = digimodes.write_raw(x, local)
         subprocess.run(["scp", "-4", "-q", "-o", "BatchMode=yes", local, f"root@{S.host}:/tmp/bench_fax.raw"], check=True)
