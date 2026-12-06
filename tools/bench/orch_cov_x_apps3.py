@@ -3855,7 +3855,7 @@ def t_prop_beacons(o, s, l):
             st.confirm(str(res["follow"]))
         with o.step(f"{s} keyed by its keyer across one of its beacon's hops: no retune on the air, the hop after") as st:
             sel = sels[s][0]
-            t = time.time() + 3
+            t = time.time() + 9         # the slot keyed in begins after now - 1 s: its settings made alike in it (below)
             while _bband(sel, t) == _bband(sel, t + 10) or _bband(sel, t + 10) < 0 or _bband(sel, t) < 0:
                 t += 10
                 if t > time.time() + 200:
@@ -3863,6 +3863,15 @@ def t_prop_beacons(o, s, l):
             hop = (int(t // 10) + 1) * 10
             want_after = BEACON_FREQS[_bband(sel, hop + 3)]
             with bench.apart({"freq": bench.STEPPED}, "Propagation's Follow: the sender keyed holds its dial"):
+                # each hop brings that band's memory on each radio, ATT and all (12-06: on 10 m the X6100's ATT came on,
+                # the X6200's stayed off, and the Watch stopped the over): the receivers made alike in the slot keyed in,
+                # 1.5 s after the hop into it
+                time.sleep(max(0.0, hop - 8.5 - time.time()))
+                o.both({"pre": 0, "att": 0})
+                o.pair_alike()
+                if time.time() > hop - 3.0:
+                    raise Refused(f"the receivers made alike {time.time() - hop + 10:.1f} s into the slot: too late to "
+                                  f"key before its hop")
                 with _oc().session(o, f"apps3-prop-beacons {s}>{l}", [s], _st(S, "freq", 0)) as watch:
                     time.sleep(max(0.0, hop - 2.5 - time.time()))
                     _oc().role(o, s)
@@ -3873,6 +3882,11 @@ def t_prop_beacons(o, s, l):
                     on = _dials(S, max(0.5, hop + 1.5 - time.time()))
                     keyed_then = bool(S.tx)
                     S.wait("off the air", lambda: not S.tx or watch.why, 15)
+                    if watch.why and S.tx:
+                        # the Watch stopped it while the keyer's message still ran: its role TX until it is off the
+                        # air (12-06: set RX at once, the orc's guard saw 'x6100 TRANSMITS but its role is RX')
+                        S.stop()
+                        S.wait("off the air after the Watch's stop", lambda: not S.tx, 5)
                     o.roles = {H.A: "RX", H.B: "RX"}
                     after = _moved(S, f_before, limit=6.0)
             moved_on_air = [f for t2, f in on if f != f_before and t2 > t0]
