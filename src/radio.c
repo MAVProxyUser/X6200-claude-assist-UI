@@ -746,9 +746,10 @@ int32_t radio_tx_freq(void) {
 
 /* The base's split bit off while the active VFO carries the TX frequency (radio_set_tx_freq). cur_on_tx: the base's
  * VFO in use on radio_set_tx_freq's frequency, not the dial, until on_vfo_freq_change sends it its own again (the
- * knob turned in an app's slot, the slot's end) */
+ * slot's end; the knob turned in an app's slot does not while the modem is keyed, from 12-05) */
 static atomic_bool split_held;
 static atomic_bool cur_on_tx;
+static atomic_int  tx_vfo_freq;     /* where the VFO in use went for the TX while cur_on_tx (radio_set_tx_freq, PTT) */
 /* The X6200's PTT in split (ptt_moves) has the VFO in use on the TX frequency until it lets go, whoever moved it there:
  * what ends under it (a voice message, an app's slot, the SWR scan's window) does not take that VFO back to the dial,
  * nor does the knob or anything else that sends the base that VFO (on_vfo_freq_change). Set before the move */
@@ -848,6 +849,7 @@ void radio_set_tx_freq(int32_t freq) {
     }
     radio_lock();
     hw_vfo_set_freq(vfo, freq - cfg_transverter_shift_for(freq));
+    atomic_store(&tx_vfo_freq, freq);
     atomic_store(&cur_on_tx, true);
     radio_unlock();
     if (held) {
@@ -2450,8 +2452,13 @@ static void on_vfo_freq_change(Subject *subj, void *user_data) {
     radio_lock();
     bool cur = vfo == param_i_get(cfg_band_current_vfo);
     bool ptt = atomic_load(&ptt_moved);
+    /* An app's or a TCI client's over (the modem keyed) with the VFO in use on its TX frequency: it stays there to the
+     * over's end (radio_set_tx_freq(0) after the modem lets go sends the dial). The knob under a TCI over in split sent
+     * the X6200's VFO A, on B's frequency for it, back to the dial: the rest of the over went out on A (12-05, orch
+     * txp-split-ptt) */
+    bool over = cur && !ptt && atomic_load(&modem_on) && atomic_load(&cur_on_tx);
     if (cur) {
-        atomic_store(&cur_on_tx, ptt);      /* on the dial, not an app's TX frequency: it keys here (band_hold_early) */
+        atomic_store(&cur_on_tx, ptt || over);  /* else on the dial, not a TX frequency: it keys here (band_hold_early) */
     }
     /* The VFO in use where the X6200's WR12 receives (#134): the base on the WR12's IF, held at 0 W and its open TX
      * shut before it goes there (open_tx_look), whatever the frequency allows (54-55 MHz with TX outside the bands on);
@@ -2459,7 +2466,7 @@ static void on_vfo_freq_change(Subject *subj, void *user_data) {
      * wait for its release: the hold and a transverter's limit look at where it goes, before it goes (in a band key's
      * round this VFO hears first, the other one is told after). Where it may not transmit it does not go: at 0 W alone
      * RF came out on 2 m (#176). It stays where it was until the look that change brings holds and stops the key */
-    bool    wr12 = cur && !ptt && wr12_takes(new_val);
+    bool    wr12 = cur && !ptt && !over && wr12_takes(new_val);
     int32_t base = wr12 ? WR12_IF_HZ : new_val - shift;
     int32_t look = new_val;
     bool    stay = false;
@@ -2467,6 +2474,12 @@ static void on_vfo_freq_change(Subject *subj, void *user_data) {
         look = radio_tx_freq();
         base = look - cfg_transverter_shift_for(look);
         stay = cfg_tx_refusal(look) != NULL;
+        if (!stay) {
+            atomic_store(&tx_vfo_freq, look);
+        }
+    } else if (over) {
+        look = atomic_load(&tx_vfo_freq);   /* the base is there already: nothing is sent */
+        stay = true;
     }
     if (wr12) {
         band_hold_set(true);

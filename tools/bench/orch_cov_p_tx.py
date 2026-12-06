@@ -187,6 +187,50 @@ def _ocr_like(text, expect):
     return re.search(_loose_re(expect), oa.squash(text)) is not None
 
 
+# The TX panel's title (Show TX info: "CW - 14.050.000") in the GUI's 7x12 px font, read glyph by glyph: tesseract
+# read its 5 as 8 or 4 (the slashed zero) and found 14.060.000 in the header's split line (14.050.000 / 14.060.000)
+# beside it (12-05, txp-split-cw). Glyphs not listed read '?'
+TX_PANEL_TITLE = (160, 128, 640, 166)
+_PANEL_GLYPHS = {
+    "0": ".#####.|#.....#|#.....#|#....##|#...#.#|#..#..#|#.#...#|##....#|#.....#|#.....#|#.....#|.#####.",
+    "1": "..#..|.##..|#.#..|..#..|..#..|..#..|..#..|..#..|..#..|..#..|..#..|#####",
+    "4": "......#|.....##|....#.#|...#..#|..#...#|.#....#|#.....#|#.....#|#######|......#|......#|......#",
+    "5": "#######|#......|#......|#......|#......|######.|......#|......#|......#|#.....#|#.....#|.#####.",
+}
+
+
+def _panel_title(path, box=TX_PANEL_TITLE, light=100):
+    """The TX panel's title on a picture as its glyphs read ('?' for one not in _PANEL_GLYPHS, '.' a dot, ' ' a gap
+    wider than the font's own), '' without the picture"""
+    if not path or not os.path.exists(path):
+        return ""
+    from PIL import Image
+    im = Image.open(path).convert("L").crop(box)
+    px = im.load()
+    lit = [[px[x, y] > light for x in range(im.width)] for y in range(im.height)]
+    rows = [y for y in range(im.height) if any(lit[y])]
+    if not rows:
+        return ""
+    y0, y1 = rows[0], rows[-1]
+    cols = [any(lit[y][x] for y in range(y0, y1 + 1)) for x in range(im.width)] + [False]
+    out, start, last = "", None, None
+    for x, c in enumerate(cols):
+        if c and start is None:
+            if last is not None and x - last > 5:
+                out += " "
+            start = x
+        elif not c and start is not None:
+            ink = [y for y in range(y0, y1 + 1) if any(lit[y][start:x])]
+            if x - start <= 2 and ink and ink[0] >= y1 - 2:
+                out += "."
+            else:
+                top = ink[0] if ink else y0
+                pic = "|".join("".join("#" if lit[y][i] else "." for i in range(start, x)) for y in range(top, top + 12))
+                out += next((g for g, t in _PANEL_GLYPHS.items() if t == pic), "?")
+            start, last = None, x
+    return out
+
+
 # ---- the screen's words and their colours (tesseract's word boxes) ----
 
 def _word_boxes(path, words, box=None, scale=3):
@@ -4093,7 +4137,8 @@ def t_split_ptt(o):
 def t_split_cw(o, hands=False):
     """The X6200 in split (A 14.050 CW, B 14.060 CW; the X6100 on A decoding): the GUI's CW key stays on the listen VFO
     A: TCI CW, the remote's cwsend (the radio's own keyer), MSG > CW and the CW Keyboard's typed text each decoded by
-    the X6100 on 14.050; the TX panel (Show TX info) says 14.050.000 while it sends, not 14.060 (a picture, OCR).
+    the X6100 on 14.050; the TX panel (Show TX info) says 14.050.000 while it sends, not 14.060 (a picture, its title
+    read glyph by glyph: _panel_title).
     hands (txp-split-cw-hands: the owner at the X6200, owner_ok_atu_tune): also what the base keys itself, the owner's
     paddle in the KEY jack (decoded on A) and the hand mic's PTT with A in AM (A's carrier heard, not B), and the radio's
     tuner's carrier (the ATU's long press: heard on A). Split and B put back"""
@@ -4134,8 +4179,10 @@ def t_split_cw(o, hands=False):
                             S.wait("on the air", lambda: S.tx or watch.why or not th.is_alive(), 250 if hands else 8)
                             time.sleep(1.2)
                             if name == "tci":
-                                p, txt = oa.shot_text(o, S, f"txp-split-cw TX panel {name}")
-                                got.update(panel_a=_ocr_like(txt, "14050000"), panel_b=_ocr_like(txt, "14060000"))
+                                p = oa.shot(o, S, f"txp-split-cw TX panel {name}")
+                                title = _panel_title(p).replace(" ", "")
+                                got.update(panel=title, panel_a="14.050.000" in title,
+                                           panel_b=re.search(r"14\.0[^5]0\.000", title) is not None)
                         finally:
                             _joined(th, kg, 260 if hands else 45)
                         time.sleep(1.5)

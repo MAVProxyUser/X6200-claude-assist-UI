@@ -5241,7 +5241,11 @@ v0.3.12.49 only once the radio had left the band and come back).
   the VFO you listen on and left split on: an X6100 sent FT8 1325 Hz above B
   whatever its offset, and the X6200's base sends these from VFO A in split
   (an FT8 CQ at 1200 Hz with a +700 Hz shift was heard at VFO A + 1325 Hz,
-  575 Hz below where it belonged).
+  575 Hz below where it belonged). The knob turned during such a
+  transmission (or the dial set by the remote or a client) moves the dial,
+  not the transmission: it ends where it started and the VFO goes to the
+  new dial after. Up to v0.3.12.49 the knob under a TCI over in split sent
+  the rest of the over out on the dial.
 - On the X6200 PTT does the same: the PTT key, the walkie screen, CAT, TCI
   and the browser Panel go out on the TX frequency, in the mode of the VFO you
   listen on, and that VFO comes back after. Its base keys the VFO you listen
