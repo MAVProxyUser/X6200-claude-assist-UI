@@ -3866,6 +3866,10 @@ def textlog_back(host, before):
         bench.ssh(host, "; ".join(cmds))
 
 
+APP_FREQS = "/mnt/app_freqs"         # app_window.c: each app's dial and mode ("<app> <Hz> <mode>"), read as it opens
+OLIVIA_MEM = "Olivia 14071000 3"     # 14.071 USB-D, the Olivia app's 20 m dial
+
+
 def olivia_text(o, a, b, label):
     """Both radios' Olivia apps open on their dial (each app's memory: alike, else refused), a macro OLIVIA_TEXT added
     to the sender's list (its file kept and put back after), sent by its page key at 0.1 W; the listener's text log:
@@ -3902,6 +3906,12 @@ def olivia_text(o, a, b, label):
             o.changing += 1
             try:
                 o.both_page("G")
+                # one Olivia memory on both first (app_window.c reads it as the app opens): the X6200's had become
+                # 1.8255 MHz where the X6100's was 14.071 (sy3-text-log, 12-05), and the apps opened apart
+                for r in (L, S):
+                    bench.ssh(r.host, f"touch {APP_FREQS}; grep -v '^Olivia ' {APP_FREQS} > {APP_FREQS}.bench; "
+                                      f"echo '{OLIVIA_MEM}' >> {APP_FREQS}.bench; mv {APP_FREQS}.bench {APP_FREQS}",
+                              timeout=15)
                 for r in (L, S):
                     ab.open_listed(r, "olivia", "contestia")
                 if ab.app_name(S) != ab.app_name(L):
