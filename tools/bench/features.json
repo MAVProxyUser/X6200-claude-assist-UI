@@ -9277,7 +9277,7 @@
  {
   "id": "cwkbd-speed",
   "area": "app-cw-kbd",
-  "feature": "Turning the MFK or the arrows sets 5-60 WPM, the same as KEY > Speed, shown in the head",
+  "feature": "Turning the MFK or the arrows sets 5-50 WPM, the same as KEY > Speed, shown in the head",
   "radios": [
    "x6100",
    "x6200"

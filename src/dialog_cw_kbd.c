@@ -10,6 +10,7 @@
 #include "dialog_cw_kbd.h"
 #include "voice.h"
 
+#include "board.h"
 #include "buttons.h"
 #include "cfg/cfg_api.h"
 #include "cw.h"
@@ -298,10 +299,12 @@ static void stop(void) {
     timer_cb(NULL);
 }
 
+/* KEY Speed's own range (BOARD_KEY_SPEED_MIN-MAX, 5-50 WPM, as KEY > Speed and TCI have it): up to v0.3.12.49 the
+ * steps went to 60, which the setting never took, its 50 shown and said again (orch txcore3-cwkbd-open, 12-06) */
 static void change_speed(int d) {
     int32_t v = param_i_get(cfg_key_speed) + d;
 
-    if (v >= 5 && v <= 60) {
+    if (v >= BOARD_KEY_SPEED_MIN && v <= BOARD_KEY_SPEED_MAX) {
         param_i_set(cfg_key_speed, v);
     }
     update_view();

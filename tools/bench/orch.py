@@ -137,7 +137,9 @@ def test_code(t):
 
 OWNER_KINDS = {"internet": "the internet apps' session", "bt": "the Bluetooth devices on and paired",
                "gps": "a GPS fix (the Bluetooth GPS on)", "hands": "someone at the radio for the steps it asks",
-               "hackrf": "the HackRF cabled to the X6200 (the hackrf profile)"}
+               "hackrf": "the HackRF cabled to the X6200 (the hackrf profile)",
+               # a radio's speaker loud into the other's mic: it screeches in the owner's room (12-06, at night)
+               "loud": "a radio's speaker played loud into the other's mic, heard in the room"}
 
 
 def owner_gate(kind, what):
@@ -4280,6 +4282,7 @@ def g_voiceprint(o, mic, speaker, label, f=14200000):
     when (1) mic's G voiceprint, pictured twice on the air (mid-over and at the end), shows the steps in order, every
     step in one of the pictures, (2) mic's own capture of its over (its monitor, on the processor's capture line)
     holds them in order, (3) the over reaches the speaker radio's receiver (its passband up through 80 % of the steps)"""
+    owner_gate("loud", f"{speaker}'s speaker played into {mic}'s mic")
     import subprocess
     import acoustic as ac
     M, Sp = o.r[mic], o.r[speaker]
@@ -4414,6 +4417,7 @@ def comp_mic_test(o, mic, speaker, f=14200000, vol=VP_VOL):
     1:1. On a base without a compressor (radio_caps without HW_CAP_COMP: Xiegu's own X6100 base, which at 4:1 sent
     its mic as at 1:1, 2026-11-25): PASS when Comp is offered nowhere, MFK 2:4 without it and the remote refusing
     'set comp 4' and 'cfg comp 4' with Comp as found (radio.c sends it to no such base)"""
+    owner_gate("loud", f"{speaker}'s speaker played into {mic}'s mic")
     import subprocess
     import acoustic as ac
     import orch_cable as oc

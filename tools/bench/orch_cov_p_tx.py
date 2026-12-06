@@ -2681,6 +2681,7 @@ def t_mic_gain(o, s, l):
     (imic) MIC_LO, then MIC_HI: at least MIC_MIN_DB louder; Input Hand (mic 1, no hand mic plugged): MIC_NONE_DB under
     the built-in; Input Auto (mic 2): as the built-in. The state's mic follows each; l's S-meter rises with the gain too
     (said). The defaults (Hand 20, Built-in 30) read; every setting and l's volume put back"""
+    H.owner_gate("loud", f"{l}'s speaker played into {s}'s mic")
     import numpy as np
     S, L = o.r[s], o.r[l]
     res = {"defaults": {"hmic": oa.cfg(S, "hmic"), "imic": oa.cfg(S, "imic")}}

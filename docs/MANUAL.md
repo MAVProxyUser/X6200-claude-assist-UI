@@ -7503,8 +7503,9 @@ open it too (Settings > Keys > PAGE KEYS, LONG PRESS: APP CW Keyboard).
   the on-screen keyboard. Turn the MFK to a key and press to type it; OK (the
   tick) keys the line, the keyboard key at the bottom left closes it without
   sending. With a line typed on a keyboard, the MFK press or Send keys it.
-- Turning the MFK (or the arrow keys) sets the speed, 5 to 60 WPM, the same
-  as KEY > Speed; the head of the window shows it.
+- Turning the MFK (or the arrow keys) sets the speed, 5 to 50 WPM, the same
+  as KEY > Speed; the head of the window shows it. Up to v0.3.12.49 the steps
+  went on past 50 to 60, which KEY Speed never took: it stayed at 50.
 - The log: what was sent dim, the line on the air bright up to the key and
   highlighted after it, the queue grey, on as many rows as it takes, the
   newest at the bottom. On the right READY, ON AIR or NOT CW. Up to v0.3.12,

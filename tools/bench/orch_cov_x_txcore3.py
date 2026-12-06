@@ -558,8 +558,8 @@ def _speed_turn(o, r, c, knob_or_keys, want, label):
 def t_cwkbd(o, arrows=False):
     """The CW Keyboard on each radio in turn, 14.200 USB (it keys nothing out of CW): 'open 117' (APP > CW Keyboard):
     the window (state win), its head 'CW KEYBOARD - N WPM' on the screen, Send/Stop/Clear/Close; the MFK 3 clicks:
-    KEY Speed +3 (cfg?), TCI's cw_keyer_speed told the same, the head shows it; 3 back; from 59 three clicks stop at
-    60, from 6 at 5. With arrows (the keyboard, needs "bt"): Up and Right +1 each, Down and Left -1 each, the same three
+    KEY Speed +3 (cfg?), TCI's cw_keyer_speed told the same, the head shows it; 3 back; from 49 three clicks stop at
+    50 (KEY Speed's own top: the window's steps went to 60 before 12-06, the setting stayed 50), from 6 at 5. With arrows (the keyboard, needs "bt"): Up and Right +1 each, Down and Left -1 each, the same three
     ways. Closed; then Settings > Keys' APP long press set to 'APP CW Keyboard' (put back): APP held on the classic
     screen opens it"""
     if arrows:
@@ -572,7 +572,7 @@ def t_cwkbd(o, arrows=False):
             out = res.setdefault(n, {})
             dev = wc._kbd_dev(r)[0] if arrows else None
             s0 = int(oa.cfg(r, "key_speed"))
-            with oa.cfg_kept(r, {"key_speed": s0 if 8 <= s0 <= 56 else 20}):
+            with oa.cfg_kept(r, {"key_speed": s0 if 8 <= s0 <= 46 else 20}):
                 c = _tci_listen(r)
                 try:
                     with o.step(f"{n}: 'open 117': the CW Keyboard, its head and buttons") as st:
@@ -603,9 +603,9 @@ def t_cwkbd(o, arrows=False):
                                 raise Refused(f"{n}: KEY Speed {got['cfg']}: TCI told {got['tci']}, the head "
                                               f"{got['head_text']!r} ({want} wanted)")
                         st.confirm(f"{sp} -> {sp + 3} -> {sp}")
-                    with o.step(f"{n}: 5 to 60 WPM: from 59 three up stop at 60, from 6 three down at 5") as st:
-                        bench.cfg_set(r, "key_speed", 59)
-                        top = _speed_turn(o, r, None, lambda: oa.turn(r, "mfk", 3, CWK_NAMES, rest=0.6), 60,
+                    with o.step(f"{n}: 5 to 50 WPM: from 49 three up stop at 50, from 6 three down at 5") as st:
+                        bench.cfg_set(r, "key_speed", 49)
+                        top = _speed_turn(o, r, None, lambda: oa.turn(r, "mfk", 3, CWK_NAMES, rest=0.6), 50,
                                           "cwkbd top")
                         bench.cfg_set(r, "key_speed", 6)
                         bot = _speed_turn(o, r, None, lambda: oa.turn(r, "mfk", -3, CWK_NAMES, rest=0.6), 5,
@@ -648,7 +648,7 @@ def t_cwkbd(o, arrows=False):
                     raise Refused(f"{n}: APP held opened {out['long_press']!r}, not the CW Keyboard")
                 st.confirm(out["long_press"])
         return True, "the CW Keyboard on both: opened by APP and by APP's long press, its speed by the MFK" + \
-            (" and the arrows" if arrows else "") + " (TCI and the head the same, 5-60): " + \
+            (" and the arrows" if arrows else "") + " (TCI and the head the same, 5-50): " + \
             str({n: res[n].get("ends") for n in o.r}), res
     except Refused as e:
         if _gate(e):
@@ -767,10 +767,17 @@ def _trainer_rx_open(o, r):
 
 
 def _trainer_rx_close(o, r):
+    """Closed as the operator would: the mode the trainer found is its to give back, so the dial alone is kept
+    (close_apps' keep_dial put r back in the trainer's CW and the give-back read 4, 12-06); the other radio given r's
+    dial and mode"""
     o.changing += 1
     try:
         r.take_control()
-        bench.close_apps(r)
+        f = int(r.state.get("freq") or 0)
+        bench.close_apps(r, keep_dial=False)
+        bench.settled(r)
+        if f:
+            bench.ensure(r, {"freq": f})
         bench.ensure(o.r[_other(r.name)], {"freq": int(r.state.get("freq", 0)), "mode": int(r.state.get("mode", USB))})
     finally:
         o.changing -= 1
@@ -829,11 +836,13 @@ def t_cwtrainer_rx(o, n):
             st.confirm(f"{during} -> {turned} dBm")
         with o.step(f"{n}: closed: the meter back, RF gain 80, the mode back") as st:
             _trainer_rx_close(o, r)
+            res["mode_out"] = _st(r, "mode")
             o.both({"freq": f, "mode": USB})
             after = _meter(r)
-            res.update(after=after, rfg_out=_st(r, "rfg"), mode_out=_st(r, "mode"))
-            if after is None or abs(after - before) > 4 or res["rfg_out"] != 80:
-                raise Refused(f"{n}: closed: the meter {after} dBm ({before:.1f} before), RF gain {res['rfg_out']}")
+            res.update(after=after, rfg_out=_st(r, "rfg"))
+            if after is None or abs(after - before) > 4 or res["rfg_out"] != 80 or res["mode_out"] != USB:
+                raise Refused(f"{n}: closed: the meter {after} dBm ({before:.1f} before), RF gain {res['rfg_out']}, "
+                              f"mode {res['mode_out']} ({USB} before it opened)")
             st.confirm(f"{after:.1f} dBm")
         with o.step(f"{n}: opened again, the GUI restarted with it open (a power-off): the setting sent at the "
                     f"start") as st:
@@ -938,6 +947,7 @@ def t_comp_ratio(o):
     frames at +1000 Hz read: the loud-to-soft spread (90th less 10th percentile) at 4:1 at least 3 dB under 1:1's (12 dB
     carried at 1:1 at least); the base's three levels: 2 and 3 alike, 4 and 7 alike (within 2 dB), 8 no wider than 4.
     Comp as found after"""
+    H.owner_gate("loud", "the X6100's speaker played into the X6200's mic")
     import suite_air_a as aa
     a, b = H.A, H.B
     M, Sp = o.r[b], o.r[a]
@@ -4124,7 +4134,7 @@ SINGLES = [
     ("txcore3-iambic-default", t_iambic_default, 300, "both RX (each GUI restarted twice, planned)", "KEY Iambic B with "
      "no row in params.db, nothing written for it; tools/iambic_default"),
     ("txcore3-cwkbd-open", lambda o: t_cwkbd(o), 240, "both RX (nothing keyed: USB)", "the CW Keyboard by APP and APP's "
-     "long press, its speed by the MFK (TCI and its head the same, 5-60)"),
+     "long press, its speed by the MFK (TCI and its head the same, 5-50)"),
     ("txcore3-cwkbd-arrows", lambda o: t_cwkbd(o, arrows=True), 300, "both RX (nothing keyed: USB)", "the CW Keyboard "
      "with the keyboard's arrows setting the speed too (needs the keyboard)"),
     ("txcore3-cw-msg-web", t_cw_msg_web, 240, "both RX", "the web's CW messages added, edited, refused, deleted; MSG > CW "
