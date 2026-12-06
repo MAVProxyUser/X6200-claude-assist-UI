@@ -2383,17 +2383,22 @@ def _l_level(L, t0, t1):
     return round(sum(m) / len(m), 1) if m else None
 
 
-def _l_on(L, S, t0, t1=None, settle=XV_SETTLE_S):
+def _l_on(L, S, t0, t1=None, settle=XV_SETTLE_S, marks=False):
     """L's S-meter (median, dBm) in t0..t1 while S was on the air, each over's first settle s left out: the like-for-like
     level of an over. A TCI over keys about 3 s after its client starts, so a window from the client's start took 2 s
-    of no signal into the 0.1 W reference and put it 6-10 dB low (12-05: both radios 'over the reference')"""
+    of no signal into the 0.1 W reference and put it 6-10 dB low (12-05: both radios 'over the reference'). marks: a
+    keyed over's (CW) level while the key is down, the readings' 90th percentile: the median of a CW over is its gaps'
+    (12-05: -105 dBm under a -67 tone, a limit it could never pass)"""
     t1 = t1 or time.time()
     vals = []
     for a, b in oc.tx_spans(S, t0 - 30.0, t1):
         lo, hi = max(a + settle, t0), min(b or t1, t1) - 0.3
         if hi > lo:
             vals += oc.meters(L, lo, hi)
-    v = _med(vals)
+    if marks and vals:
+        v = sorted(vals)[min(len(vals) - 1, int(0.9 * len(vals)))]
+    else:
+        v = _med(vals)
     return None if v is None else round(v, 1)
 
 
@@ -2488,7 +2493,7 @@ def t_xvtr_held(o, s, l):
                     time.sleep(0.8)
                     L.cw = ""
                     t0, t1 = oc.tci_cw(o, S, "TEST TEST", watch)
-                    cw.update(l=_l_on(L, S, t0, time.time(), settle=0.5), text=oc.cw_settled(L),
+                    cw.update(l=_l_on(L, S, t0, time.time(), settle=0.5, marks=True), text=oc.cw_settled(L),
                               w=max(_watts(S, t0, t1), default=None))
                 with o.step(f"{s}: TCI CW from 144.174 (CW), {l} on 28.174 CW decodes it") as st, \
                         oc.cfg_kept(S, oc.CW_DEC_SPEED):
