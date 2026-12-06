@@ -14585,6 +14585,19 @@
   "manual_ref": "### Transmitting from the browser"
  },
  {
+  "id": "cw-stop-remote",
+  "area": "remote",
+  "feature": "'cwstop' stops a message the radio's keyer is sending (cwsend's, MSG > CW's, a beacon's), operate alone as 'ft8 stop'; the bench's stop sends it with 'ft8 stop', 'key PTT 0' and 'tune 0'",
+  "radios": [
+   "x6100",
+   "x6200"
+  ],
+  "needs": "cable",
+  "how_to_confirm": "0.1 W into the pad, CW on 14.040 at 28 WPM: 'cwsend' a long text, 'cwstop' 1.5 s in: off within 1 s, nothing keyed for 3 s; the same by the bench's stop",
+  "suite_has": null,
+  "manual_ref": null
+ },
+ {
   "id": "panel-ext-tune-refused",
   "area": "remote",
   "feature": "TUNE refused like PTT: view-only, no-TX session, control elsewhere, a frequency the radio does not tune ('err tune: ...')",

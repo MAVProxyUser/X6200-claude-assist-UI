@@ -78,6 +78,7 @@
  *  or the CW Keyboard's line (sent);
  *  "hkey VM|UP|DOWN|F1|F2|F3 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
  *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it;
+ *  "cwstop" stops a message the keyer is sending, as a paddle's break (operate alone, as "ft8 stop");
  *  "nodata 1|0" has the GUI refuse as if the base sent no data (60 s at most), for the bench's refusal tests.
  *  A panel thread reads the radio (the settings' getters are safe from any thread, as the TCI
  *  server uses them) and tells the panel clients what changed every 50 ms. The apps: the FT8
@@ -2179,6 +2180,13 @@ static void cwsend_apply(void *arg) {
         cw_encoder_send(t, false);
 }
 
+/* "cwstop": a message the keyer is sending (any: cwsend's, MSG > CW's, a beacon's) stopped. LVGL thread */
+static void cwstop_apply(void *arg) {
+    (void)arg;
+    if (cw_encoder_state() != CW_ENCODER_IDLE)
+        cw_encoder_stop();
+}
+
 /* The JS8 messages kept for a page that opens later, ours too. A message still coming in has one place, written
  * again as its frames arrive (the same msg_id), so the page grows its row */
 #define JS8_RING 64
@@ -3460,6 +3468,14 @@ static void handle_text(client_t *c, char *text) {
             return;
         }
         scheduler_put(cwsend_apply, t, strlen(t) + 1);
+        return;
+    }
+    if (!strcmp(text, "cwstop")) {          /* the keyer's message stopped, as a paddle's break (the bench's stop) */
+        /* Operate alone, without control or TX, as "ft8 stop": stopping puts nothing on the air. The bench's stop sent
+         * "key PTT 0", "tune 0" and "ft8 stop", and a "cwsend" message kept the X6100 keyed 5 s after it (12-06) */
+        if (!allowed(c, ROLE_OPERATE, false))
+            return;
+        scheduler_put(cwstop_apply, NULL, 0);
         return;
     }
     if (!strncmp(text, "hkey ", 5)) {       /* a hand mic key (the bench's): "hkey VM|UP|DOWN|F1|F2|F3 1|0" */

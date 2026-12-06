@@ -320,8 +320,9 @@ class Radio:
         return float(self.state.get("pwr", 99))
 
     def stop(self):
-        """Everything that may send stopped, as far as this session may"""
-        for cmd in ("ft8 stop", "key PTT 0", "tune 0"):
+        """Everything that may send stopped, as far as this session may: the keyer's message too ("cwstop": a cwsend
+        message kept the X6100 keyed 5 s past a stop, 12-06)"""
+        for cmd in ("ft8 stop", "cwstop", "key PTT 0", "tune 0"):
             try:
                 self.send(cmd)
             except OSError:

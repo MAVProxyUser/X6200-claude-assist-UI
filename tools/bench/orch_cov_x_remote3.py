@@ -2741,6 +2741,53 @@ def t_ext_tune(o, s, l):
         oa.home_both(o)
 
 
+# ==== 'cwstop': the keyer's message stopped, alone and in the bench's stop (cw-stop-remote) ====
+
+CWSTOP_TEXT = "TEST TEST TEST TEST TEST TEST"   # about 13 s at the 28 WPM the over sets: far past each stop
+
+
+def t_cwstop(o, s, l):
+    """s's keyer sending a long text ('cwsend', 0.1 W into the cable, l listening, the Watch on both, CW on 14.040):
+    'cwstop' 1.5 s into it takes s off the air within 1 s and nothing more is keyed for 3 s; then the bench's own stop
+    (bench.Radio.stop: 'ft8 stop', 'cwstop', 'key PTT 0', 'tune 0') does the same. Up to 12-06 that stop left out the
+    keyer, and a cwsend message kept the X6100 keyed 5 s past it"""
+    import orch_cable as oc
+    S = o.r[s]
+    res = {}
+    try:
+        def body(watch):
+            for key, stop in (("cwstop", lambda: S.send("cwstop")), ("the bench's stop", S.stop)):
+                with o.step(f"{s}: its keyer's long text, '{key}' 1.5 s in: off within 1 s, nothing more") as st:
+                    with oc.cfg_kept(S, {"key_speed": oc.CW_WPM_FAST}):
+                        time.sleep(1.5)
+                        S.send(f"cwsend {CWSTOP_TEXT}")
+                        S.wait("the keyer on the air", lambda: S.tx or watch.why, 4)
+                        time.sleep(1.5)
+                        if watch.why:
+                            raise Refused(watch.why)
+                        t0 = time.time()
+                        stop()
+                        S.wait(f"off the air after '{key}'", lambda: not S.tx, 5)
+                        off_s = round(time.time() - t0, 2)
+                        t1 = time.time()
+                        time.sleep(3.0)
+                        again = _keyed_since(S, t1)
+                    res[key] = {"off_s": off_s, "keyed again": again}
+                    if off_s > 1.0 or again:
+                        raise Refused(f"{s}: '{key}' mid-message: {res[key]}")
+                    st.confirm(str(res[key]))
+        H.over(o, s, l, oc.F_CW, 4, f"remote3-cwstop {s}", body)
+        return True, f"{s}'s keyer stopped mid-message: {res}", res
+    except CATCH as e:
+        return False, str(e), res
+    finally:
+        try:
+            S.send("cwstop")
+        except OSError:
+            pass
+        oa.home_both(o)
+
+
 # ==== FT8 decodes to the page, the last rows to a later page (panel-ft8-decodes) ====
 
 FT8R_KEYS = ("id", "t", "x", "c", "g", "f", "snr", "me", "w", "d", "k")
@@ -3906,6 +3953,7 @@ for _s, _l in (("x6100", "x6200"), ("x6200", "x6100")):
     COVERS.update({
         f"remote3-panel-mic {_s}>{_l}": (["panel-mic-ptt"], []),
         f"remote3-ext-tune {_s}>{_l}": (["panel-ext-tune", "panel-tx-meters"], []),
+        f"remote3-cwstop {_s}>{_l}": (["cw-stop-remote"], []),
         f"remote3-ft8-decodes {_s}>{_l}": (["panel-ft8-decodes"], []),
         f"remote3-tci-quiet {_s}>{_l}": (["tci-speaker-quiet-during-client-tx"], []),
         f"remote3-wl-tune {_s}>{_l}": (["wavelog-tune-from-wavelog"], []),
@@ -3982,6 +4030,8 @@ def tests(Test, A, B):
              "W: four of four decoded, the meter levelled at 1 W, no hot start", t_tci_level, 300),
         *both_ways("remote3-panel-mic", "the Panel's Mic (a fake microphone) keys over TCI with the page's key and is "
                    "heard; Mic off, PTT keys the radio's own mic", t_panel_mic, 120),
+        *both_ways("remote3-cwstop", "the keyer's long text at 0.1 W stopped 1.5 s in by 'cwstop' and by the "
+                   "bench's stop: off within 1 s, nothing more keyed", t_cwstop, 90),
         *both_ways("remote3-ext-tune", "TUNE from the page at 0.5 W: tune/tune_s/tx, 't W SWR ALC' (none in RX), the "
                    "lease's end said, 'tune 0' at once", t_ext_tune, 90),
         *both_ways("remote3-ft8-decodes", "an FT8 CQ decoded to the page as 'ft8r' with every field, the last rows to "
