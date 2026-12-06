@@ -3202,6 +3202,8 @@ def t_ft8_nonstd(o, s, l):
                 st.confirm(str(res["jt9"]))
         return True, f"{s}'s non-standard CQ decoded by {l} and by WSJT-X's jt9: {res['jt9']}", res
     except Refused as e:
+        if str(e).startswith("needs the owner's word"):
+            raise                   # NOT RUN: caught here it was a FAIL (12-06 11:02, no jt9 on the bench computer)
         return False, str(e), res
     finally:
         if rec is not None:
