@@ -516,7 +516,8 @@ def t_iambic_default(o):
 # ==== cwkbd-open, cwkbd-speed: the CW Keyboard opened, its speed ====
 
 CWK_NAMES = ("CW Keyboard",)
-CWK_HEAD = (0, 60, 800, 130)        # the window's head under the frequency strip (landscape px)
+CWK_HEAD = (0, 122, 800, 152)       # the window's head line 'CW KEYBOARD - 28 WPM' (landscape px, y ~128-145): a box
+                                    # from 60 to 130 took the title strip and cut the line off (12-05)
 
 
 def _cwk_head(o, r, label):
