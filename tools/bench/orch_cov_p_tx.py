@@ -2224,7 +2224,8 @@ def t_armed_ptt(o, s, l):
     out (tx 1, its meter at the power set, l's spectrum up) with the base taken out of play mode for it as it keys (the
     GUI log's 'ptt: the base out of play mode'; the X6100's base takes no PTT in play mode) and the mode asked 0 on the
     air past its first 0.5 s (the Sentry's), back in play mode after (play 1); locked again (A/B): the PTT refused.
-    What was heard put back"""
+    The X6100's meter reads its voice overs high: when it reads over 0.3 W its own TUNE at 0.1 W is l's reference,
+    the over at most 10 dB above it (1 W). What was heard put back"""
     S, L = o.r[s], o.r[l]
     res = {}
     heard0 = S.state.get("heard")
@@ -2287,6 +2288,18 @@ def t_armed_ptt(o, s, l):
                               "play_after": S.state.get("play"), "w": _med(_watts(S, t0 + 1.0, t1)),
                               "heard": _rise(q, _lvl(L, F_USB, t0 + 1.0, t1, 600)), "page": S.state.get("pg")}
                 st.confirm(str(res["ptt"]))
+            if "6100" in s and (res["ptt"]["w"] or 0) > 0.3:
+                # The X6100's factory base reads its voice overs high (below): its own TUNE carrier at 0.1 W on the
+                # same path is the measure, l's ear the meter
+                with o.step(f"{s}: its TUNE at 0.1 W, {l}'s reference for the over") as st:
+                    got = {}
+                    try:
+                        with oc.cfg_kept(S, {"tune_pwr": 0.1, "tune_time": 5}):
+                            _tune_in(o, s, l, watch, got, 5, H.W)
+                    except Refused as e:
+                        got["err"] = str(e)
+                    res["tune_ref"] = got
+                    st.confirm(str(got))
             with o.step(f"{s}: locked again (A/B): the PTT refused") as st:
                 o.changing += 1
                 try:
@@ -2306,13 +2319,24 @@ def t_armed_ptt(o, s, l):
             bad.append(f"armed: {res['key_msg_went']} WENT ON THE AIR")
         if not p["on_air"] or (p["heard"] or 0) < HEARD_DB:
             bad.append(f"the armed PTT: on the air {p['on_air']}, heard {p['heard']} dB")
-        look = []
+        look, meter = [], ""
         if p["w"] is not None and p["w"] > 0.3:
             # The X6100's factory base reads its voice overs high (SSB 1-1.9 W at 0.1 W, 11-28): in AM with the hand
-            # mic live it read 2.6 W where the X6200 heard it 6 dB over its 0.1 W TCI tone (12-05). Logged, by eye
-            if "6100" in s:
-                look.append(f"the armed PTT's meter read {p['w']} W at PWR 0.1 W (heard {p['heard']} dB): the "
-                            f"X6100's voice-mode meter, by eye")
+            # mic live it read 2.6 W where the X6200 heard it 6 dB over its 0.1 W TCI tone (12-05), 2.5 W heard
+            # 71.3 dB where its 0.1 W TUNE was heard 66 (txp-tune-settings). Judged against its own 0.1 W TUNE on the
+            # same path: at most 10 dB over it (1 W, the cable's rule), the meter logged
+            ref = res.get("tune_ref") or {}
+            if "6100" in s and ref.get("heard") is not None and p["heard"] is not None:
+                over = round(p["heard"] - ref["heard"], 1)
+                if over > 10.0:
+                    bad.append(f"the armed PTT heard {over} dB over the X6100's own 0.1 W TUNE: OVER 1 W (its meter "
+                               f"{p['w']} W)")
+                else:
+                    meter = (f"; its meter {p['w']} W, the factory base's voice-mode meter: heard {over} dB over its "
+                             f"own 0.1 W TUNE ({ref['heard']} dB), under 1 W")
+            elif "6100" in s:
+                look.append(f"the armed PTT's meter read {p['w']} W at PWR 0.1 W (heard {p['heard']} dB), no TUNE "
+                            f"reference ({ref.get('err') or ref}): the X6100's voice-mode meter, by eye")
             else:
                 bad.append(f"the armed PTT read {p['w']} W at PWR 0.1 W")
         if p["play_on_air"] != [0]:
@@ -2327,7 +2351,7 @@ def t_armed_ptt(o, s, l):
             return False, f"{s}: " + "; ".join(bad + look), res
         said = (f"{s}: armed on A with the SDR playing: KEY and MSG sent nothing; the PTT on the air ({p['w']} W, "
                 f"heard {p['heard']} dB) with the base out of play mode, back in it after; locked: refused "
-                f"{res['locked']['said']}")
+                f"{res['locked']['said']}{meter}")
         return (None if look else True), said + (f"; LOOK: {'; '.join(look)}" if look else ""), res
     except Refused as e:
         return False, str(e), res
@@ -4832,8 +4856,8 @@ PAIRS = [
      "saying why"),
     ("txp-tune-settings", t_tune_settings, 150, "TUNE power 0.1 W and its limit 5 s and 8 s read back, said, kept; PWR "
      "1 W does not move TUNE's level"),
-    ("txp-armed-ptt", t_armed_ptt, 90, "the Sentry's A armed with the SDR on the speaker: KEY and MSG nothing, PTT on "
-     "the air with the base out of play mode, back after"),
+    ("txp-armed-ptt", t_armed_ptt, 100, "the Sentry's A armed with the SDR on the speaker: KEY and MSG nothing, PTT on "
+     "the air with the base out of play mode, back after (the X6100's over against its own 0.1 W TUNE)"),
     ("txp-xvtr-held", t_xvtr_held, 300, "a 0.1 W transverter limit at PWR 1 W: a TCI tone with a QSY, TCI CW, TUNE and "
      "FT8's CQ no louder than 0.1 W on the IF"),
     ("txp-mic-gain", t_mic_gain, 200, "the built-in mic at gain 10 and 40 (the other radio's speaker into it), Input "
