@@ -3720,14 +3720,14 @@ def _bband(sel, t):
     return b if b < 5 else -1
 
 
-def _follow_sel(samples):
-    """The beacons (0..17) whose schedule every (t, dial) sample fits, a sample within 2 s after a slot's start left
+def _follow_sel(samples, skip=2.0):
+    """The beacons (0..17) whose schedule every (t, dial) sample fits, a sample within skip s after a slot's start left
     out (the retune's moment)"""
     out = []
     for sel in range(18):
         ok, hops = True, 0
         for t, f in samples:
-            if t % 10 < 2.0:
+            if t % 10 < skip:
                 continue
             b = _bband(sel, t)
             if b >= 0:
@@ -3847,10 +3847,22 @@ def t_prop_beacons(o, s, l):
                 def watch_one(n, r):
                     samples[n] = _dials(r, 120)
                 oa.each(o, watch_one, wait=150)
-            sels = {n: _follow_sel(v) for n, v in samples.items()}
             hops = {n: len({f for _, f in v}) for n, v in samples.items()}
-            res["follow"] = {"sel": sels, "dials": hops}
+            # each radio's retune after a slot's start: the beacons fitting its dials with the first 2 s of each slot
+            # left out, else 2.5 to 4 s (the X6100's dials fitted none at 2 s, the X6200's beacon 14, 12-06: its band
+            # change slower); its lag said, over 4 s none
+            sels, lag = {}, {}
+            for n, v in samples.items():
+                for skip in (2.0, 2.5, 3.0, 3.5, 4.0):
+                    sels[n] = _follow_sel(v, skip)
+                    if sels[n]:
+                        lag[n] = skip
+                        break
+            res["follow"] = {"sel": sels, "dials": hops, "retune within s": lag}
             if any(not v for v in sels.values()) or any(h < 2 for h in hops.values()):
+                # the dials each second of the last minute (this computer's clock, in the slot), for the next look
+                res["follow"]["dials_seen"] = {n: [(round(t % 180, 1), f // 1000) for t, f in v[::5]][-60:]
+                                               for n, v in samples.items()}
                 raise Refused(f"Follow: {res['follow']}")
             st.confirm(str(res["follow"]))
         with o.step(f"{s} keyed by its keyer across one of its beacon's hops: no retune on the air, the hop after") as st:
