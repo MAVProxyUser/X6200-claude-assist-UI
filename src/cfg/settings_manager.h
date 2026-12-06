@@ -707,9 +707,12 @@ class SettingsManager {
         StorageType::GLOBAL, pending_writes_, &global_params_};
     // TX ranges (#247, tx_ranges.h): the amateur bands (the default, as above), South Korea's ranges, or the own list
     // (TX_RANGES_FILE). The last two win over TX outside the amateur bands. s_tx_ranges_read counts the reads of the
-    // own list's file, so that what follows the ranges looks again after one (cfg_tx_ranges_changed)
-    Parameter<int32_t> p_tx_ranges{"tx_ranges", TX_RANGES_BANDS, TX_RANGES_BANDS, TX_RANGES_OWN,
-        StorageType::GLOBAL, pending_writes_, &global_params_};
+    // own list's file, so that what follows the ranges looks again after one (cfg_tx_ranges_changed). A value it
+    // cannot read (a damaged settings file, a later version's choice) is Ham bands, the default, not the nearest
+    // choice: clipped, 7 read as the own list, which no one chose (txp-tx-ranges, 12-05)
+    Parameter<int32_t> p_tx_ranges{"tx_ranges", TX_RANGES_BANDS,
+        [](int32_t v) { return v >= TX_RANGES_BANDS && v <= TX_RANGES_OWN ? v : (int32_t)TX_RANGES_BANDS; },
+        StorageType::GLOBAL, pending_writes_, {}, &global_params_};
     SubjectT<int32_t>  s_tx_ranges_read{0};
     // The screen's brightness as last set (params.brightness_normal, screen_light.c's backlight_set_normal): the knob
     // line and the VOL 2:2 button follow it (#271). Not stored here, the params table has it

@@ -4889,6 +4889,11 @@ web Display page, Transmitter card). Three choices:
 - Own list: only the ranges in `/mnt/tx_ranges.conf`, for another country's
   rules (below).
 
+A settings file holding a TX ranges value the radio cannot read (damaged, or
+from a later version) starts on Ham bands, the default. Up to now it took the
+nearest choice, so a damaged value could start the radio on the Own list,
+which no one had chosen.
+
 | Band | From | To |
 |---|---|---|
 | 160 m | 1.800 MHz | 1.825 MHz |
