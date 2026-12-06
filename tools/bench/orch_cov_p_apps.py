@@ -110,7 +110,7 @@ _A_LOG = "/tmp/x6100_log.txt"       # the GUI's stderr: SSTV's "TX: keying, <mod
 _A_FOX = "Q9TST"                    # the Fox the FT8 tests play through a radio's TCI (a test call: clean_log takes it)
 _A_GRID = "JO22"                    # orch_cable.TEST_GRID: a test locator, not the station's
 # The two radios' signals apart on purpose in the SCAN CFG tests: the listener's A moves its own dial, mode, filter,
-# AGC, zoom and attenuator as it locks and looks; the sender keys 1000 Hz under the carrier
+# AGC, zoom and attenuator as it locks and looks; the sender keys _A_TONE_HZ under the carrier
 _A_KEEP = ("freq", "mode", "filter", "flo", "fhi", "att", "pre", "agc", "zoom", "rfg")
 
 
@@ -1528,9 +1528,15 @@ def _a_near(v, hz, within=1500):
     return v is not None and abs(int(v) - hz) <= within
 
 
-def _a_free(old, n):
-    """n carriers 3 kHz or more from C LOG's entries as found (a lock adds one; the put-back tells them apart)"""
+def _a_free(old, n, sc=None):
+    """n carriers 3 kHz or more from C LOG's entries as found (a lock adds one; the put-back tells them apart). With C
+    LOG's file set aside (sc.c_log_kept) any of them: a lock within 2 kHz of an entry of its own adds to that one
+    (app_sentry.c hit_add), so the file then goes back whole by a restart (sc.c_log_touched, _a_scan_back). 14.003-14.029
+    holds 9 at most, and two of the X6100's own entries took 3 (12-05: 'C LOG has entries near ... 6 of 9 free')"""
     got = [f for f in _A_CARRIERS if all(abs(f - x) > 3000 for x in old)]
+    if len(got) < n and sc is not None and getattr(sc, "c_log_kept", False) and len(_A_CARRIERS) >= n:
+        sc.c_log_touched = True
+        return list(_A_CARRIERS[:n])
     if len(got) < n:
         raise Refused(f"C LOG has entries near the carriers this test needs ({len(got)} of {n} free)")
     return got[:n]
@@ -1645,14 +1651,20 @@ class _AScan:
             cb.gwait(self.h, lambda g: (g.get("s.rout", 0) != 0) == on, 6)
 
 
+_A_TONE_HZ = 2800      # _a_carrier's tone, its dial this far under the carrier: the X6100 idle is heard at its dial,
+                       # and A keeps off anything within 2.5 kHz of a lock it began for 2 min (app_sentry.c visit at
+                       # track_start, was_visited): a lock on the dial 1 kHz under, let go, kept A off the carrier
+                       # itself (scancfg-whole-stay 'never locked on 14.007', 12-05)
+
+
 def _a_chain(S, tones, watch, out):
-    """S's 1000 Hz tone through its own TCI in stretches (secs each, under the Watch's 16 s), back to back with the
+    """S's _A_TONE_HZ tone through its own TCI in stretches (secs each, under the Watch's 16 s), back to back with the
     gap of a new TCI client between them (about a second, under GO ON AFTER's 3 s): one shell loop on S, its pid kept
     so the Watch's stop ends it. out gets [(start, end)] as the radio said them"""
     oc = _a_oc()
     _a_sp.run(["scp", "-4", "-q", "-o", "BatchMode=yes", os.path.join(oc.HERE, "tci_tone_tx.py"),
                f"root@{S.host}:/tmp/tci_tone_tx.py"], check=True)
-    body = "\n".join(f"python3 /tmp/tci_tone_tx.py '[[1000, {sec:.1f}]]' 0.3 {sec + 1.0:.1f} 50001 0.05"
+    body = "\n".join(f"python3 /tmp/tci_tone_tx.py '[[{_A_TONE_HZ}, {sec:.1f}]]' 0.3 {sec + 1.0:.1f} 50001 0.05"
                      for sec in tones)
     script = f"echo $$ > /tmp/bench_chain.pid\n{body}\nrm -f /tmp/bench_chain.pid\n"
     proc = _a_sp.Popen(["ssh", "-4", "-o", "BatchMode=yes", f"root@{S.host}", "cat > /tmp/bench_chain.sh && "
@@ -1675,7 +1687,7 @@ def _a_chain(S, tones, watch, out):
 
 
 def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=False):
-    """s's carrier at f (USB dial 1000 Hz under it, a 1000 Hz tone) in stretches tones, l's A watched every 0.1 s from
+    """s's carrier at f (USB dial _A_TONE_HZ under it, a tone of that) in stretches tones, l's A watched every 0.1 s from
     before it to after_s s after it: [(t, alock, aheld, freq)], s's spans on the air (its tx history). A's place set
     3 kHz under f first (the remote's dial moves it) and A idle there before the carrier (a lock on something else in
     its view let go by SCAN CFG's F2, said: A comes back to it only after 2 min); scan: A's F1 scan (sc's) on 1.5 s
@@ -1683,12 +1695,12 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     orch_cable.offset_over (the gates, the Watch, s armed and locked again)"""
     oc = _a_oc()
     S, L = o.r[s], o.r[l]
-    # s on its over's dial first: idle there it is heard 1 kHz under the carrier (the X6200's A locked on the X6100's
-    # dial, 14.0059, 3 s before the carrier and held it through SCANNER's 10 s after; 12-05 20:47): a lock on it is let
-    # go below, before the carrier, and A keeps off it for 2 min
+    # s on its over's dial first: idle there it is heard _A_TONE_HZ under the carrier (the X6200's A locked on the
+    # X6100's dial, 14.0059, 3 s before the carrier and held it through SCANNER's 10 s after; 12-05 20:47): a lock on it
+    # is let go below, before the carrier, and A keeps off it for 2 min
     o.changing += 1
     try:
-        bench.ensure(S, {"freq": f - 1000, "mode": 2})
+        bench.ensure(S, {"freq": f - _A_TONE_HZ, "mode": 2})
     finally:
         o.changing -= 1
     bench.ensure(L, {"freq": f - 3000, "mode": 2, "att": 0})
@@ -1725,7 +1737,7 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
             time.sleep(0.1)
         th.join(5)
     t_start = time.time()
-    oc.offset_over(o, s, l, f - 1000, 2, label, body, pair_ignore=_A_KEEP)
+    oc.offset_over(o, s, l, f - _A_TONE_HZ, 2, label, body, pair_ignore=_A_KEEP)
     end = time.time() + after_s
     while time.time() < end:
         sample()
@@ -1813,8 +1825,9 @@ def _a_scan_back(o, l, sc, k0, before, said):
         try:
             now = {hz for hz, _, _ in ac.log_rows(sc.h)}
             lost = [hz for hz in sc.c_log_old if hz not in now]
-            if lost:
-                oa.gui_restart(o, l, f"C LOG's {len(lost)} oldest entries put back",
+            if lost or getattr(sc, "c_log_touched", False):
+                oa.gui_restart(o, l, f"C LOG's file put back ({len(lost)} of its oldest entries gone, carriers near "
+                                     f"its own: {getattr(sc, 'c_log_touched', False)})",
                                between="set -- back\n" + oa.KEEP.format(f=_A_C_LOG_FILE))
                 now = {hz for hz, _, _ in ac.log_rows(sc.h)}
                 back = [x for x in back if not x.startswith("C LOG")] if all(hz in now for hz in sc.c_log_old) \
@@ -1841,12 +1854,12 @@ def t_a_scancfg_stay(o, s, l):
     sc = None
     try:
         sc, k0, before, old = _a_scan_ready(o, s, l, "scancfg-whole-stay")
-        fl = _a_free(old, 9)
+        fl = _a_free(old, 9, sc)
         fs = iter(fl[1:])               # fl[0]: DOESN'T STOP's, never locked, so the cap's carrier too
         tol = 4.5 if "6100" in l else 4.0
         with bench.apart({k: bench.STEPPED for k in _A_KEEP},
                          f"scancfg-whole-stay: {l}'s A locks on {s}'s carriers and moves its own dial, mode, filter; "
-                         f"{s} keys 1000 Hz under each"):
+                         f"{s} keys {_A_TONE_HZ} Hz under each"):
             with o.step("DOESN'T STOP: no lock in 10 s of carrier") as st:
                 f = fl[0]
                 sc.set(stay=0)
@@ -1964,11 +1977,11 @@ def t_a_scancfg_style(o, s, l):
     sc = None
     try:
         sc, k0, before, old = _a_scan_ready(o, s, l, "scancfg-whole-style")
-        fs = iter(_a_free(old, 5))
+        fs = iter(_a_free(old, 5, sc))
         tol = 4.5 if "6100" in l else 4.0
         L = o.r[l]
         with bench.apart({k: bench.STEPPED for k in _A_KEEP},
-                         f"scancfg-whole-style: {l}'s A scans 20 m and locks on {s}'s carriers; {s} keys 1000 Hz "
+                         f"scancfg-whole-style: {l}'s A scans 20 m and locks on {s}'s carriers; {s} keys {_A_TONE_HZ} Hz "
                          f"under each"):
             with o.step("BROWSE: no lock on the carrier, the scan goes on") as st:
                 f = next(fs)
