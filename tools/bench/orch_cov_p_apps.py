@@ -1232,16 +1232,51 @@ def _a_pic_fill(path, box, dark, scale=4):
     return tmp
 
 
-def _a_pic_text(path, box):
+_A_CALL_CHARS = "QTS0123456789"    # a test call's letters (Q<digit>TST)
+
+
+def _a_specks_off(path, min_px=80):
+    """A fill (black letters on white) without its specks (black blots under min_px pixels: the picture's noise left
+    inside the outline), cut to what is left with a white margin of 30 px, written over path: False when nothing is
+    left"""
+    import numpy as np
+    from PIL import Image, ImageOps
+    from scipy import ndimage
+    a = np.array(Image.open(path).convert("L")) < 128
+    lab, n = ndimage.label(a)
+    if not n:
+        return False
+    sizes = ndimage.sum(a, lab, range(1, n + 1))
+    keep = np.isin(lab, [i + 1 for i, v in enumerate(sizes) if v >= min_px])
+    ys, xs = np.where(keep)
+    if not len(xs):
+        return False
+    keep = keep[max(ys.min() - 4, 0):ys.max() + 5, max(xs.min() - 4, 0):xs.max() + 5]
+    ImageOps.expand(Image.fromarray(np.where(keep, 0, 255).astype("uint8")), 30, fill=255).save(path)
+    return True
+
+
+def _a_pic_text(path, box, call=False):
     """OCR of a box of a received picture (160x120 Robot 8), four times up; and of its outlined letters alone
-    (_a_pic_fill) at three darknesses"""
+    (_a_pic_fill) at three darknesses. call: a box holding a test call: each fill read once more in a white margin
+    with only a call's letters allowed (12-06: the X6200's Reply top 'Q2TST' filled whole at darkness 45 was read
+    'G2TSi' and 'B2T' without them; on every saved picture these reads named the right call and never the other)"""
     out = [oa.ocr(path, box=box, scale=4, psm=7), oa.ocr(path, box=box, scale=4, psm=11)]
+    if not os.path.exists(oa.TESSERACT):
+        return "\n".join(out)
     for dark in (30, 45, 60):
         f = _a_pic_fill(path, box, dark)
         try:
             for psm in (7, 11):
                 out.append(_a_sp.run([oa.TESSERACT, f, "-", "--psm", str(psm)], capture_output=True, text=True,
-                                     timeout=60).stdout if os.path.exists(oa.TESSERACT) else "")
+                                     timeout=60).stdout)
+            if call and _a_specks_off(f):
+                for psm in (7, 8):
+                    out.append(_a_sp.run([oa.TESSERACT, f, "-", "--psm", str(psm), "-c",
+                                          f"tessedit_char_whitelist={_A_CALL_CHARS}"], capture_output=True,
+                                         text=True, timeout=60).stdout)
+                out.append(_a_sp.run([oa.TESSERACT, f, "-", "--psm", "7"], capture_output=True, text=True,
+                                     timeout=60).stdout)
         finally:
             try:
                 os.remove(f)
@@ -1250,11 +1285,24 @@ def _a_pic_text(path, box):
     return "\n".join(out)
 
 
+_A_Q_ALIKE = "Q0O@8BRAE2D"     # the CQ's blocky Q in a 160x120 picture, read (12-05: 'Ce ce.ssTy', 'Ca c@ ssTu', 'CR')
+
+
+def _a_cq_read(txt):
+    """'CQ CQ SSTV' in a picture's OCR, in order: C and a look-alike of its Q twice (up to two stray marks between),
+    then SST (its V read U, Y or lost). OCR read the blocky Q as e, a, 8, B, R or @ on every picture of 12-05 that a
+    look shows whole; 'SST' alone was too loose (a Replay's 'Q1TST' read 'QiISsT' and 'THANKS' 'co os' passed it).
+    Tried on every saved picture 12-06: the 4 CQs pass, no Reply, Replay or older picture does"""
+    t = re.sub(r"[^A-Z0-9@]", "", txt.upper())
+    return re.search(rf"C[{_A_Q_ALIKE}].{{0,2}}C[{_A_Q_ALIKE}].{{0,3}}SS?T", t) is not None
+
+
 def _a_pic_call(txt, call):
-    """call in a picture's OCR: its digit's look-alikes (_call_read) and the Q's (read @, O, 0 in a 160x120 picture)"""
+    """call in a picture's OCR: its digit's look-alikes (_call_read) and the Q's (read @, O, 0, D in a 160x120 picture;
+    B and G as well, 12-06: the X6200's Reply 'Q2TST' read 'B2TST', 'G2T')"""
     if oa._call_read(txt, call):
         return True
-    return call.startswith("Q") and any(oa._call_read(txt.replace(c, "Q"), call) for c in "@O0D")
+    return call.startswith("Q") and any(oa._call_read(txt.replace(c, "Q"), call) for c in "@O0DBG")
 
 
 def t_a_sstv_cq(o, s, l):
@@ -1285,9 +1333,9 @@ def t_a_sstv_cq(o, s, l):
                 pic = _a_fetch(o, L, new[-1], "sstv_cq")
                 _a_keep_pic(o, f"sstv-whole-cq: {l}'s picture of {s}'s CQ", {l: pic})
                 top = _a_pic_text(pic, (0, 0, 160, 28))
-                bot = _a_pic_text(pic, (0, 92, 160, 120))
+                bot = _a_pic_text(pic, (0, 92, 160, 120), call=True)
                 res.update(top=" ".join(top.split())[:80], bottom=" ".join(bot.split())[:80])
-                ok_top = oa.ocr_has(top, "CQ") and (oa.ocr_has(top, "SSTV") or oa.ocr_has(top, "SST"))
+                ok_top = _a_cq_read(top)
                 ok_bot = _a_pic_call(bot, call)
                 st.confirm(f"top {res['top']!r} ({ok_top}), bottom {res['bottom']!r} ({ok_bot})")
         if not (ok_top and ok_bot):
@@ -1438,13 +1486,46 @@ def _a_thumb(rep, rx, search=4):
     return best
 
 
+_A_SENT = "/mnt/sstv-tx.png"     # the picture the GUI sends, as it sends it (app_sstv_tx.c on_air_start)
+_A_LIKE_MIN = 0.72              # a received box's likeness to the sent one's: the words came through (12-06, R13's
+                                # pictures: 0.78-0.92 against their own sent picture, 0.34-0.41 top and 0.65-0.67
+                                # bottom against another one's)
+
+
+def _a_box_like(rx, sent, box, search=4):
+    """The correlation of a box of the picture sent (its middle, search px in from each side) with the received
+    picture rx, the best over shifts of up to search px (a received picture leans a few px); None unread"""
+    import numpy as np
+    from PIL import Image
+    a = _a_grey(rx)
+    b = np.asarray(Image.open(sent).convert("L").resize((a.shape[1], a.shape[0])), float)
+    x0, y0, x1, y1 = box
+    m = search
+    ref = b[y0 + m:y1 - m, x0 + m:x1 - m]
+    if ref.size == 0 or ref.std() <= 1:
+        return None
+    best = None
+    for dy in range(-m, m + 1):
+        for dx in range(-m, m + 1):
+            Y, X = y0 + m + dy, x0 + m + dx
+            if Y < 0 or X < 0 or Y + ref.shape[0] > a.shape[0] or X + ref.shape[1] > a.shape[1]:
+                continue
+            win = a[Y:Y + ref.shape[0], X:X + ref.shape[1]]
+            c = float(np.corrcoef(win.ravel(), ref.ravel())[0, 1]) if win.std() > 1 else 0.0
+            best = c if best is None else max(best, c)
+    return None if best is None else round(best, 2)
+
+
 def t_a_sstv_reply_replay(o, s, l):
     """SSTV over the cable at 0.1 W, Robot 8: s's CQ received by l; l's SET TARGET CALLSIGN s's call: its TX menu's
     rows read 'REPLY TO <call>' and 'REPLAY TO <call>' (focus? on the menu); REPLY TO and REPLAY TO (AS RECEIVED: Robot
     8) received and saved by s, fetched: the Reply's top left reads the target call and its bottom l's call (OCR); the
     Replay's miniature is there (its 3-px frame dark) and shows the picture l received (its inside correlated with l's
-    saved CQ picture), where the Reply has none. Settings as found, the pictures taken off. Words not read but the
-    miniature found: LOOK, the pictures kept"""
+    saved CQ picture), where the Reply has none. The calls not read in the received Reply: the picture l sent (its
+    /mnt/sstv-tx.png, fetched after each over) read instead, clean, and the received one's call boxes alike to the
+    sent one's (_A_LIKE_MIN): the words the GUI drew came through (12-06: the X6200's Reply 'Q2TST' was plain to the eye
+    and read 'B2TSh' at best). Settings as found, the pictures taken off. Words read neither way but the miniature
+    found: LOOK, the pictures kept"""
     oc = _a_oc()
     S, L = o.r[s], o.r[l]
     cs, cl = H.TEST_CALLS[s], H.TEST_CALLS[l]
@@ -1466,7 +1547,7 @@ def t_a_sstv_reply_replay(o, s, l):
                 st.confirm(os.path.basename(got[-1]))
                 time.sleep(5.0)
             oa._sstv_set_target(L, cs)
-            pics = {}
+            pics, sent = {}, {}
             for row, what in ((1, "REPLY TO"), (2, "REPLAY TO")):
                 with o.step(f"{l}'s menu row {what} {cs}; sent, {s} saves it") as st:
                     oc.role(o, l)
@@ -1480,13 +1561,23 @@ def t_a_sstv_reply_replay(o, s, l):
                     if not got:
                         raise Refused(f"{s} saved no picture of {l}'s {what}")
                     pics[what] = _a_fetch(o, S, got[-1], f"sstv_{what.split()[0].lower()}")
+                    sent[what] = _a_fetch(o, L, _A_SENT, f"sstv_{what.split()[0].lower()}_sent")
                     _a_keep_pic(o, f"sstv-whole-reply-replay: {s}'s picture of {l}'s {what}", {s: pics[what]})
                     st.confirm(f"{row_txt!r}, {os.path.basename(got[-1])}")
                     time.sleep(5.0)
             with o.step("the Reply's calls; the Replay's miniature of the picture received") as st:
-                top = _a_pic_text(pics["REPLY TO"], (0, 0, 160, 28))
-                bot = _a_pic_text(pics["REPLY TO"], (0, 92, 160, 120))
+                top = _a_pic_text(pics["REPLY TO"], (0, 0, 160, 28), call=True)
+                bot = _a_pic_text(pics["REPLY TO"], (0, 92, 160, 120), call=True)
                 words = _a_pic_call(top, cs) and _a_pic_call(bot, cl)    # outlined letters, Q look-alikes
+                if not words:
+                    st_top = _a_pic_text(sent["REPLY TO"], (0, 0, 160, 28), call=True)
+                    st_bot = _a_pic_text(sent["REPLY TO"], (0, 92, 160, 120), call=True)
+                    drawn = _a_pic_call(st_top, cs) and _a_pic_call(st_bot, cl)
+                    like = (_a_box_like(pics["REPLY TO"], sent["REPLY TO"], (0, 0, 80, 20)),
+                            _a_box_like(pics["REPLY TO"], sent["REPLY TO"], (60, 100, 160, 120)))
+                    res.update(sent_top=" ".join(st_top.split())[:60], sent_bottom=" ".join(st_bot.split())[:60],
+                               drawn=drawn, like=like)
+                    words = drawn and None not in like and min(like) >= _A_LIKE_MIN
                 thumb = _a_thumb(pics["REPLAY TO"], rx_cq)
                 plain = _a_thumb(pics["REPLY TO"], rx_cq)
                 res.update(top=" ".join(top.split())[:60], bottom=" ".join(bot.split())[:60], replay=thumb, reply=plain)
@@ -1499,9 +1590,14 @@ def t_a_sstv_reply_replay(o, s, l):
                            f"{thumb[0]}, likeness {thumb[1]} (shift {thumb[2]},{thumb[3]}); the Reply's ring {plain}")
         if not words:
             return None, (f"Reply and Replay to {cs} sent and saved; the Replay's miniature found {res['replay']}; the "
-                          f"Reply's calls not read (top {res['top']!r}, bottom {res['bottom']!r}): look at it"), res
-        return True, (f"{l}'s REPLY TO / REPLAY TO {cs} (rows named): the Reply reads {cs} and {cl}; the Replay's "
-                      f"miniature of what {l} received (frame {res['replay'][0]}, likeness {res['replay'][1]})"), res
+                          f"Reply's calls not read (top {res['top']!r}, bottom {res['bottom']!r}); the picture sent "
+                          f"reads them {res.get('drawn')} (top {res.get('sent_top')!r}, bottom "
+                          f"{res.get('sent_bottom')!r}), the received boxes alike to it {res.get('like')} "
+                          f"({_A_LIKE_MIN} wanted): look at it"), res
+        how = (f"the Reply reads {cs} and {cl}" if "like" not in res else
+               f"the Reply sent reads {cs} and {cl}, the received one's call boxes alike to it {res['like']}")
+        return True, (f"{l}'s REPLY TO / REPLAY TO {cs} (rows named): {how}; the Replay's miniature of what {l} "
+                      f"received (frame {res['replay'][0]}, likeness {res['replay'][1]})"), res
     except Refused as e:
         return _err(e, res)
 
