@@ -2895,7 +2895,8 @@ def t_rade_over(o, s, l):
     state's play 2: the mic into Linux, the receiver off; what the room gives, no speech needed), a PTT under it drops
     it ('RADE: the radio keyed, recording dropped'); Rec 6 s, Stop: 'encoding' then 'over ready N s'; with no callsign
     Send is refused; Power 0.5 W, Send: s on the air at about 0.5 W (PWR untouched), l's RADE in SYNC and 'last over:
-    <s's call>' (l's input too loud with no call: its ATT on and the over sent again, as its operator would); Send
+    <s's call>' (l's input too loud with no call: its ATT on and the over sent again, as its operator would; still none:
+    its AGC off too, as RADE's screen says, and again); Send
     again, Stop (Rec) 1 s in: 'RADE: not sent'; Discard: Send says 'Rec first'. Not here: the built-in mic, where no
     TX"""
     S, L = o.r[s], o.r[l]
@@ -2990,32 +2991,41 @@ def t_rade_over(o, s, l):
                                    "last_over": oa.ocr_has(after, "last over") and oa.ocr_has(after, call)}
                     loud = res["send"]["too_loud"] or (res["send"]["level_pct"] or 0) >= 90 or \
                         (res["send"]["snr_db"] is not None and res["send"]["snr_db"] < 5)
-                    if res["send"]["sync"] and not res["send"]["last_over"] and loud:
-                        # l's input clipped (the X6100's: 97 %, SNR 2.9 dB, no call, 2026-12-05): its ATT on, as its
-                        # operator would, and the same over sent again
-                        att0 = int(L.state.get("att") or 0)
-                        with bench.apart({"att": (att0, 1)}, f"rade-over: {l}'s ATT on, its RADE input too loud"):
+                    # l's input clipped (the X6100's: 97 %, SNR 2.9 dB, no call, 2026-12-05): its ATT on, as its
+                    # operator would, and the same over sent again; still no call, RADE's own hint on its screen
+                    # ("Filter wide, AGC and NR off"): AGC off too (12-06: the X6100 read SNR 2.6 dB, then 3.5 with its
+                    # ATT, at FAST AGC from the X6200, where the same over read 22.7 dB on 12-05)
+                    agc0 = int(L.state.get("agc") or 0)
+                    att0 = int(L.state.get("att") or 0)
+                    tries = [("att", {"att": 1}, "ATT on, its RADE input too loud")] if loud else []
+                    if agc0:
+                        tries.append(("agc_off", {"att": 1, "agc": 0}, "ATT on and AGC off, as RADE's screen says"))
+                    for key, setting, why in tries:
+                        if not res["send"]["sync"] or res["send"]["last_over"]:
+                            break
+                        was = {"att": att0, "agc": agc0}
+                        with bench.apart({k: (was[k], v) for k, v in setting.items()}, f"rade-over: {l}'s {why}"):
                             try:
-                                bench.ensure(L, {"att": 1})
+                                bench.ensure(L, setting)
                                 time.sleep(2.0)
                                 t2b = time.time()
                                 oa.press_label(S, r"^Send", RADE, rest=0.2)
                                 S.wait("the over on the air again", lambda: S.tx or watch.why, 5)
                                 time.sleep(3.0)
-                                sync = _rade_text(o, L, "rade listener sync att")
+                                sync = _rade_text(o, L, f"rade listener sync {key}")
                                 S.wait("its end", lambda: not S.tx or watch.why, 40)
                                 time.sleep(3.0)
-                                after = _rade_text(o, L, "rade listener last over att")
+                                after = _rade_text(o, L, f"rade listener last over {key}")
                                 fr += [x[1] for x in oc.t_frames(S, t2b)]
                                 one = " ".join(sync.split())
                                 lv = re.search(r"level\s*(\d+)\s*%", one, re.I)
                                 snr = re.search(r"offset\s*(-?[0-9.]+)\s*dB", one, re.I)
-                                res["send_att"] = {"level_pct": int(lv.group(1)) if lv else None,
-                                                   "snr_db": float(snr.group(1)) if snr else None}
+                                res[f"send_{key}"] = {"level_pct": int(lv.group(1)) if lv else None,
+                                                      "snr_db": float(snr.group(1)) if snr else None}
                                 res["send"].update(sync=oa.ocr_has(sync, "SYNC"),
                                                    last_over=oa.ocr_has(after, "last over") and oa.ocr_has(after, call))
                             finally:
-                                bench.ensure(L, {"att": att0})
+                                bench.ensure(L, was)
                     res["send"]["w_max"] = max(fr or [0])
                     if res["send"]["w_max"] > 1.0:
                         raise Refused(f"{s} read {res['send']['w_max']} W sending RADE: over the chain's 1 W")
