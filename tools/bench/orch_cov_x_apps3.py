@@ -3211,8 +3211,11 @@ def t_ft8_nonstd(o, s, l):
 
 # ---- JS8's one-press queries answered by AUTO (js8-directed-queries) ----
 
-JS8Q = [("HW CPY?", 0, r"SNR|HW|CPY"), ("SNR?", 1, r"SNR"), ("GRID?", 3, r"GRID"), ("INFO?", 5, r"INFO"),
-        ("STATUS?", 6, r"STATUS"), ("HEARING?", 7, r"HEARING"), ("AGN?", 8, r"."), ("RR", 9, None), ("73", 10, None)]
+# (label, its row in Query >, what AUTO's answer holds; None: decoded only). HW CPY? is not answered by AUTO: desktop
+# leaves it to the operator and the GUI puts the SNR report on Reply (auto_answer.cpp's suggestion). HEARING? lists
+# the stations heard but the asker and the listener: on the two-radio bench there are none, so nothing goes (12-06)
+JS8Q = [("HW CPY?", 0, None), ("SNR?", 1, r"SNR"), ("GRID?", 3, r"GRID"), ("INFO?", 5, r"INFO"),
+        ("STATUS?", 6, r"STATUS"), ("HEARING?", 7, None), ("AGN?", 8, r"."), ("RR", 9, None), ("73", 10, None)]
 
 
 def _js8_state(r):
@@ -3223,8 +3226,9 @@ def t_js8_queries(o, s, l):
     """JS8 on both (test calls, test locators, the listener's INFO and STATUS texts set; all put back), the listener's
     AUTO on: it beacons (HB now) so s hears it; s selects it and sends each of Query >'s one-press messages (HW CPY?,
     SNR?, GRID?, INFO?, STATUS?, HEARING?, AGN?, then RR and 73), each its row in the popup pressed: the listener
-    decodes each from s, and AUTO answers each query as desktop JS8Call does (s's list shows the answer from the
-    listener; the listener's tx went on for it); RR and 73 are only decoded. AUTO as found after"""
+    decodes each from s, and AUTO answers SNR?, GRID?, INFO?, STATUS? and AGN? as desktop JS8Call does (s's list shows
+    the answer from the listener; the listener's tx went on for it); HW CPY? (the operator's to answer, Reply holds the
+    SNR report), HEARING? (no third station heard on the bench), RR and 73 are only decoded. AUTO as found after"""
     oc = _oc()
     S, L = o.r[s], o.r[l]
     res = {}
