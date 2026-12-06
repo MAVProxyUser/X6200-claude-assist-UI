@@ -1780,6 +1780,10 @@ A_STOP_HZ_X6100 = 14030000      # the X6100 listening: its scan's views are some
                                 # the way); 14.0325 is in its first view, its top edge's lift (14.0499) clear
 A_STOP_TONE = 2500              # listener's place (its A comes back there, or goes on, as the lock ends)
 A_NEAR = 1500                   # a lock puts A's dial this near the signal (suite_air_c's sentry-lock)
+A_AWAY_HZ = 14400000            # the sender's dial once its carrier ends (receive only): past 20 m's top, where A's scan
+                                # of the band takes nothing. Left on its dial the X6100 kept the lock heard 8 s past its
+                                # carrier, and idle 50 kHz up (14.30) or 100 Hz under the place its dial drew A's locks
+                                # (12-06 03:54: the X6200's dial moved to 14.2499, the radios out of sync)
 APART_RX = {"freq": bench.STEPPED, "mode": bench.STEPPED, "filter": bench.STEPPED, "agc": bench.STEPPED,
             "zoom": bench.STEPPED, "pre": bench.STEPPED, "att": bench.STEPPED, "rfg": bench.STEPPED}
 
@@ -1807,7 +1811,8 @@ def t_a_scan_stop(o, s, l):
     (0.1 W, a 2.5 kHz tone in USB on 14.250: the carrier on 14.2525, clear of l's place; 14.030, the carrier 14.0325, for
     the X6100's narrow view, A_STOP_HZ_X6100) l's A scans 20 m (F1): it locks
     within 1.5 kHz of the carrier within 8 s, stays there while s talks, goes on 1.5-7.5 s after s stops (GO ON AFTER
-    3 s; the X6100's slower frames); F1 again ends the scan; C LOG gains an entry near 14.2525, or the one there is
+    3 s; the X6100's slower frames; s's dial off 20 m, A_AWAY_HZ, as its carrier ends: its idle dial draws A's locks);
+    F1 again ends the scan, the style put back before the radios are alike again; C LOG gains an entry near 14.2525, or the one there is
     counted up (put back by C's own F2)"""
     import suite_cover_b as cb
     S, L = o.r[s], o.r[l]
@@ -1836,6 +1841,15 @@ def t_a_scan_stop(o, s, l):
             st.confirm(f"SCANNER (was {style0})")
         got = {}
 
+        def away():
+            o.changing += 1
+            try:
+                bench.ensure(S, {"freq": A_AWAY_HZ})
+            except Refused as e:
+                got["away_err"] = str(e)
+            finally:
+                o.changing -= 1
+
         def body(watch):
             th = threading.Thread(target=lambda: got.update(out=bench.tci_send(S, [[A_STOP_TONE, 12.5]], max_s=14.0,
                                                                                  watch=watch)))
@@ -1854,6 +1868,7 @@ def t_a_scan_stop(o, s, l):
                         t_lock = time.time() - t_s
                     if t_off is None and t_lock is not None and not S.tx:
                         t_off = time.time() - t_s
+                        threading.Thread(target=away, daemon=True).start()     # s's dial off 20 m at once
                     if t_off is not None and abs(f - car) > A_NEAR:
                         break
                     time.sleep(0.1)
@@ -1871,11 +1886,7 @@ def t_a_scan_stop(o, s, l):
                 got["after"] = [(k, (lambda v: v and round(v, 1))(bench.spectrum_level(L, car, t_end + k, t_end + k + 1,
                                                                                          half=300)[0]))
                                 for k in range(-2, min(20, int(time.time() - t_end)))]
-                o.changing += 1
-                try:
-                    bench.ensure(S, {"freq": fd + 50000})
-                finally:
-                    o.changing -= 1
+                away()                      # done at the carrier's end already: then nothing more of s's
                 t0 = time.time()
                 got["sender_away"] = "held"
                 while time.time() - t0 < 6.0:
@@ -1886,6 +1897,14 @@ def t_a_scan_stop(o, s, l):
             if re.search(r"SCAN\W+(ON|CHANS)", ws._fk(L)[0], re.I):
                 bench.tap(L, "F1")
             time.sleep(1.0)
+            # SCAN CFG's style as found before the declaration ends: SCANNER's AUTO, the scan off, still locks round
+            # A's place (12-06: on the sender's idle dial 100 Hz under, l's dial moved, the radios out of sync)
+            if style0:
+                try:
+                    ws._style_to(L, style0)
+                    style0 = None
+                except Refused as e:
+                    said.append(str(e))
             o.both({"freq": fd, "mode": USB})   # alike again before the declaration ends (a lock let go)
         track = got.get("track") or []
         t_lock, t_off = got.get("t_lock"), got.get("t_off")
