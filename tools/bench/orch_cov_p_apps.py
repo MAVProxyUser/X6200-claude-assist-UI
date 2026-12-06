@@ -7981,7 +7981,8 @@ def _d_timing_one(o, n, out):
         if bad:
             raise Refused(f"{n}: a word space after the first character: {len(bad)} of {len(spaces)} rounds did not "
                           f"end the answer at that character alone (group, keyed, heard, right, s): {spaces}")
-        # a character begun within two dots of the group's end goes with it: in a group of one 'Your turn' stays
+        # a group of one at 5 WPM answered at once: taken (a character begun within two dots of the group's end goes
+        # with it instead, 'Your turn' staying: the decoder's run-in, out of the bench's reach, below)
         bench.cfg_set(r, "cwt_group", 1)
         bench.cfg_set(r, "key_speed", 5)
         time.sleep(0.5)
@@ -7998,13 +7999,22 @@ def _d_timing_one(o, n, out):
         time.sleep(wait_s)
         st, h = str(bench.cfg_get(r, "cwt_state", timeout=3)), oa._cwt_heard(r)
         out["two_dots"] = {"group": g, "begun_s": round(t_sent - t_listen, 2), "then": (st, h)}
-        if st != "listen" or h:
-            raise Refused(f"{n}: {g!r} keyed {t_sent - t_listen:.2f} s after the group of one ended (2 dots at 5 WPM "
-                          f"are 0.48 s): taken as the answer ({st!r}, heard {h!r}), not run into the group")
-        go.send(g)
-        go.done(60)
-        _d_state_until(r, ("result", "ready"), 25, "the group of one keyed again")
-        out["two_dots"]["again"] = oa._cwt_heard(r)
+        # what is judged: the answer keyed at once is not lost. TCI keys only once the radio is back in RX (the
+        # X6200's break-in after the group) and 'listen' is read by polling, so the bench's answer begins later than
+        # two dots (0.48 s) after the group's last element and is a character of its own: 12-06 the X6100's 'J' heard
+        # right, the X6200's '.' as '*' (the start-of-answer misread said above), both taken. The run-in within two
+        # dots is the decoder's (tools/cw_trainer: 'our M run into the user's K'), as a paddle keys it
+        if st == "listen" and not h:
+            # inside the two dots after all: run into the group, 'Your turn' stays (MANUAL); keyed again it counts
+            go.send(g)
+            go.done(60)
+            _d_state_until(r, ("result", "ready"), 25, "the group of one keyed again")
+            out["two_dots"]["again"] = oa._cwt_heard(r)
+            if not out["two_dots"]["again"]:
+                raise Refused(f"{n}: {g!r} keyed again after the run-in: nothing heard ({out['two_dots']})")
+        elif st == "listen" or not h:
+            raise Refused(f"{n}: {g!r} keyed {t_sent - t_listen:.2f} s after the group of one ended: {st!r}, heard "
+                          f"{h!r} {wait_s:.0f} s on (the answer taken, or run into the group, wanted)")
         # the silence ends a short answer in Calls, where a space does not: Mode to Calls, a call keyed back a
         # character short: the result cwt_answer_ms (30 dots + 0.5 s, 3 s at least) after the decoder's last
         # character (8.5 dots after it ends), at the KEY Speed the call went at; Mode back to Learn after
@@ -8062,9 +8072,9 @@ def t_d_cwtrainer_timing(o):
     10 WPM ends at its last character (the result within 3 s of it), a group ending in . 0 , 9 or 1 counted right; an
     answer a character short ends at the decoder's word space after it (within 2.5 s at 10 WPM, Ratio 3 and 4.5, and
     20 WPM), wrong; in Calls (where a space does not end it) a call a character short ends after the silence, 30 dots
-    and half a second, 3 s at least; a word space ends a Learn answer at its first character (wrong); a character
-    begun right as a group of one ends (within two dots at 5 WPM) runs into it: 'Your turn' stays, and keyed again it
-    counts"""
+    and half a second, 3 s at least; a word space ends a Learn answer at its first character (wrong); a group of one
+    at 5 WPM answered as soon as TCI may key: taken, not lost after the group (begun within two dots it would run into
+    the group, 'Your turn' staying, keyed again counting: the decoder's run-in, tools/cw_trainer)"""
     res = {}
     errs = {}
     try:
