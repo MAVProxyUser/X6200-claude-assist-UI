@@ -3308,6 +3308,28 @@ def _fax_mean(path):
     return sum(px) / max(1, len(px))
 
 
+def _fax_drawn(empty, path):
+    """Rows drawn in path's fax area that the empty screen (the picture empty) does not have: rows above the live row
+    (the newest, drawn as it comes: the empty screen's lowest lit rows) with over 100 pixels 24 greys off the empty's.
+    The area's mean grey moved under 1 for the 13 s a fax may key (16 s is the bench's limit): 11 rows of it are a strip
+    of 5 at the bottom (12-06, both radios), the mean's 8 wanted a whole chart"""
+    from PIL import Image
+    y0, y1, x0, x1 = _oc().WEFAX_AREA
+    e = Image.open(empty).convert("L")
+    p = Image.open(path).convert("L")
+    lit = [y for y in range(y0, y1) if sum(1 for x in range(x0, x1) if e.getpixel((x, y)) > 12) > 100]
+    live = y1
+    if lit and y1 - lit[-1] < 12:           # the lowest block of lit rows, near the bottom (the top edge is lit too)
+        live = lit.pop()
+        while lit and lit[-1] == live - 1:
+            live = lit.pop()
+    n = 0
+    for y in range(y0, live):
+        if sum(1 for x in range(x0, x1) if abs(e.getpixel((x, y)) - p.getpixel((x, y))) > 24) > 100:
+            n += 1
+    return n
+
+
 def t_wefax_save_clear(o, s, l):
     """l's WeFax open in Cont on 14.100 USB, s sends 13 s of a chart through its TCI at 0.1 W: 7 s in, l's Save button
     (page 2) writes a PNG in /mnt/wefax and the fax goes on; after it 'wefax save' (the remote) writes another; Clear
@@ -3332,7 +3354,8 @@ def t_wefax_save_clear(o, s, l):
                 o.both({"freq": ab.F_FAX, "mode": USB})
             L.send("wefax clear")
             time.sleep(1.0)
-            res["empty"] = round(_fax_mean(_pic(o, L, "wefax empty")), 1)
+            empty = _pic(o, L, "wefax empty")
+            res["empty"] = round(_fax_mean(empty), 1)
             st.confirm(str(res["empty"]))
         # 13 s: 16 s of audio keyed the sender a little longer than that, over the bench's 16 s limit (MAX_KEY_S),
         # and the Watch stopped the run (12-06); 6 s still play after the Save at 7 s
@@ -3375,28 +3398,29 @@ def t_wefax_save_clear(o, s, l):
             st.confirm(str(res["mid"]))
         with o.step("'wefax save' (the remote): another PNG; Clear (page 1): the fax area as the empty screen") as st:
             before = set(oa.ssh(L, "find /mnt/wefax -name '*.png' 2>/dev/null; true").split())
-            inked = _fax_mean(_pic(o, L, "wefax inked"))
+            inked = _fax_drawn(empty, _pic(o, L, "wefax inked"))
             s0 = ab.last_json(L, "wefax").get("saves", 0)
             L.send("wefax save")
             L.wait("the save", lambda: ab.last_json(L, "wefax").get("saves", 0) > s0, 8)
             after = set(oa.ssh(L, "find /mnt/wefax -name '*.png' 2>/dev/null; true").split())
             k = _find_label(L, r"^Clear$", WFN)
             oa.press(L, k, WFN, rest=1.0)
-            cleared = _fax_mean(_pic(o, L, "wefax cleared by its button"))
+            cleared = _fax_drawn(empty, _pic(o, L, "wefax cleared by its button"))
             res["remote_save"] = sorted(after - before)
-            res["clear_button"] = {"empty": res["empty"], "inked": round(inked, 1), "cleared": round(cleared, 1)}
-            if not res["remote_save"] or abs(cleared - res["empty"]) > 3 or abs(inked - res["empty"]) < 8:
+            res["clear_button"] = {"rows drawn": inked, "after Clear": cleared}
+            # a row of noise may come in the second after (Cont draws what it hears)
+            if not res["remote_save"] or inked < 3 or cleared > 1:
                 raise Refused(f"the remote's save {res['remote_save']}, Clear: {res['clear_button']}")
             st.confirm(f"{res['remote_save']}; {res['clear_button']}")
         with o.step("a second fax, 'wefax clear' (the remote): the fax area empty again") as st:
             over(f"apps3-wefax-clear {s}>{l}", None)
-            inked = _fax_mean(_pic(o, L, "wefax second fax"))
+            inked = _fax_drawn(empty, _pic(o, L, "wefax second fax"))
             L.send("wefax clear")
             time.sleep(1.0)
-            cleared = _fax_mean(_pic(o, L, "wefax cleared by the remote"))
-            res["clear_remote"] = {"inked": round(inked, 1), "cleared": round(cleared, 1)}
-            if abs(cleared - res["empty"]) > 3 or abs(inked - res["empty"]) < 8:
-                raise Refused(f"'wefax clear': {res['clear_remote']} (empty {res['empty']})")
+            cleared = _fax_drawn(empty, _pic(o, L, "wefax cleared by the remote"))
+            res["clear_remote"] = {"rows drawn": inked, "after clear": cleared}
+            if inked < 3 or cleared > 1:
+                raise Refused(f"'wefax clear': {res['clear_remote']}")
             st.confirm(str(res["clear_remote"]))
         return True, f"WeFax's Save mid-fax, the remote's save, Clear by its button and the remote on {l}: {res}", res
     except Refused as e:
