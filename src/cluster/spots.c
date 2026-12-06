@@ -14,7 +14,9 @@
 #include <string.h>
 #include <strings.h>
 
-/* Above 6 m the bands a transverter or the X6200's WR12 can reach, as wide as any region has them (issue #103):
+/* The bands as wide as any region has them: 80 m to 4.000 and 40 m to 7.300 MHz as Region 2 has them (up to
+ * v0.3.12.49 Region 1's 3.800 and 7.200: a US spot on 7.250 or 3.900 was in no band, and Field Ops' Test beacon on the
+ * 40m row moved a radio on 7.250 to 7.030). Above 6 m the bands a transverter or the X6200's WR12 can reach (#103):
  * 4 m where Region 1 countries have it, 2 m and 70 cm as the Americas do. 23 cm is out of reach (a transverter
  * goes up to 500 MHz, the WR12 to 1 GHz). Lowest first, as Settings > Cluster lists them; cluster.conf keeps the
  * bands by name, not by index */
@@ -22,8 +24,8 @@ static const struct {
     const char *name;
     int32_t     low, high;
 } bands[] = {
-    {"160m", 1800000, 2000000},     {"80m", 3500000, 3800000},     {"60m", 5351500, 5366500},
-    {"40m", 7000000, 7200000},      {"30m", 10100000, 10150000},   {"20m", 14000000, 14350000},
+    {"160m", 1800000, 2000000},     {"80m", 3500000, 4000000},     {"60m", 5351500, 5366500},
+    {"40m", 7000000, 7300000},      {"30m", 10100000, 10150000},   {"20m", 14000000, 14350000},
     {"17m", 18068000, 18168000},    {"15m", 21000000, 21450000},   {"12m", 24890000, 24990000},
     {"10m", 28000000, 29700000},    {"8m", 40000000, 42000000},    {"6m", 50000000, 52000000},
     {"4m", 69900000, 70500000},     {"2m", 144000000, 148000000},  {"70cm", 420000000, 450000000},

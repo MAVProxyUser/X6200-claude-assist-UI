@@ -7986,6 +7986,11 @@ Cluster app (APP > Cluster; pages `(CLUSTER 1:2)` and `(CLUSTER 2:2)`):
   in no band (the band filter hid them, Band showed them only with All), and
   Tune put the radio on the nearest frequency it could tune instead: 55 MHz
   for a 4 m spot.
+- 80 m reaches 4.000 MHz and 40 m 7.300 MHz, as Region 2 has them, in the
+  band filter, the lists and the alerts, and in Field Ops' and the Bands
+  app's rows. Up to v0.3.12.49 they ended at 3.800 and 7.200 (Region 1): a
+  US phone spot on 7.250 or 3.900 was in no band, and Test beacon on the
+  40m row moved a radio on 7.250 to 7.030 instead of staying there.
 - Page 1: Band / All switches between the current band and all bands (always
   all when the VFO is outside the amateur bands); the button shows the view
   (`Band / 20m`, `Band / All`). Tune, Mode (All > CW > SSB > DIG, a quick
