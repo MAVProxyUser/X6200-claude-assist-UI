@@ -3767,6 +3767,12 @@ def t_prop_beacons(o, s, l):
 
             def beacons(n, r):
                 oa.press_label(r, r"^Beacons$", PRN, rest=1.0)
+                # the mode is kept from before (a run cut in Follow opened the next one in Follow, 12-06): its key
+                # (Sweep -> Band -> Follow) to Sweep first
+                for _ in range(3):
+                    if _label_of(r, r"^(Sweep|Band|Follow)$") in ("Sweep", ""):
+                        break
+                    oa.press_label(r, r"^(Band|Follow)$", PRN, rest=1.0)
                 return oa.settled(r, quiet=1.0), _st(r, "mode"), _label_of(r, r"^(Sweep|Band|Follow)$")
             with bench.apart({"freq": bench.STEPPED}, "Propagation's beacons: each radio tuned by its own clock"):
                 g = _each(o, beacons)
@@ -3807,8 +3813,10 @@ def t_prop_beacons(o, s, l):
             st.confirm(str(heads))
         with o.step("Band: the dial stays through two slots; pressed again: the next band") as st:
             def band(n, r):
-                oa.press_label(r, r"^Band", PRN, rest=1.0)
-                f0, lbl = oa.settled(r, quiet=1.0), _label_of(r, r"^Band")
+                # the band key ('Band 15m'): in Band mode the mode key reads 'Band' too, and '^Band' pressed it
+                # (Band -> Follow, 12-06)
+                oa.press_label(r, r"^Band\s+\d", PRN, rest=1.0)
+                f0, lbl = oa.settled(r, quiet=1.0), _label_of(r, r"^Band\s+\d")
                 mode = _label_of(r, r"^(Sweep|Band|Follow)$")
                 return f0, lbl, mode
             with bench.apart({"freq": bench.STEPPED}, "Propagation's Band: each radio stepped by its own key"):
