@@ -1969,8 +1969,8 @@ def t_a_scancfg_stay(o, s, l):
 def t_a_scancfg_style(o, s, l):
     """SCAN CFG's styles on a signal, l's A scanning 20 m (its F1) as s's carrier talks at 0.1 W, each style on its own
     frequency, A's lock read from the state (alock): BROWSE never stops (no lock, the scan goes on); SCANNER holds it
-    while it talks and goes on 3 s after; SAMPLER leaves after 15 s while it still talks; STOP & STAY holds it 12 s
-    after it ends till SCAN CFG's F2 (GO ON); SURVEY leaves after 2 s and writes it into C LOG. The style set by SCAN
+    while it talks and goes on 3 s after; SAMPLER leaves after 15 s while it still talks; STOP & STAY (A's own lock, no
+    scan started: a scan lets a held lock go) holds it 12 s after it ends till SCAN CFG's F2 (GO ON); SURVEY leaves after 2 s and writes it into C LOG. The style set by SCAN
     CFG's F1, read back from gui_state; SCAN CFG and C LOG as found after"""
     import suite_air_c as ac
     res, said = {}, []
@@ -2025,8 +2025,10 @@ def t_a_scancfg_style(o, s, l):
             with o.step("STOP & STAY: held 12 s after the carrier; SCAN CFG's F2 goes on") as st:
                 f = next(fs)
                 sc.style(3)
-                track, on = _a_carrier(o, s, l, f, [8.0], f"scancfg-whole-style STAY {s}>{l}", sc, after_s=12,
-                                       scan=True)
+                # no F1 scan under it: a scan started lets a held lock go (app_sentry.c set_routine: STOP & STAY's is
+                # held), and the lock's visit then keeps A off the carrier still talking (12-05: 'locked True, left
+                # True'). A's own AUTO lock in this style is what holds
+                track, on = _a_carrier(o, s, l, f, [8.0], f"scancfg-whole-style STAY {s}>{l}", sc, after_s=12)
                 t_on, t_off, held = _a_lock(track, f)
                 if t_on is None or t_off is not None:
                     raise Refused(f"STOP & STAY: locked {t_on is not None}, left {t_off is not None}")
