@@ -3772,7 +3772,7 @@ def _follow_misses(samples, skip=2.0):
             seen_on = seen_on or b >= 0
             if want is not None and f != want:
                 miss.append((round(t % 180, 1), f, want))
-        if best is None or len(miss) < len(best[1]):
+        if seen_on and (best is None or len(miss) < len(best[1])):     # one never on our bands fits anything
             best = (sel, miss)
     return (best[0], len(best[1]), best[1][:5]) if best else None
 
@@ -3902,6 +3902,11 @@ def t_prop_beacons(o, s, l):
                 # 0.2-0.8 s into its slots, yet the fit found none)
                 res["follow"]["changes"] = {n: _dial_changes(v) for n, v in samples.items()}
                 res["follow"]["misses"] = {n: _follow_misses(v) for n, v in samples.items() if not sels.get(n)}
+                try:                        # the samples whole, for a replay of the fit
+                    with open(os.path.join(_oc().run_dir(o), f"follow_{s}_{l}.json"), "w") as fh:
+                        json.dump(samples, fh)
+                except (OSError, AttributeError, TypeError):
+                    pass
                 raise Refused(f"Follow: {res['follow']}")
             st.confirm(str(res["follow"]))
         with o.step(f"{s} keyed by its keyer across one of its beacon's hops: no retune on the air, the hop after") as st:
