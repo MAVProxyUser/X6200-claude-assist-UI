@@ -78,6 +78,11 @@ bool radio_say_no_tx(const char *what, int32_t freq, bool now);
 /* The base sends no data (#152): none for NO_DATA_MS, or none since the start (base_no_data). PTT, the modem, the
  * GUI's CW key, the tuner and the SWR scan are refused meanwhile. Any thread */
 bool radio_no_data(void);
+/* The bench's 'nodata 1|0' (remote_server): radio_no_data() true as if the base were silent, for NO_DATA_TEST_MS at
+ * most (a bench that never sends 0 lets go by itself). Only the refusals read it: the base's own flow, its notice
+ * (base_gone) and the TX end on its silence go by its packets still. Any thread */
+#define NO_DATA_TEST_MS 60000
+void radio_test_no_data(bool on);
 /* Why then, on the screen: "<what>: no data from the base", then "Baseband: Settings > Info", each whole in every
  * font (DejaVu 38: 536 px at most for "No tune"). now: over what shows, else after the messages waiting. False: the
  * data flows, nothing said. Any thread */

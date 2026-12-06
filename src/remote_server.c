@@ -77,7 +77,8 @@
  *  "type TEXT" gives the text window open (a reference, a QSO line, a callsign) TEXT and its Enter, as a keyboard,
  *  or the CW Keyboard's line (sent);
  *  "hkey VM|UP|DOWN|F1|F2|F3 1|0" presses or lets go a hand mic key, as the base reports one; "cwsend TEXT" keys the text with
- *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it.
+ *  the radio's own keyer in CW (a session that may transmit), as a CW message is sent: no TCI client round it;
+ *  "nodata 1|0" has the GUI refuse as if the base sent no data (60 s at most), for the bench's refusal tests.
  *  A panel thread reads the radio (the settings' getters are safe from any thread, as the TCI
  *  server uses them) and tells the panel clients what changed every 50 ms. The apps: the FT8
  *  list's rows go out as they come ("ft8r {...}", the last 48 to a page that opens later), the
@@ -3828,6 +3829,12 @@ static void handle_text(client_t *c, char *text) {
         bool on = atoi(a[1]) != 0;
 
         scheduler_put(dark_apply, &on, sizeof(on));
+    } else if (!strcmp(a[0], "nodata") && n >= 2) {
+        /* the bench's: the GUI refuses as if the base sent no data (radio_test_no_data), 60 s at most; the base's
+         * own packets and flow untouched */
+        if (!allowed(c, ROLE_OPERATE, true))
+            return;
+        radio_test_no_data(atoi(a[1]) != 0);
     } else if (!strcmp(a[0], "batt_fake") && n >= 2) {
         /* the bench's: the Sentry head's battery drawn from these, not the base's (its icons and colour bands walked;
          * nothing else reads them): four in one word, a command being four words at most; '0' the base's again */

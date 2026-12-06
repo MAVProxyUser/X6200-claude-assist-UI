@@ -1336,10 +1336,18 @@ bool radio_say_no_tx(const char *what, int32_t freq, bool now) {
     return true;
 }
 
+static atomic_uint_fast64_t no_data_test;  /* the bench's 'nodata 1' till then (radio_test_no_data), 0 none */
+
+void radio_test_no_data(bool on) {
+    atomic_store(&no_data_test, on ? get_time() + NO_DATA_TEST_MS : 0);
+    LV_LOG_USER("No data from the base %s (the bench's)", on ? "made" : "let go");
+}
+
 bool radio_no_data(void) {
     uint64_t pack = atomic_load(&data_time);    /* before the clock: never a packet newer than now */
+    uint64_t now  = get_time();
 
-    return base_no_data(get_time(), pack, pack != 0);
+    return now < atomic_load(&no_data_test) || base_no_data(now, pack, pack != 0);
 }
 
 bool radio_say_no_data(const char *what, bool now) {
