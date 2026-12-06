@@ -4187,25 +4187,35 @@ def t_split_ptt(o):
                     time.sleep(1.2)
                     q1 = _quiet(L, fb + 1000, 200)
                     n_log = _gui_lines(S)
-                    th, kg = _keyed(lambda: bench.tci_send(S, [[1000, 9.0]], watch=watch, max_s=12))
+                    # 13 s: control from the TCI client took 6 s on the X6200 (12-06 01:15), and the knob's second
+                    # was read after the 9 s over had ended (0.9 dB, where the tone stood at 85 dB all through)
+                    th, kg = _keyed(lambda: bench.tci_send(S, [[1000, 13.0]], watch=watch, max_s=15))
                     S.wait("on the air", lambda: S.tx or watch.why, 4)
                     t0 = time.time()
                     time.sleep(2.0)
                     got["b1"] = _rise(q1, _lvl(L, fb + 1000, t0 + 0.5, time.time(), 200))
                     f_before = int(S.state.get("freq", 0))
-                    t_knob = time.time()
+                    t_ctl = time.time()
                     # the TCI client holds control: the remote's knob was refused ('controlled by a TCI client',
                     # 12-05). The radio's own knob takes it, and the client's over goes on (tci_server.c C01)
                     S.take_control()
+                    t_knob = time.time()
+                    got["ctl_s"] = round(t_knob - t_ctl, 1)
                     S.send("knob main 5")
+                    try:
+                        S.wait("the dial moved", lambda: int(S.state.get("freq", 0)) != f_before, 3)
+                    except Refused:
+                        pass
+                    t1 = time.time() + 0.5      # the second after the dial moved, the tone judged there
                     time.sleep(2.0)
-                    t1 = time.time()
                     got["knob_freq"] = (f_before, int(S.state.get("freq", 0)))
-                    time.sleep(1.0)
                     _joined(th, kg)
                     # read once the over is through: the listener's spectrum frames come late, and the second up to
                     # 'now' had none yet (12-05 00:02: 0.5 dB read there, where the same second read 84 dB after)
                     got["b1_after_knob"] = _rise(q1, _lvl(L, fb + 1000, t1, t1 + 1.0, 200))
+                    if not any(a <= t1 and (b is None or b >= t1 + 1.0) for a, b in oc.tx_spans(S, t0 - 5.0)):
+                        raise Refused(f"{s}'s over ended before the second after the knob (control took "
+                                      f"{got['ctl_s']} s): not judged")
                     S.take_control()
                     time.sleep(1.5)
                     got["after"] = (int(S.state.get("freq", 0)), int(S.state.get("vfo", -1)), int(S.state.get("split", -1)))
