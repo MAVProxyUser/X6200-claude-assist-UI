@@ -1388,13 +1388,16 @@ class Orch:
         self.both(want)
 
     def apps_closed(self, f, m):
-        """The apps closed on both and both on the Sentry's G on f in m, in one guarded change"""
+        """The apps closed on both and both on the Sentry's A on f in m, in one guarded change. On A, not G: a dial
+        set while G shows is G's channel and leaves A's place where it was (app_sentry.c a_dial_check), so the home
+        to A after tuned the X6200 back to the place before the app (look3-decoder-text, 12-05: 14.074 set on G,
+        14.200 again on A); set on A it is A's place, the last frequency the test ends on"""
         self.changing += 1
         try:
             for r in self.r.values():
                 r.stop()
                 bench.close_apps(r)
-            self.both_page("G")
+            self.both_page("A")
             self.both({"freq": f, "mode": m})
         finally:
             self.changing -= 1
