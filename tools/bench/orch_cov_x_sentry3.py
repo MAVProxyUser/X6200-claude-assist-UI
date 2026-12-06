@@ -1775,6 +1775,9 @@ def t_df_heading(o):
 # ======== A's scan locks on a signal in SCANNER and logs it to C LOG (over the cable) ========
 
 A_STOP_HZ = 14250000            # both dials; the sender's 2.5 kHz tone puts its carrier on 14.2525 MHz, clear of the
+A_STOP_HZ_X6100 = 14030000      # the X6100 listening: its scan's views are some 50 kHz, the first round 14.025, and it
+                                # never reached 14.2525 in the over (12-06: it stopped on 14.0499, 14.074 and 14.1399 on
+                                # the way); 14.0325 is in its first view, its top edge's lift (14.0499) clear
 A_STOP_TONE = 2500              # listener's place (its A comes back there, or goes on, as the lock ends)
 A_NEAR = 1500                   # a lock puts A's dial this near the signal (suite_air_c's sentry-lock)
 APART_RX = {"freq": bench.STEPPED, "mode": bench.STEPPED, "filter": bench.STEPPED, "agc": bench.STEPPED,
@@ -1801,7 +1804,8 @@ def _near_rows(h, car):
 
 def t_a_scan_stop(o, s, l):
     """l's SCAN CFG style SCANNER (its A on its quiet dial while the style changes; put back after); inside s's over
-    (0.1 W, a 2.5 kHz tone in USB on 14.250: the carrier on 14.2525, clear of l's place) l's A scans 20 m (F1): it locks
+    (0.1 W, a 2.5 kHz tone in USB on 14.250: the carrier on 14.2525, clear of l's place; 14.030, the carrier 14.0325, for
+    the X6100's narrow view, A_STOP_HZ_X6100) l's A scans 20 m (F1): it locks
     within 1.5 kHz of the carrier within 8 s, stays there while s talks, goes on 1.5-7.5 s after s stops (GO ON AFTER
     3 s; the X6100's slower frames); F1 again ends the scan; C LOG gains an entry near 14.2525, or the one there is
     counted up (put back by C's own F2)"""
@@ -1809,7 +1813,8 @@ def t_a_scan_stop(o, s, l):
     S, L = o.r[s], o.r[l]
     res, said, style0 = {}, [], None
     before = ws._c_kept(L)
-    car = A_STOP_HZ + A_STOP_TONE
+    fd = A_STOP_HZ_X6100 if "6100" in l else A_STOP_HZ
+    car = fd + A_STOP_TONE
     rows0 = _near_rows(L.host, car)
     try:
         with o.step(f"{l}: SCAN CFG's style SCANNER (its A on its quiet dial meanwhile)") as st:
@@ -1827,7 +1832,7 @@ def t_a_scan_stop(o, s, l):
                     time.sleep(1.0)
                 finally:
                     o.changing -= 1
-                o.both({"freq": A_STOP_HZ, "mode": USB})
+                o.both({"freq": fd, "mode": USB})
             st.confirm(f"SCANNER (was {style0})")
         got = {}
 
@@ -1856,7 +1861,7 @@ def t_a_scan_stop(o, s, l):
             finally:
                 th.join(20)
         with bench.apart(APART_RX, f"sentry3-a-scan-stop: {l}'s A scans 20 m under {s}'s over"):
-            H.over(o, s, l, A_STOP_HZ, USB, f"sentry3-a-scan-stop {s}>{l}", body, pages=False)
+            H.over(o, s, l, fd, USB, f"sentry3-a-scan-stop {s}>{l}", body, pages=False)
             # still on the carrier after the watch (12-06: the X6200 held 14.2525 36 s past the X6100's over, 'last
             # heard 0.0 s before'): l's spectrum there each second after the over, then s's dial 50 kHz away (receive
             # only) and whether the lock then ends: s's leak, or l's own
@@ -1868,7 +1873,7 @@ def t_a_scan_stop(o, s, l):
                                 for k in range(-2, min(20, int(time.time() - t_end)))]
                 o.changing += 1
                 try:
-                    bench.ensure(S, {"freq": A_STOP_HZ + 50000})
+                    bench.ensure(S, {"freq": fd + 50000})
                 finally:
                     o.changing -= 1
                 t0 = time.time()
@@ -1881,7 +1886,7 @@ def t_a_scan_stop(o, s, l):
             if re.search(r"SCAN\W+(ON|CHANS)", ws._fk(L)[0], re.I):
                 bench.tap(L, "F1")
             time.sleep(1.0)
-            o.both({"freq": A_STOP_HZ, "mode": USB})   # alike again before the declaration ends (a lock let go)
+            o.both({"freq": fd, "mode": USB})   # alike again before the declaration ends (a lock let go)
         track = got.get("track") or []
         t_lock, t_off = got.get("t_lock"), got.get("t_off")
         during = [f for t, f, tx in track if t_lock is not None and t > t_lock + 1.0 and tx]
@@ -1898,7 +1903,7 @@ def t_a_scan_stop(o, s, l):
                        sentry=[x[:160] for x in oa.ssh(L, "grep 'sentry: A' /tmp/x6100_log.txt | tail -6; true")
                                .splitlines()])
         if t_lock is None or t_lock > 8 or not stayed or gone is None or not 1.5 <= gone <= go_max or not rows:
-            return False, f"{l}'s A in SCANNER with {s}'s carrier on 14.251: {res}", res
+            return False, f"{l}'s A in SCANNER with {s}'s carrier on {car / 1e6:.4f}: {res}", res
         return True, f"{l}'s A locked on {s}'s carrier, held, went on after it, logged: {res}", res
     except Refused as e:
         return _err(e, res)
@@ -1912,7 +1917,7 @@ def t_a_scan_stop(o, s, l):
                     said.append(str(e))
             ws._c_back(o, l, L, before, said)
             bench.open_page(L, "A")
-            bench.ensure(L, {"freq": A_STOP_HZ, "mode": USB})
+            bench.ensure(L, {"freq": fd, "mode": USB})
         finally:
             o.changing -= 1
         oa.home_both(o)
