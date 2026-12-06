@@ -591,15 +591,32 @@ def replay_text(wav, lo=300, hi=1100, floor=8):
     return (m.group(1), float(m.group(2))) if m else (None, None)
 
 
-def _decoder_snr(wav):
+def _base_peak(r):
+    """The key tone of r's base resonance, which the GUI's decoder takes out on the X6200 (src/cw.cpp, BASE_PEAK_Q):
+    for _decoder_snr; None on the X6100"""
+    if "6200" not in r.name:
+        return None
+    try:
+        return int(bench.cfg_get(r, "key_tone", 4.0) or 700)
+    except (Refused, ValueError, TypeError):
+        return 700
+
+
+def _decoder_snr(wav, peak=None):
     """An over's SNR in the decoder's own units, from its saved audio (tools/cw_replay, SNR=1: the keyed steps'
-    Receiver::snr_db, Dec SNR's units): (median, 10th, 90th percentile) dB, or None"""
+    Receiver::snr_db, Dec SNR's units): (median, 10th, 90th percentile) dB, or None. peak: the listener's base
+    resonance at that key tone (_base_peak: the X6200's, which its decoder takes out; without it the X6200's overs
+    read 15 dB high, 12-05). The replay starts fresh: the radio's decoder also carries what it heard before (a
+    full-gain over 7 s before a weak one left Dec SNR 30 printing nothing of it, the fresh replay 'TEIT TEIT')"""
     if not wav or not os.path.exists(wav):
         return None
     tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cw_replay", "replay.py")
+    env = dict(os.environ, SNR="1")
+    if peak:
+        env["BASE_PEAK"] = f"{peak}:10"
     try:
         out = subprocess.run([sys.executable, tool, wav, "300", "1100", "5"], capture_output=True, text=True,
-                             timeout=120, env=dict(os.environ, SNR="1")).stdout
+                             timeout=120, env=env).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"keyed SNR: median ([-\d.]+) dB, 10th ([-\d.]+), 90th ([-\d.]+)", out)
@@ -652,7 +669,8 @@ def t_cw_dec_snr(o, s, l):
         res["rfg_tried"] = tried
         res.update(snr30_weak=text30, snr5_weak=text5, heard30_db=i30.get("heard"), heard5_db=i5.get("heard"),
                    wav30=i30.get("wav"), wav5=i5.get("wav"))
-        d30, d5 = _decoder_snr(i30.get("wav")), _decoder_snr(i5.get("wav"))
+        peak = _base_peak(L)
+        d30, d5 = _decoder_snr(i30.get("wav"), peak), _decoder_snr(i5.get("wav"), peak)
         res.update(decoder_snr30=d30, decoder_snr5=d5)
         weak = [h for h in (i30.get("heard"), i5.get("heard")) if h is not None]
         if not weak:

@@ -565,16 +565,29 @@ DEC_RFG = {"x6100": [55], "x6200": [15, 8, 4, 1]}   # the listener's RF gain tri
 DEC_UNDER = 30.0                # the decoder's own SNR, its 90th percentile over the weak over, under Dec SNR's top
 DEC_FLOOR = 9.0                 # and its median over this: Dec SNR 5 has a mark to copy
 DEC_OVER = 33.0                 # an over the decoder had at a median over this: Dec SNR 30 must copy it
+DEC_COPY = 0.7                  # a copy: the print's letters this alike to TESTTEST (difflib) or more ('TEIT TEIT',
+                                # 0.75: weak overs from the X6100 lose a dit of each S at either threshold, 12-05)
+DEC_NONE = 0.4                  # a refusal: this alike or less ('', 'TEI' 0.36)
+
+
+def _dec_alike(text):
+    """How alike the decoder's print is to TEST TEST, its letters only (0-1)"""
+    import difflib
+    return round(difflib.SequenceMatcher(None, re.sub(r"[^A-Z]", "", (text or "").upper()), "TESTTEST").ratio(), 2)
 
 
 def t_dec_snr(o, s, l):
     """Dec SNR (CW 2:2, cw_decoder_snr_3, 5-30 dB, default 8): s keys 'TEST TEST' at 0.1 W, 20 WPM. At full gain Dec
-    SNR 5 copies. Then l's attenuator on and its RF gain stepped down (declared) until the decoder itself has the over
-    under Dec SNR 30 (orch_cable._decoder_snr from the over's own audio: its 90th percentile under 30 dB, its median
-    over DEC_FLOOR): Dec SNR 30 prints no TEST there, Dec SNR 5 copies TEST at the same level. Where the bench cannot
-    bring it under 30 (the X6100 listening: its attenuator takes its own noise down with the signal) but the decoder
-    had it at a median over DEC_OVER, Dec SNR 30 must copy TEST (the threshold's other side); else it fails, saying
-    so. ATT, RF gain and Dec SNR put back"""
+    SNR 5 copies. Then l's attenuator on and its RF gain stepped down (declared) until Dec SNR 30 prints next to
+    nothing of it (DEC_NONE): Dec SNR 5 must copy it at that same level (DEC_COPY: a weak over loses a dit here and
+    there at either threshold), the threshold judged by the decoder itself. The bench's replay of each
+    over (orch_cable._decoder_snr, the X6200's resonance taken out as its decoder does) is the evidence, and a fail
+    where it had the over under 30 (90th percentile under DEC_UNDER, median over DEC_FLOOR) and 30 still copied it. The
+    replay starts fresh, the radio's decoder does not: on the X6200 it had weak overs at 37-39 dB that Dec SNR 30
+    printed nothing of (12-05), so the replay no longer picks the level. Where 30 copies TEST at every level the bench
+    makes (the X6100 listening: its attenuator takes its own noise down with the signal) and the replay had it at a
+    median over DEC_OVER, that copy is the threshold's other side; else it fails, saying so. ATT, RF gain and Dec SNR
+    put back"""
     L = o.r[l]
     res = {}
     try:
@@ -583,6 +596,7 @@ def t_dec_snr(o, s, l):
         res["snr5_full"] = text
         if "TEST" not in text:
             return False, f"Dec SNR 5 at full gain: {l} printed {text!r}", res
+        peak = oc._base_peak(L)
         att0, rfg0 = int(L.state.get("att", 0)), int(L.state.get("rfg", 100))
         tried, chosen = [], None
         try:
@@ -593,48 +607,50 @@ def t_dec_snr(o, s, l):
                     t30, _ = oc.cw_over(o, s, l, "TEST TEST", f"cwp-dec-snr 30 att rfg {rfg}",
                                         listener_cfg={"cw_decoder_snr_3": 30}, listener_set={"att": 1, "rfg": rfg},
                                         info=i30, sender_cfg=oc.CW_DEC_SPEED)
-                    d30 = oc._decoder_snr(i30.get("wav"))
+                    d30 = oc._decoder_snr(i30.get("wav"), peak)
                     tried.append({"rfg": rfg, "heard_db": i30.get("heard"), "decoder": d30, "text": t30})
-                    if d30 and d30[2] < DEC_UNDER and d30[0] > DEC_FLOOR:
+                    a30 = _dec_alike(t30)
+                    tried[-1]["alike"] = a30
+                    if a30 >= DEC_COPY and d30 and d30[2] < DEC_UNDER and d30[0] > DEC_FLOOR:
+                        res["tried"] = tried
+                        return False, (f"Dec SNR 30 copied {t30!r} from an over the replay had at {d30} dB (ATT on, "
+                                       f"RF gain {rfg})"), res
+                    if a30 <= DEC_NONE:
                         chosen = (rfg, t30, d30)
+                        i5 = {}
+                        t5, _ = oc.cw_over(o, s, l, "TEST TEST", f"cwp-dec-snr 5 att rfg {rfg}",
+                                           listener_cfg={"cw_decoder_snr_3": 5}, listener_set={"att": 1, "rfg": rfg},
+                                           info=i5, sender_cfg=oc.CW_DEC_SPEED)
+                        res.update(snr5_weak=t5, decoder5=oc._decoder_snr(i5.get("wav"), peak))
                         break
                     if d30 and d30[0] <= DEC_FLOOR:
                         break               # weaker than Dec SNR 5 could copy: no step further
-                if chosen:
-                    i5 = {}
-                    t5, _ = oc.cw_over(o, s, l, "TEST TEST", f"cwp-dec-snr 5 att rfg {chosen[0]}",
-                                       listener_cfg={"cw_decoder_snr_3": 5}, listener_set={"att": 1, "rfg": chosen[0]},
-                                       info=i5, sender_cfg=oc.CW_DEC_SPEED)
-                    res.update(snr5_weak=t5, decoder5=oc._decoder_snr(i5.get("wav")))
         finally:
             bench.ensure(L, {"att": att0, "rfg": rfg0})
         res["tried"] = tried
         if not chosen:
-            over = [t for t in tried if t["decoder"] and t["decoder"][0] >= DEC_OVER]
+            over = [t for t in tried if t["decoder"] and t["decoder"][0] >= DEC_OVER and t["alike"] >= DEC_COPY]
             if not over:
                 return False, (f"the bench could not bring {s}'s 0.1 W under Dec SNR 30 at {l} with its attenuator on: "
-                               f"{[(t['rfg'], t['decoder']) for t in tried]} (the decoder's SNR: median, 10th, 90th)"), res
-            # Over 30 all through (the X6100's attenuator scales its own noise): the threshold's other side, 30 lets
-            # through what is over it; its refusal of a weaker over is judged with the other radio listening
+                               f"{[(t['rfg'], t['decoder'], t['text']) for t in tried]} (the replay's SNR: median, "
+                               f"10th, 90th)"), res
+            # 30 copied at every level (the X6100's attenuator scales its own noise): the threshold's other side, 30
+            # lets through what is over it; its refusal of a weaker over is judged with the other radio listening
             best = max(over, key=lambda t: t["decoder"][0])
             res["over30"] = best
-            if "TEST" not in best["text"]:
-                return False, (f"Dec SNR 30 printed {best['text']!r} of an over the decoder had over 30 "
-                               f"({best['decoder']} dB, ATT on, RF gain {best['rfg']})"), res
-            return True, (f"{l}'s attenuator takes its own noise down with the signal, so the decoder had {s}'s 0.1 W "
-                          f"over 30 dB at every RF gain tried ({[(t['rfg'], t['decoder']) for t in tried]}): Dec SNR "
-                          f"30 copied {best['text']!r} of the over at {best['decoder']} dB (median over "
-                          f"{DEC_OVER:.0f}); at full gain Dec SNR 5 copied {text!r}. 30's refusal of a weaker over is "
-                          f"judged with {s} listening"), res
+            return True, (f"{l}'s attenuator takes its own noise down with the signal: Dec SNR 30 copied every over "
+                          f"({[(t['rfg'], t['decoder'], t['text']) for t in tried]}), the replay had them over "
+                          f"{DEC_OVER:.0f} dB; at full gain Dec SNR 5 copied {text!r}. 30's refusal of a weaker over "
+                          f"is judged with {s} listening"), res
         rfg, t30, d30 = chosen
         res.update(rfg=rfg, snr30_text=t30, decoder30=d30)
-        if "TEST" in t30:
-            return False, f"Dec SNR 30 copied {t30!r} from an over the decoder had at {d30} dB (ATT on, RF gain {rfg})", \
-                res
-        if "TEST" not in res["snr5_weak"]:
-            return False, f"Dec SNR 5 missed ({res['snr5_weak']!r}) the same weak over (the decoder's {res['decoder5']})", res
-        return True, (f"ATT on, RF gain {rfg}: the decoder had {s}'s CW at {d30[0]} dB (90th {d30[2]}): Dec SNR 30 "
-                      f"printed {t30!r}, Dec SNR 5 copied {res['snr5_weak']!r}; at full gain 5 copied {text!r}"), res
+        res["alike5"] = _dec_alike(res["snr5_weak"])
+        if res["alike5"] < DEC_COPY:
+            return False, (f"Dec SNR 30 printed {t30!r} at ATT on, RF gain {rfg}, and Dec SNR 5 missed "
+                           f"({res['snr5_weak']!r}) the same level (the replay's {res['decoder5']})"), res
+        return True, (f"ATT on, RF gain {rfg}: Dec SNR 30 printed {t30!r}, Dec SNR 5 copied {res['snr5_weak']!r} "
+                      f"(the replay had them at {d30} and {res['decoder5']} dB: median, 10th, 90th); at full gain 5 "
+                      f"copied {text!r}"), res
     except Refused as e:
         return False, str(e), res
 
