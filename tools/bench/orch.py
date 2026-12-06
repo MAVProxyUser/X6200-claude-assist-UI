@@ -135,6 +135,7 @@ def test_code(t):
     return h.hexdigest()[:12]
 
 
+QUIET_LEVELS = ("rtl_vol", "key_vol", "moni")  # set 0 before every test with the volume (the owner's room, 12-06)
 OWNER_KINDS = {"internet": "the internet apps' session", "bt": "the Bluetooth devices on and paired",
                "gps": "a GPS fix (the Bluetooth GPS on)", "hands": "someone at the radio for the steps it asks",
                "hackrf": "the HackRF cabled to the X6200 (the hackrf profile)",
@@ -1309,6 +1310,17 @@ class Orch:
                     _sy._answer_no(self, r)
             except (Refused, OSError):
                 pass
+        # Nothing heard in the room between tests (the owner, 12-06: "turn the radio speaker all the way down.. unless
+        # you need it"): the stick's volume on the Sentry's speaker, the CW sidetone and the TX monitor 0 before every
+        # test, as the volume is below; a test that needs one sets it for itself (cfg_kept) and puts this back
+        for r in rs:
+            for k in QUIET_LEVELS:
+                try:
+                    if not r.tx and str(bench.cfg_get(r, k)) not in ("0", "0.0"):
+                        bench.cfg_set(r, k, 0)
+                        self.st.ev(f"{r.name}: {k} 0 (quiet between tests)", "conf")
+                except (Refused, OSError):
+                    pass
         on_b = [n for n, r in self.r.items() if r.state.get("vfo") not in (None, 0)]
         if on_b and not any(r.tx for r in rs):   # every test takes VFO A: on B the band memory and a TX shift are B's
             self.st.ev(f"{', '.join(on_b)} on VFO B: both on VFO A first (12-04: a test left both on B, and the TX "

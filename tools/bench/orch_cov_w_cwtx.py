@@ -680,7 +680,7 @@ def _trainer_open(o, n, settings, f=F_CW):
     caller holds one for as long as it can see the radio"""
     r = o.r[n]
     oa.align(o, f, CW)
-    settings = {"vol": oa.TRAIN_VOL, **settings}
+    settings = {"vol": oa.TRAIN_VOL, "key_vol": oa.TRAIN_KEY_VOL, **settings}
     with oa.file_kept(r, oa.CWT_FILE), oa.cfg_kept(r, settings):
         bench.chain_gate(o.c, "radios")
         bench.radio_tx_gate(r, o.c, H.W)

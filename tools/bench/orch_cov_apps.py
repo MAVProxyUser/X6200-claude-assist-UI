@@ -4351,6 +4351,7 @@ def _cwt_round(o, r, answer=None, start=True, speed=None, n0=None, on_start=None
 # The CW Trainer at a volume one trains at: the bench's VOL 0 left the X6200's trainer deaf to its own sidetone
 # (11-26/27, KEY Volume 10), where a person would hear nothing of the groups either
 TRAIN_VOL = 20
+TRAIN_KEY_VOL = 10      # and KEY Volume (the sidetone) at the radios' default: the bench keeps it 0 between tests (12-06)
 
 
 @contextlib.contextmanager
@@ -4361,7 +4362,7 @@ def trainer_on(o, n, label, settings, f=14040000):
     import orch_cable as oc
     r = o.r[n]
     align(o, f, 4)
-    settings = {"vol": TRAIN_VOL, **settings}
+    settings = {"vol": TRAIN_VOL, "key_vol": TRAIN_KEY_VOL, **settings}
     with file_kept(r, CWT_FILE), cfg_kept(r, settings), oc.session(o, label, [n], f) as watch:
         watch.shots_on_tx = False       # train mode's keying is an over to the Watch: no screen grab into the sidetone
         oc.role(o, n)
