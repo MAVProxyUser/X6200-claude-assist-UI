@@ -1724,6 +1724,34 @@ def _a_chain(S, tones, watch, out):
     out.extend(zip(starts, ends))
 
 
+def _a_busy(L, f, t0, t1, half=1500, over_db=6.0):
+    """L's frames between t0 and t1 (one view), each bin averaged over them: the highest within half of f over the
+    median bin, when that is over_db (the Sentry's HEARD_DB: a lock there is still heard), else None. Averaged first,
+    so noise alone stays a dB or two over the median"""
+    sums, n, view = None, 0, None
+    for t, cen, wid, v in list(L.r.spectra):
+        if not (t0 <= t <= t1) or not v:
+            continue
+        if view is None:
+            view = (cen, wid, len(v))
+        if (cen, wid, len(v)) != view:
+            continue                        # the dial moved: one view's frames only
+        lin = [10 ** (x / 10.0) for x in v]
+        sums = lin if sums is None else [a + b for a, b in zip(sums, lin)]
+        n += 1
+    if n < 5:
+        return None
+    avg = [10 * math.log10(x / n + 1e-30) for x in sums]
+    cen, wid, nb = view
+    per = wid / nb
+    a, b = int((f - half - (cen - wid / 2)) / per), int((f + half - (cen - wid / 2)) / per)
+    seg = avg[max(a, 0):min(b + 1, nb)]
+    if not seg or a >= nb or b < 0:
+        return None
+    over = max(seg) - sorted(avg)[nb // 2]
+    return round(over, 1) if over >= over_db else None
+
+
 def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=False):
     """s's carrier at f (USB dial _A_TONE_HZ under it, a tone of that) in stretches tones, l's A watched every 0.1 s from
     before it to after_s s after it: [(t, alock, aheld, freq)], s's spans on the air (its tx history). A's place set
@@ -1738,7 +1766,7 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     # s on its over's dial first: idle there it is heard _A_TONE_HZ under the carrier (the X6200's A locked on the
     # X6100's dial, 14.0059, 3 s before the carrier and held it through SCANNER's 10 s after; 12-05 20:47): a lock on it
     # is let go below, before the carrier, and A keeps off it for 2 min
-    for _ in range(3):
+    for attempt in range(4):
         o.changing += 1
         try:
             bench.ensure(S, {"freq": f - _A_TONE_HZ, "mode": 2})
@@ -1760,17 +1788,24 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
         if int(L.state.get("alock") or 0):
             raise Refused(f"{l}'s A kept locking on {L.state.get('alock')} before the carrier at {f / 1e6:.3f} "
                           f"(something else in its view)")
-        if near is None:
+        # something steady of l's own within A's 1.5 kHz of f (not in its Birdie Cal list): a lock on the carrier is
+        # then still 'heard' after it, and never goes on (12-06: the X6100's 14.0209, 10 dB over its floor before and
+        # after the carrier at 14.022, held WHILE IT TALKS past GO ON AFTER 3 s with the sender 50 kHz away)
+        busy = _a_busy(L, f, time.time() - 2.0, time.time())
+        if near is None and busy is None:
             break
-        # a lock let go keeps A off 2.5 kHz round it for 2 min (app_sentry.c was_visited): the carrier there would
-        # never be taken. The X6100's A locked on 14.0209 with its place at 14.019, and never took the carrier at
-        # 14.022 (WHILE IT TALKS 3 s, 12-06): a spare carrier away from it
-        spare = [x for x in sc.spare if abs(x - near) > _A_VISIT_HZ]
-        if not spare:
-            raise Refused(f"{l}'s A locked on {near} before the carrier at {f / 1e6:.3f}, within the 2.5 kHz it then "
-                          f"keeps off, and no spare carrier ({sc.spare})")
-        o.st.ev(f"{l}'s A let go of {near}, {abs(near - f)} Hz from the carrier at {f / 1e6:.3f}: the carrier moved "
-                f"to {spare[0] / 1e6:.3f}", "radio")
+        if near is not None:
+            # a lock let go keeps A off 2.5 kHz round it for 2 min (app_sentry.c was_visited): the carrier there would
+            # never be taken. The X6100's A locked on 14.0209 with its place at 14.019, and never took the carrier at
+            # 14.022 (WHILE IT TALKS 3 s, 12-06): a spare carrier away from it
+            spare = [x for x in sc.spare if abs(x - near) > _A_VISIT_HZ]
+            why = f"{l}'s A let go of {near}, {abs(near - f)} Hz from the carrier at {f / 1e6:.3f}"
+        else:
+            spare = list(sc.spare)
+            why = f"{l}'s spectrum {busy} dB over its floor within 1.5 kHz of the carrier at {f / 1e6:.3f} already"
+        if not spare or attempt == 3:
+            raise Refused(f"{why}, and no spare carrier ({sc.spare}, {attempt} moved already)")
+        o.st.ev(f"{why}: the carrier moved to {spare[0] / 1e6:.3f}", "radio")
         sc.spare = [x for x in sc.spare if x != spare[0]]
         f = spare[0]
     sc.f = f
