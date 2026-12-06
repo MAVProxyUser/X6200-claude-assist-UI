@@ -7989,15 +7989,62 @@ def _d_owner_ok(name, what):
         raise Refused(f"needs the owner's word: {what} (owner_ok_{name} not there)")
 
 
-def _d_refused(o, r, t0, mhz, why):
-    """The trainer's Start refused where it may not key: 'No TX on <mhz> MHz' and why (msg lines), nothing keyed"""
+_d_GUI_LOG = "/tmp/x6100_log.txt"
+
+
+def _d_sends(r):
+    """How many sends r's CW keyer has made (the GUI log's 'cw_encoder: N key edges' lines, one at each send's end):
+    the X6100 sounds the trainer's sidetone without going into TX (only the X6200's base keys at 0 W for it, #127), so
+    its TX history shows none of it (12-05: 'the group keyed nothing' while its log had 8 key edges)"""
+    return int(oa.ssh(r, f"grep -c 'cw_encoder: [0-9]* key edges' {_d_GUI_LOG} || true").strip() or 0)
+
+
+def _d_keyed(r, t0, e0, wait=0.0):
+    """r's group keyed since t0: a new send in the keyer's log (e0 before), and on the X6200 an over as well; wait s
+    for the send's line (written at its end)"""
     import orch_cable as oc
+    end = time.time() + wait
+    while True:
+        sends = _d_sends(r) - e0
+        if sends > 0 or time.time() >= end:
+            break
+        time.sleep(0.5)
+    over = bool(oc.tx_spans(r, t0))
+    return {"sends": sends, "over": over, "keyed": sends > 0 and (over or r.name != H.B)}
+
+
+def _d_band_modes(o, hz, modes):
+    """Both radios' dials to hz, the mode there set (modes: {name: mode}; their band memories keep it): {name: the mode
+    found there}. A dial moved into another band memory brings that memory's mode, and the trainer ends when the mode
+    leaves CW: 14.250 is '20m SSB' (USB), 14.040 '20m CW' (sql/params.sql)"""
+    o.changing += 1
+    try:
+        for x in o.r.values():
+            bench.ensure(x, {"freq": hz})
+        time.sleep(1.0)
+        was = {m: int(x.state.get("mode", -1)) for m, x in o.r.items()}
+        for m, x in o.r.items():
+            if modes.get(m) is not None:
+                bench.ensure(x, {"mode": modes[m]})
+    finally:
+        o.changing -= 1
+    return was
+
+
+def _d_refused(o, r, t0, mhz, why):
+    """The trainer's Start refused where it may not key: 'No TX on <mhz> MHz' and why (msg lines), nothing keyed (no
+    over, no send in the keyer's log)"""
+    import orch_cable as oc
+    e0 = _d_sends(r)
     oa._cwt_start(r)
     said = oa.wait_msg(r, t0, rf"No TX on {re.escape(mhz)} MHz", 8)
     reason = oa.wait_msg(r, t0, why, 4)
     time.sleep(2.0)
     if oc.tx_spans(r, t0) or r.state.get("tx"):
         raise Refused(f"{r.name}: {said!r}, yet it keyed")
+    sends = _d_sends(r) - e0
+    if sends:
+        raise Refused(f"{r.name}: {said!r}, yet its keyer sent {sends} time(s) (its sidetone)")
     return said, reason
 
 
@@ -8014,7 +8061,12 @@ def _d_refusals_one(o, n, out):
     with o.step(f"{n}: the own list 7.000-7.100 and 14.000-14.100: a group sounds on 14.040, Start refused on "
                 f"14.250") as s:
         was = {n: str(oa.cfg(r, "tx_ranges"))}
+        modes = None
         try:
+            # CW in 14.250's band memory ('20m SSB', USB) on both first: the dial moved there with the trainer open
+            # brought USB and closed it (12-05); the memories' own modes put back after
+            modes = _d_band_modes(o, 14250000, {m: 4 for m in o.r})
+            out["modes_14250"] = modes
             with oa.file_kept(r, _d_OWN_RANGES):
                 oa.ssh(r, f"printf '%s' '{_d_OWN_LIST}' > {_d_OWN_RANGES} && sync")
                 ans = aa.cfg_sock(r.host, {"cmd": "disp_set", "text": "tx_ranges", "val": 2})
@@ -8022,10 +8074,12 @@ def _d_refusals_one(o, n, out):
                     raise Refused(f"{n}: Own list not chosen: {ans}")
                 with oa.trainer_on(o, n, f"cwtrainer-whole own {n}", {"cwt_level": 2, "cwt_group": 2}):
                     t0 = time.time()
+                    e0 = _d_sends(r)
                     oa._cwt_start(r)
                     oa._cwt_state(r, ("listen",), 30, "a group inside the own list")
-                    if not oc.tx_spans(r, t0):
-                        raise Refused(f"{n}: inside the own list (14.040) the group keyed nothing")
+                    out["inside"] = _d_keyed(r, t0, e0, wait=5.0)
+                    if not out["inside"]["keyed"]:
+                        raise Refused(f"{n}: inside the own list (14.040) the group keyed nothing ({out['inside']})")
                     p = oa._tci_cw(r, "E", 20)          # an answer: the round ends, its key reads Start again
                     try:
                         p.wait(timeout=30)
@@ -8043,7 +8097,9 @@ def _d_refusals_one(o, n, out):
                     out["own"] = _d_refused(o, r, time.time(), "14.250", r"TX ranges: Settings > TX Cal")
         finally:
             _mod("orch_tx_rules")._ranges_back(o, was)
-        s.confirm(str(out["own"]))
+            if modes:
+                _d_band_modes(o, 14250000, modes)
+        s.confirm(str({k: out[k] for k in ("inside", "own", "modes_14250")}))
     if n != "x6200":
         return
     with o.step(f"{n}: receive only (100.000 MHz, FM broadcast): Start refused 'Receive only there', nothing keyed") as s:
@@ -8122,11 +8178,12 @@ def t_d_cwtrainer_off_band(o):
                         if oa.win(r) != "CW Trainer":
                             raise Refused(f"{n}: on 9.500 MHz the trainer is gone ({oa.win(r)!r})")
                         t0 = time.time()
+                        e0 = _d_sends(r)
                         st0 = oa._cwt_stats(r)
                         g, a, st = oa._cwt_round(o, r, start=True)
                         h = oa._cwt_heard(r)
                         oa._cwt_judged(n, g, a, h, st0, st)
-                        if not oc.tx_spans(r, t0):
+                        if not _d_keyed(r, t0, e0)["keyed"]:
                             raise Refused(f"{n}: the group on 9.500 MHz keyed nothing (no sidetone)")
                         time.sleep(1.0)
                         t1 = time.time()
