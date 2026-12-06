@@ -1670,6 +1670,9 @@ def _settled_param(r, name):
 TEXT_SIZES = ("Large", "Compact")
 INFOS = ("km", "mi", "Country", "Country + km", "Country + mi")
 INFO_UNIT = {0: "km", 1: "mi", 2: None, 3: "km", 4: "mi"}     # a Q test call has no country (cty.dat): none shown
+# the distance's last digit before its unit, or what OCR makes of the list's font: the X6100's row read
+# 'd@24d mi 15 dB' for its mi (look3-decoder-text, 12-06: the slashed 0 as @ or d)
+UNIT_DIGIT = r"[\dOoDdQ@SsBZIl|]"
 
 
 def _l_settings(o, l, L, compact, info):
@@ -1767,7 +1770,7 @@ def t_decoder_text(o, s, l):
                 res["large"] = {"row": {k: row.get(k) for k in ("snr", "d", "mi")}, "h": _row_heights(p, call),
                                 "px": _list_text_px(p)}
                 t = " ".join(oa.ocr(p, box=LIST_BOX, psm=6, scale=2).split())
-                if not re.search(r"\d\s*km\b", t, re.I):
+                if not re.search(UNIT_DIGIT + r"\s*km\b", t, re.I):
                     raise Refused(f"{l}: FT8/FT4 info km: the list reads {t[:80]!r}")
                 st.confirm(str(res["large"]))
             with o.step(f"{l}: each FT8/FT4 info in turn: its unit beside the row, the list's picture changing") as st:
@@ -1777,7 +1780,7 @@ def t_decoder_text(o, s, l):
                     time.sleep(1.5)
                     q = oa.shot(o, L, f"ft8 info {INFOS[info]}")
                     t = " ".join(oa.ocr(q, box=LIST_BOX, psm=6, scale=2).split())
-                    km, mi = bool(re.search(r"\d\s*km\b", t, re.I)), bool(re.search(r"\d\s*mi\b", t, re.I))
+                    km, mi = (bool(re.search(UNIT_DIGIT + r"\s*" + u + r"\b", t, re.I)) for u in ("km", "mi"))
                     moved = _ws()._diff(last, q, LIST_BOX)
                     unit = INFO_UNIT[info]
                     res["info"][INFOS[info]] = {"km": km, "mi": mi, "changed": round(moved, 4)}
