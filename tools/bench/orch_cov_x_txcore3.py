@@ -1024,7 +1024,10 @@ def t_comp_ratio(o):
     frames, each step's middle): the loud-to-soft spread at 4:1 at least 3 dB under 1:1's (12 dB carried at 1:1 at
     least); the base's three levels: 2 and 3 alike, 4 and 7 alike (within 2 dB), 8 no wider than 4. Not the X6100's
     spectrum: its frames come too seldom for 0.15 s steps (12-05: every Comp read 4-6 dB of the 20 there; kept as
-    'spec'). Each over's audio kept in the run's folder (comp_ratio_N.wav).
+    'spec'). Each over's audio kept in the run's folder (comp_ratio_N.wav). Before the overs the X6100 plays the
+    steps at VOL 0 with nothing on the air: when its receive audio carries the file (its base in play mode hands it
+    the file, not what it receives: 12-06, every Comp read 20.8 dB), NOT RUN: the over can only be read on a radio
+    that is not the one playing, so the steps need another source beside the X6200's mic (the owner's word).
     Comp as found after"""
     H.owner_gate("loud", "the X6100's speaker played into the X6200's mic")
     import suite_air_a as aa
@@ -1066,6 +1069,25 @@ def t_comp_ratio(o):
                        check=True, timeout=60)
         from tones import TciRx
         rx = TciRx(Sp.host)
+        with o.step("the X6100 plays the steps at VOL 0, nothing on the air: its receive audio is not the file") as st:
+            # in play mode a base can hand its processor the file it plays in place of what it receives (the
+            # X6200's does; 12-06 the X6100's did too: its TCI audio carried the steps at -19.5/-40.1 dB with the
+            # X6200 unkeyed, and R15 read 20.8 dB at every Comp from 1:1 to 8:1, the file, not the over)
+            bench.ensure(Sp, {"vol": 0})
+            t0 = time.time()
+            Sp.send(f"play {H.COMP_MIC_WAV}")
+            time.sleep(play_s + 0.5)
+            Sp.send("play stop")
+            time.sleep(0.8)
+            x, _ = rx.audio(t0 - 0.3, time.time())
+            loud, soft = aa.two_levels(x)
+            res["own_file"] = None if loud is None else (round(loud, 1), round(soft, 1))
+            if loud is not None and loud - soft > 6:
+                raise Refused("needs the owner's word: the stepped tone from a source beside the X6200's mic other "
+                              f"than the X6100 (its receive audio is the file it plays: {res['own_file']} dB with "
+                              "nothing on the air), so the over's Comp is not read here; the knob and the X6100's "
+                              "Comp passed")
+            st.confirm(f"its own file not heard ({res['own_file']})")
         spread = {}
         for comp in COMP_SET:
             got = {}
@@ -1131,6 +1153,8 @@ def t_comp_ratio(o):
             return False, says + ": " + "; ".join(bad), res
         return True, says, res
     except Refused as e:
+        if _gate(e):
+            raise
         return False, str(e), res
     finally:
         if rx is not None:
