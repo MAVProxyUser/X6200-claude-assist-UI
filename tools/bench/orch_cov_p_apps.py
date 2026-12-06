@@ -1724,8 +1724,8 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     3 kHz under f first (the remote's dial moves it) and A idle there before the carrier (a lock on something else in
     its view let go by SCAN CFG's F2, said: A comes back to it only after 2 min); scan: A's F1 scan (sc's) on 1.5 s
     into the carrier and off after; during(track): called each sample while the carrier is on. Over
-    orch_cable.offset_over (the gates, the Watch, s armed and locked again); s's dial 100 kHz up after it (receive
-    only), so nothing of s's stays on f"""
+    orch_cable.offset_over (the gates, the Watch, s armed and locked again); s's dial on 14.4 MHz after it (receive
+    only, past 20 m), so nothing of s's stays on f nor in A's scans"""
     oc = _a_oc()
     S, L = o.r[s], o.r[l]
     # s on its over's dial first: idle there it is heard _A_TONE_HZ under the carrier (the X6200's A locked on the
@@ -1797,10 +1797,11 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     # s's dial off at once, receive only: the X6100 left on its over's dial kept something on f after it (its key-up
     # leak, or its idle dial's 2.8 kHz under: the X6200's A held 14.016 9 s past the carrier at GO ON AFTER 1 s, and
     # let go 0.9 s after s's dial moved, scancfg-whole-stay 12-06). A station far off leaves nothing: the lock's end
-    # is judged on the carrier's alone. 100 kHz, out of A's view there (an idle X6100 dial draws its locks)
+    # is judged on the carrier's alone. Past 20 m's top (14.4 MHz), where A's scans of the band take nothing: an idle
+    # X6100 dial draws A's locks, 14.30 so in sentry3-a-scan-stop (12-06)
     o.changing += 1
     try:
-        bench.ensure(S, {"freq": f + 100000})
+        bench.ensure(S, {"freq": 14400000})
     finally:
         o.changing -= 1
     end = time.time() + after_s
