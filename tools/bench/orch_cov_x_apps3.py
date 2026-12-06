@@ -3760,7 +3760,9 @@ def t_prop_beacons(o, s, l):
             time.sleep(2.5)
             heads = {}
             for n, r in _both(o):
-                p, txt = oa.shot_text(o, r, "propagation header", box=(0, 60, 800, 130), psm=6)
+                # the beacons header row (y 125-150: 'BEACONS 14.100 ... clock? Sweep 20m 2:46'); 60-130 read the
+                # app's title row above it and missed it (12-06)
+                p, txt = oa.shot_text(o, r, "propagation header", box=(0, 122, 800, 156), psm=6)
                 heads[n] = oa.ocr_has(txt, "clock?") or oa.ocr_has(txt, "clock")
             for r in o.r.values():
                 oa.ssh(r, "/etc/init.d/S49ntp start >/dev/null 2>&1; true")
