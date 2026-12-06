@@ -2927,7 +2927,11 @@ def t_digi_level(o):
             want, checks = bench.rx_profile(ab.FT_DIAL["FT8"], USB_D, pre=0, att=0, rfg=100, agc=3, sql=0,
                                             filt=(100, 3000))
             o.both(dict(want, pwr=H.W, atu=0, xit=0, rit=0, split=0), checks)
-            pp = bench.path_proof(o.c, total, S, L, ab.FT_DIAL["FT8"], label="txcore3-digi-level path proof")
+            o.roles = {s: "TX", l: "RX"}        # the proof's tone is s's over: without the role the orc's guard
+            try:                                # stopped both as an X6200 'on the air as RX' (12-05)
+                pp = bench.path_proof(o.c, total, S, L, ab.FT_DIAL["FT8"], label="txcore3-digi-level path proof")
+            finally:
+                o.roles = {H.A: "RX", H.B: "RX"}
             o.both({"pwr": w})
             o.changing += 1
             try:
