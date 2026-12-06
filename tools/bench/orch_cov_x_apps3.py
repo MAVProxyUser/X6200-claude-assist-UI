@@ -3159,7 +3159,9 @@ def t_ft8_nonstd(o, s, l):
     try:
         jt9 = _jt9()
         if not jt9:
-            raise Refused("WSJT-X's jt9 is not on this computer (install WSJT-X: /Applications/wsjtx.app)")
+            # a download is the owner's to allow: NOT RUN till WSJT-X is installed, never a fail of the radios (12-06)
+            raise Refused("needs the owner's word: WSJT-X's jt9 on this computer (installing WSJT-X, "
+                          "/Applications/wsjtx.app, is a download the owner allows)")
         from tones import TciRx
         with _oc().ft8_pair(o, f"apps3-ft8-nonstd {s}>{l}", senders=[s]) as watch:
             call = H.TEST_CALLS[s]
