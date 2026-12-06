@@ -1642,6 +1642,24 @@ class _AScan:
         finally:
             self.cb.cfg_close(self.L)
 
+    def let_go_off(self, f):
+        """let_go for a lock away from f only, as the carrier at f keys: no tap once A is on f (or free), so the
+        carrier's own lock is never the one let go"""
+        def away():
+            lk = int(self.L.state.get("alock") or 0)
+            return lk and not _a_near(lk, f)
+        if not away():
+            return
+        self.cb.cfg_open(self.L, "A")
+        try:
+            for _ in range(3):
+                if not away():
+                    break
+                bench.tap(self.L, "F2")
+                time.sleep(0.8)
+        finally:
+            self.cb.cfg_close(self.L)
+
     def scan(self, on):
         """A's F1 scan of the band on or off (gui_state's s.rout), on page A"""
         cb = self.cb
@@ -1738,8 +1756,20 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
         th.start()
         t0 = time.time()
         scanned = False
+        stray, strays = None, 0
         while th.is_alive():
             sample()
+            # a ghost of the carrier itself takes A as it keys: the X6100's A locked 19.6 kHz under the X6200's
+            # carrier four times on 12-06 (WHILE IT TALKS 3 s 'never locked'), the X6200's 47 kHz over the X6100's
+            # (STAY 15 S 'held None'). Let go as an operator would (SCAN CFG's GO ON), a ghost then kept off 2 min;
+            # never once A is on the carrier (let_go_off)
+            lk = int(L.state.get("alock") or 0)
+            if S.tx and lk and not _a_near(lk, f) and strays < 2 and not (stray and stray.is_alive()):
+                strays += 1
+                o.st.ev(f"{l}'s A locked on {lk} while the carrier at {f / 1e6:.3f} keys (a ghost of it): let go",
+                        "radio")
+                stray = threading.Thread(target=sc.let_go_off, args=(f,), daemon=True)
+                stray.start()
             if scan and not scanned and S.tx and time.time() - t0 > 1.5:
                 threading.Thread(target=sc.scan, args=(True,), daemon=True).start()      # the sampling goes on
                 scanned = True
