@@ -1818,6 +1818,28 @@ def _a_after(L, f, on, secs):
                       for k in range(int(secs))]}
 
 
+def _a_sender_away(o, s, l, f, away=50000, secs=6.0):
+    """l's A still locked near f well after s's carrier: s's dial moved away (receive only) and how soon the lock then
+    ends: None, it was not locked; the seconds, it ended (s still sent something on f after its over: a leak of s's);
+    'held', it did not (l's own: something at its own dial). Said either way (12-06: the X6200 held the X6100's tone
+    36 s past its over, 'last heard 0.0 s before', its frames' floor a fast median)"""
+    S, L = o.r[s], o.r[l]
+    if not _a_near(L.state.get("alock"), f):
+        return None
+    f0 = int(S.state.get("freq", 0))
+    o.changing += 1
+    try:
+        bench.ensure(S, {"freq": f0 + away})
+    finally:
+        o.changing -= 1
+    t0 = time.time()
+    while time.time() - t0 < secs:
+        if not _a_near(L.state.get("alock"), f):
+            return round(time.time() - t0, 1)
+        time.sleep(0.1)
+    return "held"
+
+
 def _a_lock(track, f, after=0.0):
     """The first lock on f in the track (at or after after): (its start, its end or None, held seen)"""
     t_on = t_off = None
@@ -1992,6 +2014,7 @@ def t_a_scancfg_stay(o, s, l):
                     res[f"talks {_A_QUIET_S[q]} s"] = {"f": f, "gone_s": g and round(g, 1)}
                     if g is None or not _A_QUIET_S[q] - 0.5 <= g <= _A_QUIET_S[q] + tol:
                         res[f"talks {_A_QUIET_S[q]} s"]["spectrum"] = _a_after(o.r[l], f, on, _A_QUIET_S[q] + 8)
+                        res[f"talks {_A_QUIET_S[q]} s"]["sender_away"] = _a_sender_away(o, s, l, f)
                         res[f"talks {_A_QUIET_S[q]} s"]["sentry"] = [
                             x[:160] for x in _a_log_since(o.r[l], n_log, "sentry")][-8:]
                     if t_on is None or end is None:
