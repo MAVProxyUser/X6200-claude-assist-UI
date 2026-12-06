@@ -2390,10 +2390,12 @@ def t_qrss3(o):
                     oc.role(o, n)
                     with o.step(f"{n}: South Korea's TX ranges, QRSS3 TX on 80 m: refused for the ranges") as st:
                         m = oc.MsgCw(r, idx)
-                        try:
-                            m.set_qrss(True)
-                            with bench.apart({"freq": bench.STEPPED}, f"qrss3: {n}'s dial moved onto 80 m's QRSS "
-                                                                       f"frequency alone"):
+                        # apart till MSG > CW is closed and n's dial is back on 3.560: the guard caught the seconds
+                        # between the span's end and the realignment after the close (12-05)
+                        with bench.apart({"freq": bench.STEPPED}, f"qrss3: {n}'s dial moved onto 80 m's QRSS "
+                                                                   f"frequency alone"):
+                            try:
+                                m.set_qrss(True)
                                 o.changing += 1
                                 try:
                                     t0 = time.time()
@@ -2405,8 +2407,13 @@ def t_qrss3(o):
                                     moved = _st(r, "freq")
                                 finally:
                                     o.changing -= 1
-                        finally:
-                            m.close()
+                            finally:
+                                m.close()
+                                o.changing += 1
+                                try:
+                                    bench.ensure(r, {"freq": 3560000, "mode": CW})
+                                finally:
+                                    o.changing -= 1
                         res[n] = {"said": said, "why": why, "keyed": keyed, "dial": moved}
                         oc.ensure_alike(o, 3560000, CW, agc=2)
                         if keyed or watch.why:
