@@ -46,6 +46,7 @@ H = None                        # the running orch module (orch.py sets it)
 
 WL_DIAL = oc.WL_DIAL            # 14.105 MHz USB-D, the bench's Winlink frequency
 WL_RUN = "/run/winlink"
+WL_XARA_REFUSED_CALL = "Q9TSTXARA"   # a Winlink callsign the page takes (3-12) and XARA refuses (1-7)
 USB, USB_D, AM, NFM = 2, 3, 6, 7
 F_OOB = 14351000                # 1 kHz over 20 m's top: outside the amateur bands
 F_CB = 27185000                 # CB channel 19 (receive only here)
@@ -2889,14 +2890,13 @@ def t_wl_mismatch(o, s):
     """The Connections card's last connection when the modem does not fit the call, on s (Mercury chosen; the cable's
     gates on in case one keys, 0.1 W): a VARA HF call asking a bandwidth Mercury has not (bw=1000, APP > Mail's path):
     'Mercury has no 1000 Hz', nothing keyed; Pat's command line (no modem switch) calling through ARDOP: 'Pat called
-    through ARDOP, but the radio runs Mercury', nothing keyed; XARA chosen and called through VARA HF while the switch
-    is under way: 'XARA was not ready' (or 'Mercury', the choice not saved yet; LOOK when the modem was up first).
+    through ARDOP, but the radio runs Mercury', nothing keyed; XARA chosen but not running (a Winlink callsign it refuses,
+    WL_XARA_REFUSED_CALL) and called through VARA HF: 'XARA was not ready', nothing keyed. The callsign, Mercury and
     Winlink put back"""
     _mods()
     S = o.r[s]
     l = _other(s)
     res = {}
-    look = None
     try:
         H.test_calls(o)
         call = H.TEST_CALLS[l]
@@ -2932,27 +2932,35 @@ def t_wl_mismatch(o, s):
                     if keyed or "Pat called through ARDOP, but the radio runs Mercury" not in str(d.get("last_text")):
                         raise Refused(f"{s}: through ARDOP: {res['ardop']}")
                     st.confirm(str(res["ardop"]))
-                with o.step(f"{s}: XARA chosen and called during the switch: 'XARA was not ready'") as st:
-                    # The page's POST answers once the new modem is up, so a call after it always found XARA ready
-                    # (12-05: LOOK, and the call went out). Called while the switch is under way, Mercury stopping
-                    # and XARA not listening yet, Pat's VARA init is refused. The modem the message names is the one
-                    # chosen when Pat's call failed: XARA, or Mercury if the page had not saved the choice yet
-                    t0 = time.time()
-                    sw = threading.Thread(target=lambda: _wl(S, {"modem_choice": "xara"}, timeout=120), daemon=True)
-                    sw.start()
-                    # XARA listened within 1.5 s of the switch (12-05: LOOK again): Pat called from the radio the
-                    # moment Mercury's VARA port closed
-                    out = _pat_cli_connect(S, f"varahf:///{call}?freq={WL_DIAL // 1000}", 45, after_port_down=8300)
-                    sw.join(130)
-                    _wl_ready(S, "XARA", 90)
-                    time.sleep(2.0)
-                    d = _wl(S, timeout=30)
-                    res["ready"] = {"last": d.get("last_text"), "keyed": len(oc.tx_spans(S, t0)),
-                                    "pat": out.strip()[-120:]}
-                    if not re.search(r"\b(XARA|Mercury) was not ready\b", str(d.get("last_text"))):
-                        look = f"the modem was up before the call: {res['ready']}"
-                    st.confirm(str(res["ready"]))
-        return (None if look else True), f"the mismatch messages on {s}: {res}" + (f"; LOOK: {look}" if look else ""), res
+                with o.step(f"{s}: XARA chosen but not running (a Winlink callsign it refuses): Pat's VARA HF "
+                            f"call: 'XARA was not ready', nothing keyed") as st:
+                    # Called during a Mercury-to-XARA switch the call lost the race three runs out of three (12-05:
+                    # XARA listened before Pat's own start was through, LOOK, and the call went out). The message is
+                    # the same whenever the chosen modem does not listen on 8300: XARA refused a Winlink callsign of
+                    # more than 7 characters (xara_refused), which the page takes (3-12), so it never starts
+                    mycall = _wl(S, timeout=30).get("mycall") or ""
+                    try:
+                        _wl(S, {"mycall": WL_XARA_REFUSED_CALL, "modem_choice": "xara"}, timeout=120)
+                        d = _wait(f"{s}: XARA refusing {WL_XARA_REFUSED_CALL}, Mercury stopped",
+                                  lambda: (lambda d: d if d.get("xara") != "running" and d.get("mercury") != "running"
+                                           and "XARA does not take" in str(d.get("text")) else None)(_wl(S, timeout=30)),
+                                  60, every=2.0)
+                        res["refusal"] = d.get("text")
+                        if _pids(S, "xara"):
+                            raise Refused(f"{s}: XARA runs under {WL_XARA_REFUSED_CALL}: {d.get('text')}")
+                        t0 = time.time()
+                        out = _pat_cli_connect(S, f"varahf:///{call}?freq={WL_DIAL // 1000}", 45)
+                        time.sleep(4.0)
+                        d = _wl(S, timeout=30)
+                        keyed = oc.tx_spans(S, t0)
+                        res["ready"] = {"last": d.get("last_text"), "next": d.get("last_next"), "keyed": len(keyed),
+                                        "pat": out.strip()[-160:]}
+                        if keyed or "XARA was not ready" not in str(d.get("last_text")):
+                            raise Refused(f"{s}: XARA not running: {res['ready']}")
+                        st.confirm(str(res["ready"]))
+                    finally:
+                        _wl(S, {"mycall": mycall, "modem_choice": "mercury"}, timeout=120)
+        return True, f"the mismatch messages on {s}: {res}", res
     except Refused as e:
         return False, str(e), res
     finally:
