@@ -2908,9 +2908,10 @@ def t_base_hold(o, n):
 def t_digi_level(o):
     """The X6200's FT8 app at 0.5 W (the session's first over a 0.1 W path proof), six CQs in a row, the X6100
     listening on 14.074: each over's power ('t' W over its second half) comes to 0.5 W and stays (the last three within
-    0.35-0.65 W); the learned level (params.db's ft8_output_gain_offset, read after each over) never creeps up from one
-    over to the next by more than 1 dB and stays under 0 dB (no clipping); tools/txlevel's host test (the level for the
-    power, the waits, the steps that bring no power going back, the once-only restart from 0 dB). PWR as found"""
+    0.35-0.65 W); the learned level (params.db's ft8_output_gain_offset_v4 on the X6200, read after each over) never
+    creeps up from one over to the next by more than 1 dB and stays under 0 dB (no clipping); tools/txlevel's host test
+    (the level for the power, the waits, the steps that bring no power going back, the once-only restart from 0 dB).
+    PWR as found"""
     import suite_air_b as ab
     s, l = H.B, H.A
     S, L = o.r[s], o.r[l]
@@ -2963,7 +2964,9 @@ def t_digi_level(o):
                     raise Refused(f"the watch stopped CQ {k + 1}: {watch.why}")
                 fr = [x[1] for x in oc.t_frames(S, t0 + (t1 - t0) / 2, t1)]
                 time.sleep(bench.DB_SETTLE_S)
-                lvl = _num(_prow(S, "ft8_output_gain_offset"))
+                # the X6200's own row since 657ef10f (params.c: every X6200 learns once more, against the power):
+                # the X6100's name has no row there and read None on each CQ (12-05)
+                lvl = _num(_prow(S, "ft8_output_gain_offset_v4" if s == "x6200" else "ft8_output_gain_offset"))
                 row = {"w": _med(fr), "w_max": max(fr) if fr else None, "level_db": lvl}
                 res["overs"].append(row)
                 st.confirm(str(row))
