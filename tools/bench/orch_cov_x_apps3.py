@@ -3722,14 +3722,22 @@ def _bband(sel, t):
 
 def _follow_sel(samples, skip=2.0):
     """The beacons (0..17) whose schedule every (t, dial) sample fits, a sample within skip s after a slot's start left
-    out (the retune's moment)"""
+    out (the retune's moment). Off our five bands Follow keeps the band it is on (dialog_propagation.c want_band), the
+    last of the five, 28.200, once one of the beacon's slots was seen: taken as anything there, beacons 2 and 14 both
+    fitted and the keyed step took the wrong one (12-06)"""
     out = []
     for sel in range(18):
-        ok, hops = True, 0
+        ok, hops, seen_on = True, 0, False
         for t, f in samples:
             if t % 10 < skip:
                 continue
             b = _bband(sel, t)
+            if b < 0:
+                if seen_on and f != BEACON_FREQS[-1]:
+                    ok = False
+                    break
+                continue
+            seen_on = True
             if b >= 0:
                 hops += 1
                 if f != BEACON_FREQS[b]:
