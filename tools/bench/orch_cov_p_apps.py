@@ -1748,6 +1748,11 @@ def _a_lock(track, f, after=0.0):
     return t_on, t_off, held
 
 
+_A_C_LOG_FILE = "/mnt/sentry_log.txt"      # C LOG (app_sentry.c HITS_FILE, BOARD_DATA)
+_A_C_LOG_MAX = 64                           # app_sentry.c HITS
+_A_C_LOG_ROOM = 12                          # the most entries a scan test adds
+
+
 def _a_scan_ready(o, s, l, label):
     """Both on A, 14.200 USB at 0.1 W; l's A not scanning, no PRIORITY, its style one of the five (put back to it
     after); C LOG as found kept: (the _AScan, the style found, C LOG's text, its entries' frequencies)"""
@@ -1766,9 +1771,15 @@ def _a_scan_ready(o, s, l, label):
                           f"and put back")
         before = sc.cb.log_text(sc.h)
         old = [hz for hz, _, _ in ac.log_rows(sc.h)]
-        if len(old) >= 50:
-            raise Refused(f"{l}'s C LOG has {len(old)} entries: new ones could push the oldest out")
-        st.confirm(f"style {sc.cb.STYLE_NAMES[k0]}, C LOG {len(old)} entries")
+        sc.c_log_old = old
+        # 64 at most (app_sentry.c HITS): the test's locks (a dozen at most) push the radio's oldest out of a full
+        # one (12-05: the X6100's 57, the test refused). Its file kept aside then, put back after by a planned GUI
+        # restart if any went (the list is the GUI's own, read at its start)
+        sc.c_log_kept = len(old) + _A_C_LOG_ROOM > _A_C_LOG_MAX
+        if sc.c_log_kept:
+            oa.ssh(sc.L, "set -- save\n" + oa.KEEP.format(f=_A_C_LOG_FILE))
+        st.confirm(f"style {sc.cb.STYLE_NAMES[k0]}, C LOG {len(old)} entries" +
+                   (" (its file kept aside: the oldest may go)" if sc.c_log_kept else ""))
     return sc, k0, before, old
 
 
@@ -1783,11 +1794,29 @@ def _a_scan_back(o, l, sc, k0, before, said):
         sc.row_back()
     except (Refused, OSError) as e:
         said.append(f"SCAN CFG not put back: {e}")
+    kept = getattr(sc, "c_log_kept", False)
+    back = []
     try:
-        if not ac.c_log_back(sc.L, sc.h, before, said):
-            said.append("C LOG not as found")
+        if not ac.c_log_back(sc.L, sc.h, before, back):
+            back.append("C LOG not as found")
     except (Refused, OSError) as e:
-        said.append(f"C LOG not put back: {e}")
+        back.append(f"C LOG not put back: {e}")
+    if kept:
+        try:
+            now = {hz for hz, _, _ in ac.log_rows(sc.h)}
+            lost = [hz for hz in sc.c_log_old if hz not in now]
+            if lost:
+                oa.gui_restart(o, l, f"C LOG's {len(lost)} oldest entries put back",
+                               between="set -- back\n" + oa.KEEP.format(f=_A_C_LOG_FILE))
+                now = {hz for hz, _, _ in ac.log_rows(sc.h)}
+                back = [x for x in back if not x.startswith("C LOG")] if all(hz in now for hz in sc.c_log_old) \
+                    else back + [f"C LOG: {len([hz for hz in sc.c_log_old if hz not in now])} of its own entries "
+                                 f"not back after the restart"]
+            else:
+                oa.ssh(sc.L, "rm -f /tmp/bench_cov_" + _A_C_LOG_FILE.replace("/", "_"))
+        except (Refused, OSError, subprocess.SubprocessError) as e:
+            back.append(f"C LOG's file not put back: {e}")
+    said.extend(back)
     for x in said:
         o.st.ev(f"{l}: {x}", "bad")
 
@@ -1823,17 +1852,22 @@ def t_a_scancfg_stay(o, s, l):
                 with o.step(f"STAY {_A_STAY_WORD[stay]}: the lock ends {_A_STAY_S[stay]} s in, the carrier still on") \
                         as st:
                     f = next(fs)
-                    sc.set(stay=stay, quiet=3)
+                    got = sc.set(stay=stay, quiet=3)
+                    n_log = _a_log_n(o.r[l])
                     track, on = _a_carrier(o, s, l, f, tones, f"scancfg-whole-stay {_A_STAY_WORD[stay]} {s}>{l}", sc)
                     t_on, t_off, _ = _a_lock(track, f)
                     end = on[-1][1] if on and on[-1][1] else None
                     held = (t_off - t_on) if t_on and t_off else None
                     res[_A_STAY_WORD[stay]] = {"f": f, "held_s": held and round(held, 1),
-                                               "before_end_s": t_off and end and round(end - t_off, 1)}
+                                               "before_end_s": t_off and end and round(end - t_off, 1), "set": got}
                     if t_on is None:
                         raise Refused(f"STAY {_A_STAY_WORD[stay]}: A never locked on {f / 1e6:.3f}")
                     if held is None or not _A_STAY_S[stay] - 0.5 <= held <= _A_STAY_S[stay] + tol:
-                        raise Refused(f"STAY {_A_STAY_WORD[stay]}: held {held} s ({_A_STAY_S[stay]} wanted)")
+                        # what ended it (12-05: 2 S held 1.06 s, as GO ON AFTER's 1 s would): SCAN CFG as read back
+                        # and the listener's own Sentry lines from the step
+                        res[_A_STAY_WORD[stay]]["sentry"] = [x[:160] for x in _a_log_since(o.r[l], n_log, "sentry")][-8:]
+                        raise Refused(f"STAY {_A_STAY_WORD[stay]}: held {held} s ({_A_STAY_S[stay]} wanted; SCAN CFG "
+                                      f"{got}; {res[_A_STAY_WORD[stay]]['sentry']})")
                     if end is not None and t_off > end - 0.5:
                         raise Refused(f"STAY {_A_STAY_WORD[stay]}: left only as the carrier ended")
                     st.confirm(str(res[_A_STAY_WORD[stay]]))
