@@ -786,7 +786,7 @@ def _trainer_rx_close(o, r):
 def _lit(o, n, f, pitch, fn, label):
     """fn() read on n while the other radio sends a 0.1 W carrier at f + pitch (a TCI tone of pitch Hz over its USB
     dial f) on the cable, over orch_cable.offset_over: the signal the trainer's receiver tests need where no WWV
-    carrier reads over the floor (the cable). n may hold CW meanwhile (its trainer): the mode apart declared"""
+    carrier reads over the floor (the cable). n may hold CW and its filter meanwhile (its trainer): declared apart"""
     l = _other(n)
     L = o.r[l]
     got = {}
@@ -800,8 +800,10 @@ def _lit(o, n, f, pitch, fn, label):
             got["v"] = fn()
         finally:
             th.join(15)
-    with bench.apart({"mode": bench.STEPPED}, f"txcore3-cwtrainer-rx: {n}'s trainer holds CW, {l}'s carrier "
-                                              f"goes out in USB"):
+    # the trainer's CW filter too (300-1100 Hz on n, 100-3000 on l's USB): the Watch stopped the over at the trainer's
+    # first measure for it, undeclared (12-06)
+    with bench.apart({"mode": bench.STEPPED, "flo": bench.STEPPED, "fhi": bench.STEPPED},
+                     f"txcore3-cwtrainer-rx: {n}'s trainer holds CW and its filter, {l}'s carrier goes out in USB"):
         try:
             oc.offset_over(o, l, n, f, USB, label, body)
         finally:
