@@ -3527,7 +3527,29 @@ def t_gcfix5_x6100(o):
 
 # ==== where the radio may not transmit ============================================================================
 
-ACT_SWRSCAN, ACT_CW_KBD = 102, 117          # params.h press_action_t
+ACT_SWRSCAN, ACT_CW_KBD = 102, 117          # params.h press_action_t (the remote opens no SWR Scan: _swr_open)
+
+
+def _swr_open(r):
+    """SWR Scan opened as a person opens it, from the classic screen's APP pages: the remote's 'open' never opens the
+    two apps that key as they open (SWR Scan, WSPR: 'err open 102', remote_server.c, 12-05). Icon menus off for it (the
+    APP key then steps the F keys through the app pages), put back after; the F key showing SWR Scan pressed"""
+    r.take_control()
+    with oc.disp_kept(r, {"icon_menus": 0}):
+        time.sleep(0.8)
+        seen = []
+        for _ in range(5):
+            bench.tap(r, "APP")
+            time.sleep(0.8)
+            texts, _, _ = oa.fkeys(r)
+            flat = [" ".join(str(t).split()) for t in texts]
+            seen.append(flat)
+            hit = [i for i, t in enumerate(flat) if re.match(r"SWR\s*Scan", t, re.I)]
+            if hit:
+                bench.tap(r, f"F{hit[0] + 1}")
+                r.wait("SWR Scan open", lambda: (r.state.get("win") or "").lower().startswith("swr scan"), 5)
+                return
+        raise Refused(f"{r.name}: no F key showed SWR Scan on the APP pages ({seen})")
 
 
 def _swr_run(r):
@@ -3682,10 +3704,8 @@ def t_refuse_oob(o, owner=False):
                             oc.classic(r)
                             got["atu"] = _no_key(o, r, "the ATU's tune", lambda: _press_hold(r, "ATU"), 6,
                                                  r"No tuner|No TX")
-                            r.take_control()
-                            r.send(f"open {ACT_SWRSCAN}")
-                            got["swr_scan"] = _no_key(o, r, "the SWR scan's Run", lambda: _swr_run(r), 6,
-                                                      r"No TX|SWR")
+                            got["swr_scan"] = _no_key(o, r, "SWR Scan opened and its Run",
+                                                      lambda: (_swr_open(r), _swr_run(r)), 6, r"No TX|SWR")
                             bench.close_apps(r)
                             bench.ensure(r, {"mode": CW})
                             got["paddle"] = _owner_wait(
@@ -3766,10 +3786,8 @@ def t_refuse_rx_only(o):
                         oc.classic(R)
                         got["atu"] = _no_key(o, R, "the ATU's tune", lambda: _press_hold(R, "ATU"), 6,
                                              r"No tuner|No TX|Receive only")
-                        R.take_control()
-                        R.send(f"open {ACT_SWRSCAN}")
-                        got["swr_scan"] = _no_key(o, R, "the SWR scan's Run", lambda: _swr_run(R), 6,
-                                                  r"No TX|Receive only|SWR")
+                        got["swr_scan"] = _no_key(o, R, "SWR Scan opened and its Run",
+                                                  lambda: (_swr_open(R), _swr_run(R)), 6, r"No TX|Receive only|SWR")
                         bench.close_apps(R)
                         res[f] = got
                         st.confirm(str(got))
@@ -4357,6 +4375,7 @@ BAND_USE = {                    # (choice, TX outside ham bands): [(Hz, the conf
     (1, 1): [(27185000, 1), (7250000, 1)],
 }
 RANGE_NAMES = {0: "Ham bands", 1: "South Korea", 2: "Own list"}
+TX_RANGES_ROW = r"TX ranges|^\s*(" + "|".join(RANGE_NAMES.values()) + r")\s*$"   # TX Cal's row: label or value
 
 
 def _choose(r, v):
@@ -4482,7 +4501,8 @@ def t_tx_ranges(o):
                 for n, r in o.r.items():
                     d = _sock(r, {"cmd": "disp_get"})
                     got[n] = {"cfg": str(oa.cfg(r, "tx_ranges")), "web": d.get("tx_ranges"),
-                              "settings": _settings_row(o, r, "TX Cal", r"TX ranges", "txp-tx-ranges")}
+                              # the row's focus reads its value, not its label (12-05: the X6200's 'South Korea')
+                              "settings": _settings_row(o, r, "TX Cal", TX_RANGES_ROW, "txp-tx-ranges")}
                 res["restart"] = got
                 bad = {n: g for n, g in got.items() if g["cfg"] != "1" or str(g["web"]) != "1" or
                        "KOREA" not in oa.squash(g["settings"])}
