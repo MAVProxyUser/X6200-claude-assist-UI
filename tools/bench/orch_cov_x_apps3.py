@@ -3748,6 +3748,35 @@ def _follow_sel(samples, skip=2.0):
     return out
 
 
+def _dial_changes(samples):
+    """samples' dial changes: [(s into the 3-minute round, Hz)]"""
+    out, last = [], None
+    for t, f in samples:
+        if f != last:
+            out.append((round(t % 180, 1), f))
+            last = f
+    return out
+
+
+def _follow_misses(samples, skip=2.0):
+    """The beacon samples fit best (the fewest samples off its schedule, as _follow_sel judges them) and its first five
+    misses: (beacon, misses, [(s into the round, Hz seen, Hz wanted)])"""
+    best = None
+    for sel in range(18):
+        miss, seen_on = [], False
+        for t, f in samples:
+            if t % 10 < skip:
+                continue
+            b = _bband(sel, t)
+            want = BEACON_FREQS[b] if b >= 0 else (BEACON_FREQS[-1] if seen_on else None)
+            seen_on = seen_on or b >= 0
+            if want is not None and f != want:
+                miss.append((round(t % 180, 1), f, want))
+        if best is None or len(miss) < len(best[1]):
+            best = (sel, miss)
+    return (best[0], len(best[1]), best[1][:5]) if best else None
+
+
 def _dials(r, secs):
     """[(this computer's time, r's dial)] every 0.2 s for secs"""
     out, end = [], time.time() + secs
@@ -3868,9 +3897,11 @@ def t_prop_beacons(o, s, l):
                         break
             res["follow"] = {"sel": sels, "dials": hops, "retune within s": lag}
             if any(not v for v in sels.values()) or any(h < 2 for h in hops.values()):
-                # the dials each second of the last minute (this computer's clock, in the slot), for the next look
-                res["follow"]["dials_seen"] = {n: [(round(t % 180, 1), f // 1000) for t, f in v[::5]][-60:]
-                                               for n, v in samples.items()}
+                # for the next look: each radio's dial changes (s into the 3-minute round, Hz) and the beacon its
+                # dials fit best with the first samples that do not (12-06: the X6100's changes fitted beacon 14 at
+                # 0.2-0.8 s into its slots, yet the fit found none)
+                res["follow"]["changes"] = {n: _dial_changes(v) for n, v in samples.items()}
+                res["follow"]["misses"] = {n: _follow_misses(v) for n, v in samples.items() if not sels.get(n)}
                 raise Refused(f"Follow: {res['follow']}")
             st.confirm(str(res["follow"]))
         with o.step(f"{s} keyed by its keyer across one of its beacon's hops: no retune on the air, the hop after") as st:
