@@ -2294,7 +2294,10 @@ def t_armed_ptt(o, s, l):
                 with o.step(f"{s}: its TUNE at 0.1 W, {l}'s reference for the over") as st:
                     got = {}
                     try:
-                        with oc.cfg_kept(S, {"tune_pwr": 0.1, "tune_time": 5}):
+                        # TUNE keys s in its own carrier mode while l stays in the over's AM: the mode apart on purpose
+                        with oc.cfg_kept(S, {"tune_pwr": 0.1, "tune_time": 5}), \
+                                bench.apart({"mode": bench.STEPPED},
+                                            f"txp-armed-ptt: {s}'s TUNE keys its own mode while {l} stays in AM"):
                             _tune_in(o, s, l, watch, got, 5, H.W)
                     except Refused as e:
                         got["err"] = str(e)
@@ -2549,6 +2552,9 @@ def t_xvtr_held(o, s, l):
                 with o.step(f"{s}: FT8's CQ from 144.174 (its memory there, a 2 m preset of the test's), PWR 1 W "
                             f"asked") as st, contextlib.ExitStack() as keep_preset:
                     H.test_calls(o)
+                    # the app opens on its protocol's memory: in FT4 (both radios as found 12-06) on FT4's 3.575, not
+                    # the FT8 memory set here; FT8 (1) kept for the step, put back after the app has closed
+                    keep_preset.enter_context(oc.cfg_kept(S, {"ft8_protocol": 1}))
                     _app_mem(S, "FT8", XV_DIAL, USB_D)
                     added = keep_preset.enter_context(_ft8_preset(S, XV_DIAL, "FT8 2m test"))
                     keep_preset.callback(_xv_home, o, S)
