@@ -714,15 +714,52 @@ def tci_play(snd, path, max_s, watch, at=None, radio_at=None):
     return out.splitlines(), t0, time.time()
 
 
-def radio_offset(host):
-    """The radio's clock less this computer's (s), read over SSH (within half its round trip): None unread"""
-    t0 = time.time()
-    out = sh(host, "python3 -c 'import time;print(time.time())'", 20).strip()
-    t1 = time.time()
+def radio_offset(host, tries=5):
+    """The radio's clock less this computer's (s), None unread. python3 on the radio is started first, then asked for
+    its time over the open connection a few times; the shortest round trip's midpoint is kept (within half of it, ms
+    on the bench's WiFi). Before 12-05 the time was printed once as python started and taken as the SSH round trip's
+    midpoint, but python takes 1-3 s to start on the radios: the clock read 2-3 s ahead, and txp-tune-refused's TUNE
+    ended before the FT8 slot it was to cover"""
+    prog = ("import sys,time\nprint('ready',flush=True)\nwhile sys.stdin.readline():\n"
+            " print(repr(time.time()),flush=True)\n")
     try:
-        return float(out) - (t0 + t1) / 2
-    except ValueError:
+        p = subprocess.Popen(["ssh", "-4", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{host}",
+                              "python3 -u -c " + "'" + prog.replace("'", "'\\''") + "'"],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                             bufsize=1)
+    except OSError:
         return None
+    killer = threading.Timer(30.0, p.kill)      # a radio that never answers: readline ends at EOF
+    killer.start()
+    best = None
+    try:
+        if p.stdout.readline().strip() != "ready":
+            return None
+        for _ in range(tries):
+            t0 = time.time()
+            p.stdin.write("t\n")
+            p.stdin.flush()
+            line = p.stdout.readline()
+            t1 = time.time()
+            try:
+                v = float(line)
+            except ValueError:
+                break
+            if best is None or t1 - t0 < best[0]:
+                best = (t1 - t0, v - (t0 + t1) / 2)
+        return None if best is None else best[1]
+    except OSError:
+        return None if best is None else best[1]
+    finally:
+        killer.cancel()
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            p.kill()
 
 
 def raw_to(o, x, name):
