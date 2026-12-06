@@ -9054,7 +9054,9 @@ def t_e_g_sdr_refusals(o):
 
 E_HOME = 14200000
 E_USB = 2
-E_DIAL_LOCKED = r"DIAL\s*LOCKED|LOCK\s*TX\s*\(?A\s*/?\s*B\)?\s*TO\s*TUNE"
+# G's message line wraps the words in portrait: OCR read DIAL as WOCKED/lolAL, (A/B) as (CA/B), and the next
+# column's "SSB]" landed between TO and TUNE (12-05); "LOCKED: LOCK TX" is in nothing else on the pages
+E_DIAL_LOCKED = r"DIAL\s*LOCKED|LOCK\s*TX\s*\(?A\s*/?\s*B\)?\s*TO\s*TUNE|LOCKED\W*LOCK\s*TX"
 E_OSD_BOX = (40, 120, 760, 400)         # the Sentry's OSD over the middle of the landscape screen
 
 
