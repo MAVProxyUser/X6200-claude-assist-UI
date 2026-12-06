@@ -2883,7 +2883,7 @@ def _pat_cli_connect(r, url, secs=60, after_port_down=None):
            f"--event-log {WL_RUN}/eventlog.json connect '{url}' > /tmp/bench_pat_cli.txt 2>&1 & p=$!; "
            f"( sleep {secs}; kill $p 2>/dev/null ) & k=$!; wait $p; kill $k 2>/dev/null; tail -n 12 /tmp/bench_pat_cli.txt; "
            f"rm -f /tmp/bench_pat_cli.txt")
-    return oa.ssh(r, cmd, secs + 30)
+    return oa.ssh(r, cmd, secs + (60 if after_port_down else 30))     # the wait for the port: 30 s at most
 
 
 def t_wl_mismatch(o, s):
@@ -2948,13 +2948,18 @@ def t_wl_mismatch(o, s):
                         res["refusal"] = d.get("text")
                         if _pids(S, "xara"):
                             raise Refused(f"{s}: XARA runs under {WL_XARA_REFUSED_CALL}: {d.get('text')}")
+                        # who still answers on VARA's port: on 12-05 Pat's call met a modem there that said BUSY
+                        # (Pat's busy-channel prompt, no call made) with Mercury no longer 'running' and no XARA: the
+                        # call now starts the moment nothing listens on 8300 (30 s at most)
+                        res["port_8300"] = " ".join(oa.ssh(S, "netstat -ltnp 2>/dev/null | grep ':8300 '; true").split())
                         t0 = time.time()
-                        out = _pat_cli_connect(S, f"varahf:///{call}?freq={WL_DIAL // 1000}", 45)
+                        out = _pat_cli_connect(S, f"varahf:///{call}?freq={WL_DIAL // 1000}", 45,
+                                               after_port_down=8300)
                         time.sleep(4.0)
                         d = _wl(S, timeout=30)
                         keyed = oc.tx_spans(S, t0)
                         res["ready"] = {"last": d.get("last_text"), "next": d.get("last_next"), "keyed": len(keyed),
-                                        "pat": out.strip()[-160:]}
+                                        "pat": out.strip()[-160:], "port_8300_before": res["port_8300"]}
                         if keyed or "XARA was not ready" not in str(d.get("last_text")):
                             raise Refused(f"{s}: XARA not running: {res['ready']}")
                         st.confirm(str(res["ready"]))
