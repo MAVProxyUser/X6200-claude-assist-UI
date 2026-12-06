@@ -3609,7 +3609,9 @@ def t_rade_send(o, s, l):
             oa.page_both(o, "A")
             o.both({"freq": 14236000, "mode": USB})
             oa.open_both(o, 128, "RADE", same=False)
-            with _oc().session(o, f"apps3-rade-send {s}", [s], 14236000, w=0.5) as watch:
+            # the session at PWR's 0.1 W, as rade-over's: RADE's own Power (rade_pwr 5: 0.5 W) leaves PWR alone, and
+            # w=0.5 had the TX gate want PWR at 0.5 W (12-06); the Watch takes RADE's 0.5 W under its 0.6 W line
+            with _oc().session(o, f"apps3-rade-send {s}", [s], 14236000) as watch:
                 _oc().role(o, s)
                 with o.step(f"{s}: Rec 4 s, Stop: over ready") as st:
                     oa.press_label(S, r"^Rec", RDN, rest=0.5)
