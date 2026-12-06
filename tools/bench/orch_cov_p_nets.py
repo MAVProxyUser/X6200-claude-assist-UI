@@ -3320,6 +3320,28 @@ def t_wl_xara_speed(o):
         oa.home_both(o)
 
 
+def _wav_from(path, start_s):
+    """A copy of the WAV at path from start_s seconds on (beside it, '_from<ms>' in its name): its path, None if the
+    file is missing or shorter"""
+    import wave
+    if not path or not os.path.exists(path) or start_s is None:
+        return None
+    dst = f"{path[:-4]}_from{int(max(0.0, start_s) * 1000)}.wav"
+    with wave.open(path, "rb") as w:
+        sr, ch, sw, n = w.getframerate(), w.getnchannels(), w.getsampwidth(), w.getnframes()
+        k = int(max(0.0, start_s) * sr)
+        if k >= n:
+            return None
+        w.setpos(k)
+        data = w.readframes(n - k)
+    with wave.open(dst, "wb") as o_:
+        o_.setnchannels(ch)
+        o_.setsampwidth(sw)
+        o_.setframerate(sr)
+        o_.writeframes(data)
+    return dst
+
+
 def t_wl_xara_id(o, s, l):
     """XARA on both (Winlink on, test calls): s's Filter row for each XARA bandwidth names XARA's carriers ('XARA's
     1240-1760 Hz at 500 Hz', 350-2650 at 2300, 120-2880 at 2750); then s calls l over VARA HF on 14.105 (0.1 W) and
@@ -3329,6 +3351,7 @@ def t_wl_xara_id(o, s, l):
     _mods()
     S, L = o.r[s], o.r[l]
     res, xbw = {}, None
+    t0 = t_l = None
     try:
         H.test_calls(o)
         call = H.TEST_CALLS[l]
@@ -3385,6 +3408,7 @@ def t_wl_xara_id(o, s, l):
                                     raise Refused(f"{s}: no call keyed in 60 s (Pat alive {ps.alive()}, its words "
                                                   f"{ps.result()['log'][-3:]}; logs: {' '.join(logs.split())[-500:]})")
                                 bench.ensure(L, {"freq": WL_DIAL + XARA_ID_HZ, "mode": 4})
+                                t_l = time.time()       # l in CW from here: its recording's CW part
                                 time.sleep(0.5)
                                 t_c = time.time()
                             finally:
@@ -3425,9 +3449,17 @@ def t_wl_xara_id(o, s, l):
                     pitch = 700
                 reads = {}
                 rt, rw = None, None
-                for lo, hi in ((300, 1100), (pitch - 200, pitch + 200), (pitch - 55, pitch + 55)):
-                    rt, rw = oc.replay_text(wav, lo, hi)
-                    reads[f"{lo}-{hi}"] = rt
+                # the recording from l's retune to CW first: XARA's data before it (USB-D, 120-2880 Hz) took the
+                # decoder's level and speed, and the whole recording read 'E EE AWT' where its part from the retune
+                # read 'Q1TST' (12-05, cut 0.3 s either side alike; 0.7 s early not)
+                srcs = [(f"cw+{d:g}", _wav_from(wav, t_l - t0 + d)) for d in (0.0, -0.3, 0.3)
+                        if t_l is not None and t0 is not None] + [("whole", wav)]
+                for tag, src in srcs:
+                    for lo, hi in ((300, 1100), (pitch - 200, pitch + 200), (pitch - 55, pitch + 55)):
+                        rt, rw = oc.replay_text(src, lo, hi)
+                        reads[f"{tag} {lo}-{hi}"] = rt
+                        if rt and bare in oa.squash(rt):
+                            break
                     if rt and bare in oa.squash(rt):
                         break
                 res.update(replay=rt, replay_wpm=rw, replays=reads)
