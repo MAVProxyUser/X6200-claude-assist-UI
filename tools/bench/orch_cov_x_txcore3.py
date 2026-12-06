@@ -3149,14 +3149,51 @@ def _mfk(r, n):
     time.sleep(0.8)
 
 
+
+CW_PARIS2_EDGES = 56        # 'PARIS PARIS': 14 elements a word, a key-down and a key-up each
+_GUI_LOG = "/tmp/x6100_log.txt"
+_KEYER_LINE = "cw_encoder: [0-9]* key edges"
+
+
+def _keyer_sends(r):
+    """How many sends r's CW keyer has reported in the GUI log ('cw_encoder: N key edges, M more than 15 ms late on
+    their time', one line at each send's end)"""
+    return int(oa.ssh(r, f"grep -c '{_KEYER_LINE}' {_GUI_LOG} || true", 20).strip() or 0)
+
+
+def _keyer_report(r, n0, wait=3.0):
+    """r's keyer reports since n0 sends: (key edges, edges more than 15 ms late), summed; (None, None) for none"""
+    end = time.time() + wait
+    while True:
+        out = oa.ssh(r, f"grep '{_KEYER_LINE}' {_GUI_LOG} | tail -n +{n0 + 1}; true", 20)
+        got = re.findall(r"cw_encoder: (\d+) key edges, (\d+) more than", out)
+        if got or time.time() >= end:
+            break
+        time.sleep(0.5)
+    if not got:
+        return None, None
+    return sum(int(a) for a, _ in got), sum(int(b) for _, b in got)
+
+
+def _lev(a, b):
+    """The edit distance between a and b (characters put in, taken out or changed)"""
+    row = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, cb in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (ca != cb))
+    return row[-1]
+
+
 def t_cw_keyer(o):
     """KEY 1:2 and 2:2 on each radio in turn (the classic screen, its buttons read by fkeys?, every setting put back):
     TCI's cw_keyer_speed:25 (a client on the radio) told back by TCI, KEY Speed 25 in cfg? and 'Speed: 25 wpm' on KEY
     1:2; the state's kt = KEY Tone, and Tone on the MFK a click: kt follows; Volume on the MFK to its top: 32 on the
     X6100, 63 on the X6200 (the button and cfg?); Train pressed: on, again off; KEY 2:2: Mode on the MFK: Manual, Auto-L,
     Auto-R in turn; Iambic pressed: the other, again back; QSK time and Ratio a click each: changed, the button
-    following. Then a CW over each way at the 25 WPM TCI set (0.1 W): the other decodes PARIS, the over about its 25 WPM
-    length. The MFK back on Spectrum Zoom"""
+    following. Then a CW over each way at the 25 WPM TCI set (0.1 W): the sender's keyer sent the 56 edges of 'PARIS
+    PARIS' on time (its GUI log), the other decodes PARIS (from the X6100's factory base, whose edges come late, each
+    word one character off at most), the over about its 25 WPM length. The MFK back on Spectrum Zoom"""
     res = {}
     try:
         for n, r in _both(o):
@@ -3254,11 +3291,22 @@ def t_cw_keyer(o):
                 with oa.cfg_kept(S, {"key_speed": 20}):
                     _tci_on(S, ["cw_keyer_speed:25;"], 1.0)
                     oa.wait_cfg(S, "KEY Speed 25", lambda x: str(x) == "25", "key_speed", 5)
+                    n0 = _keyer_sends(S)
                     text, (t0, t1) = oc.cw_over(o, s, l, "PARIS PARIS", f"txcore3-cw-keyer {s}>{l}")
                     spans = oc.tx_spans(S, t0, t1)
                     keyed = (spans[-1][1] or t1) - spans[0][0] if spans else None
-                res[f"{s}>{l}"] = {"text": text, "keyed_s": round(keyed, 2) if keyed else None}
-                if "PARIS" not in text.replace(" ", "") or keyed is None or not 3.4 <= keyed <= 6.2:
+                    edges, late = _keyer_report(S, n0)
+                res[f"{s}>{l}"] = {"text": text, "keyed_s": round(keyed, 2) if keyed else None, "edges": edges,
+                                   "late": late}
+                exact = "PARIS" in text.replace(" ", "")
+                # the X6100's factory base keys edges 30-50 ms late on its own: on 12-05 one dot came out 86 ms long
+                # (its gap bridged: I as T) and the last dot cut to 12 ms, while the GUI's keyer had sent all 56
+                # edges on time ('PARTS PARII'): from it a word may be one character off; the keyer must be exact
+                near = sum(1 for w in text.split() if _lev(w, "PARIS") <= 1) >= 2 and s == H.A
+                if edges != CW_PARIS2_EDGES or late:
+                    raise Refused(f"{s} at 25 WPM: its keyer sent {edges} edges, {late} late ({CW_PARIS2_EDGES}, "
+                                  f"none late wanted)")
+                if not (exact or near) or keyed is None or not 3.4 <= keyed <= 6.2:
                     raise Refused(f"{s} at 25 WPM: {l} decoded {text!r}, keyed {keyed} s (4.8 s wanted, the two words)")
                 st.confirm(str(res[f"{s}>{l}"]))
         return True, f"KEY 1:2 and 2:2 on both, each set and read back (TCI's speed, kt, Volume's top " \
