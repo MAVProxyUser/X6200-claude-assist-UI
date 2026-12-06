@@ -4171,8 +4171,10 @@ def t_split_ptt(o):
                     t1 = time.time()
                     got["knob_freq"] = (f_before, int(S.state.get("freq", 0)))
                     time.sleep(1.0)
-                    got["b1_after_knob"] = _rise(q1, _lvl(L, fb + 1000, t1, time.time(), 200))
                     _joined(th, kg)
+                    # read once the over is through: the listener's spectrum frames come late, and the second up to
+                    # 'now' had none yet (12-05 00:02: 0.5 dB read there, where the same second read 84 dB after)
+                    got["b1_after_knob"] = _rise(q1, _lvl(L, fb + 1000, t1, t1 + 1.0, 200))
                     S.take_control()
                     time.sleep(1.5)
                     got["after"] = (int(S.state.get("freq", 0)), int(S.state.get("vfo", -1)), int(S.state.get("split", -1)))
