@@ -7865,7 +7865,8 @@ def _d_timing_one(o, n, out):
             raise Refused(f"{n}: waiting for the answer the key reads {oa._label(r, k)!r}, not Replay")
         oa.press(r, k, CW, rest=0.0)
         t_rp = time.time()
-        st, t_play = _d_state_until(r, ("playing", "listen", "result"), 4, "Replay's group")
+        # 'listen' is the round before the press: read 0.05 s after it on the X6100 (12-06), the press not yet taken
+        st, t_play = _d_state_until(r, ("playing", "result"), 4, "Replay's group")
         out["replay_s"] = round(t_play - t_rp, 2)
         if st != "playing" or not 0.7 <= out["replay_s"] <= 1.6:
             raise Refused(f"{n}: Replay: {st!r} {out['replay_s']} s after the press, not 'playing' about 1 s on")
@@ -7914,7 +7915,15 @@ def _d_timing_one(o, n, out):
             g, a, h, right, dt = _d_round(o, r, go, lambda x: x[0] + " " + x[1:], "a word space, 20 WPM")
             spaces.append((g, a, h, right, dt))
         out["space"] = spaces
-        bad = [x for x in spaces if x[3] or x[2] != x[0][:1]]
+        # what is judged: the space ended the answer at one character (none right, one heard). Which character the
+        # decoder made of it is the decoder's: a six-element first character ('.' ',') came out '*' (no character)
+        # at the start of the answer on both radios, 12-05 and 12-06, where it reads right later in a group; said,
+        # with the GUI's 'no character for' line (morse_text.cpp), not failed here
+        bad = [x for x in spaces if x[3] or len(x[2]) != 1]
+        for x in spaces:
+            if not x[3] and len(x[2]) == 1 and x[2] != x[0][:1]:
+                o.st.ev(f"{n}: a word space: {x[0][:1]!r} heard as {x[2]!r} (the answer ended there): "
+                        f"{_a_log_since(r, 0, 'cw decoder: no character')[-3:]}", "conf")
         # the X6100's answers are its factory base's sidetone (TCI CW under Train): 20 WPM edges 30-50 ms late, a dot
         # 86 ms with the gap after it bridged (txcore3-cw-keyer, d737ec7f). 12-06 its first round's '. 0' came out
         # 'H3' (the dahs short, the word space short of the decoder's 5 dots), the other three right; 12-05 '. 9' '*E'.

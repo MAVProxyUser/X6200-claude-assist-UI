@@ -8,6 +8,9 @@
 
 #include "morse_text.h"
 
+#include <cstdio>
+#include <ctime>
+
 #include "morse_code.h"
 
 namespace cw {
@@ -21,6 +24,19 @@ void MorseText::flush() {
     if (len_ > 0) {
         code_[len_] = '\0';
         const char *t = too_long_ ? nullptr : morse_to_text(code_);
+        if (!t) {
+            /* the elements it was, for a misread: the trainer's six-element '.' and ',' came out <?> at the start of
+             * an answer on both radios (12-05, 12-06) and read right later in a group. Once a second at most: noise
+             * makes them all the time */
+            static time_t said;
+            time_t        now = time(nullptr);
+
+            if (now != said) {
+                said = now;
+                fprintf(stderr, "cw decoder: no character for '%s'%s%s\n", code_, too_long_ ? " (too long)" : "",
+                        own_code_ ? " (own keying)" : "");
+            }
+        }
         emit(t ? t : "<?>", own_code_);
         space_ = false;
     }
