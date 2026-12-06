@@ -4095,12 +4095,22 @@ def t_b_weather_notices(o):
         oa.home_both(o)
 
 
+_B_DRY = "/tmp/bench_meteo_dry"     # a check of the test's own, timed: its own folder (lock, caches), the GUI's untouched
+
+
+def _b_grid_ll(grid):
+    """A 4-character locator's centre: (lat, lon)"""
+    g = grid.upper()
+    return ((ord(g[1]) - 65) * 10 - 90 + int(g[3]) + 0.5, (ord(g[0]) - 65) * 20 - 180 + int(g[2]) * 2 + 1.0)
+
+
 def t_b_weather_notice_tx(o, s, l):
     """A notice held while the radio transmits: sender s with Notices on for a place with a warning in force (its GUI
-    restarted with /mnt/meteo/seen emptied: the warning new to it), the over set up and armed first; as its check
-    starts (x6100-meteo alerts seen) s keys a 1 kHz tone at 0.1 W into the cable for 13 s, l listening: the check's
-    answer in during the over, no 'Weather warning' while s is on the air, one within 6 s after it unkeys (radio
-    RX again). Settings and files put back"""
+    restarted with /mnt/meteo/seen emptied: the warning new to it), the over set up and armed first; the place's check
+    timed first (x6100-meteo alerts run by the test into a folder of its own: ~30 s for a MeteoAlarm country on the
+    X6100, 12-05, longer than an over may be); the GUI's check seen starting, s keys a 1 kHz tone at 0.1 W into the
+    cable for 13 s timed to take in its answer, l listening: the check's answer in during the over, no 'Weather
+    warning' while s is on the air, one within 6 s after it unkeys (radio RX again). Settings and files put back"""
     _net("the Weather warnings of a place with one in force")
     S = o.r[s]
     res = {}
@@ -4110,6 +4120,12 @@ def t_b_weather_notice_tx(o, s, l):
         with _b_notices_kept(o, [S]):
             with o.step(f"a place with a warning in force; {s}'s GUI restarted, seen emptied; Notices on") as st:
                 grid, worth = _b_warned_place(o, [S])
+                lat, lon = _b_grid_ll(grid)
+                t = time.time()
+                oa.ssh(S, f"rm -rf {_B_DRY}; mkdir -p {_B_DRY}; X6100_METEO_TMP={_B_DRY} /usr/sbin/x6100-meteo alerts "
+                          f"{lat:.5f} {lon:.5f} - Typed en {_B_DRY}/alerts.json >/dev/null 2>&1; rm -rf {_B_DRY}; true",
+                       timeout=120)
+                res["dry_s"] = dry = round(time.time() - t, 1)
                 bench.cfg_set(S, "meteo_place", grid)
                 bench.cfg_set(S, "meteo_from", 2)
                 bench.cfg_set(S, "meteo_alerts", 1)
@@ -4128,6 +4144,8 @@ def t_b_weather_notice_tx(o, s, l):
                 if not runs:
                     raise Refused(f"{s}: no check within 200 s of the restart")
                 got["start"] = runs[0]["t0"]
+                # TCI keys ~3 s after the send: the 13 s over from dry - 7 to dry + 6 s into the check
+                time.sleep(max(0.0, runs[0]["t0"] + dry - 10 - time.time()))
                 out, t1, t2 = bench.tci_send(S, [[1000, 13]], max_s=15, watch=watch)
                 last = S.tx_last if S.tx_last and S.tx_last[0] >= t1 - 2 else None     # this over's, not one before
                 got["on"], got["off"] = last if last else (t1, t2)
@@ -4140,10 +4158,11 @@ def t_b_weather_notice_tx(o, s, l):
                 answered = _mtime(S, _B_METEO_ALERTS)
                 if not (got["on"] - 1 <= answered <= got["off"]):
                     raise Refused(f"{s}: the check's answer came {answered - got['on']:+.0f} s from the key, outside "
-                                  f"the over ({got['off'] - got['on']:.0f} s): nothing to judge, run again")
+                                  f"the over ({got['off'] - got['on']:.0f} s; the check {answered - got['start']:.0f} s, "
+                                  f"the timed one {dry} s): nothing to judge, run again")
                 if early or not said:
                     raise Refused(f"{s}: {'a notice on the air' if early else 'no notice within 6 s after the over'}")
-                res = {"answered_s": round(answered - got["on"], 1), "said_after_s": "<6", "notice": said[:80]}
+                res.update(answered_s=round(answered - got["on"], 1), said_after_s="<6", notice=said[:80])
                 st.confirm(str(res))
         return True, f"{s}: the notice held while on the air, shown after: {res}", res
     except Refused as e:
