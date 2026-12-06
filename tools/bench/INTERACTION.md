@@ -135,9 +135,9 @@ What the owner does at the radio, by the tests' own words:
 | `web-smartcw` | no | the owner plugs the SmartCW into each radio and unplugs it | both RX (the owner plugs it) |  |  |
 | `apps3-timesig-clock` | no | an HF antenna on both radios for WWV (a GUI refused the fed recording, rxwav) | both RX | gps |  |
 | `df-antcal-hackrf` | no | ... on the ... | X6200 RX (HackRF 70 cm) | hackrf |  |
-| `ft8-auto-sync-air` | no | an antenna on one radio in place of the cable, 20 m open for FT8 (receive only) | both RX |  |  |
+| `ft8-auto-sync-air` | no | an antenna on one radio for 20 m FT8, receive only (a GUI without rxwav) | both RX |  |  |
 | `jtty-capslock x6200>x6100` | no | someone at the ... to press CapsLock+1 on the keyboard | X6200 TX, X6100 RX | bt TX |  |
-| `navtex-dsc` | no | an MF/HF antenna on the X6200 for NAVTEX (518 kHz) and DSC (2187.5 kHz) | X6200 RX |  |  |
+| `navtex-dsc` | no | an MF/HF antenna on the X6200 for NAVTEX and DSC (a GUI without rxwav) | both RX |  |  |
 | `timesig-decode` | no | an HF antenna on both radios for WWV (a GUI refused the fed recording, rxwav) | both RX |  |  |
 | `txcore3-kbd-ptt x6100>x6200` | no | the owner switching ... | X6100 TX, X6200 RX | bt TX |  |
 | `txcore3-kbd-ptt x6200>x6100` | no | the owner switching ... | X6200 TX, X6100 RX | bt TX |  |

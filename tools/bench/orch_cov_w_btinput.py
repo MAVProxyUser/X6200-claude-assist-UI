@@ -1525,20 +1525,61 @@ def _ft8_open_own(o, dial):
         o.changing -= 1
 
 
+FT8_SLOT_RECS = [f"ft8_20m_slot{i}.wav" for i in range(1, 7)]   # radio_captures/: the X6200's own 20 m capture
+
+
+def _ft8_slots_wav(local, repeats=2):
+    """The repository's six recorded 20 m FT8 slots (radio_captures/ft8_20m_slot1-6.wav: the X6200's own capture at
+    12 kHz, 7 to 13 stations each at a DT about 0, ft8_20m_decodes.txt), each padded to its 15 s, repeats times over,
+    as a 44.1 kHz WAV for rxwav (to start on a slot's start)"""
+    import wave
+    import numpy as np
+    from scipy.signal import resample_poly
+    top = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    parts = []
+    for name in FT8_SLOT_RECS:
+        with wave.open(os.path.join(top, "radio_captures", name)) as w:
+            rate = w.getframerate()
+            x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32)
+        parts.append(np.concatenate([x[:15 * rate], np.zeros(max(0, 15 * rate - len(x)), np.float32)]))
+    y = resample_poly(np.concatenate(parts * repeats), 147, 40)      # 12 kHz to 44.1 kHz
+    with wave.open(local, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(44100)
+        w.writeframes(np.clip(y, -32767, 32767).astype("<i2").tobytes())
+
+
 def t_ft8_auto_sync_air(o):
-    """Receive only, an antenna on a radio in place of the cable (the owner's): FT8 on 20 m on both, Auto Sync on (put
-    back as found): within 5 minutes the GUI's log says 'ft8: Auto Time Sync: median DT ... of N stations' with N >= 5,
-    and, NTP keeping the clock, 'NTP keeps the clock' (the clock not moved: no 'Auto Sync: clock moved' said)"""
-    H.owner_gate("hands", "an antenna on one radio in place of the cable, 20 m open for FT8 (receive only)")
+    """Receive only: FT8 on 20 m on both, Auto Sync on (put back as found), fed the repository's six recorded 20 m slots
+    twice (the remote's rxwav, started on a slot's start; the test calls, PSK Reporter off: nothing reported, nothing
+    sent), else an antenna on a radio in place of the cable (the owner's, its own call): within 5 minutes the GUI's
+    log says 'ft8: Auto Time Sync: median DT ... of N stations' with N >= 5 (on both when fed), and, NTP keeping the
+    clock, 'NTP keeps the clock' (the clock not moved: no 'Auto Sync: clock moved' said)"""
     res = {}
+    sn = __import__("orch_cov_w_sentry")
+    fed = sn._rxwav_known(o)
+    if not fed:
+        H.owner_gate("hands", "an antenna on one radio for 20 m FT8, receive only (a GUI without rxwav)")
     try:
         with oa.cfg_kept(o.r[H.A], {"ft8_auto_sync": 1}), oa.cfg_kept(o.r[H.B], {"ft8_auto_sync": 1}):
-            _ft8_open_own(o, 14074000)
-            with o.step("5 minutes at most: the GUI's log's Auto Time Sync line with five stations or more") as s:
+            if fed:
+                H.ft8_both(o, 14074000)
+                local = os.path.join(o.st.run_dir, "ft8_slots.wav")
+                _ft8_slots_wav(local)
+                took = sn._rxwav_both(o, local, (int(time.time() + 40) // 15 + 1) * 15)
+                res["fed"] = took
+                if not all(took.values()):
+                    raise Refused(f"a radio refused the recorded slots (rxwav): {took}")
+            else:
+                _ft8_open_own(o, 14074000)
+            want = 2 if fed else 1
+            with o.step(f"5 minutes at most: the GUI's log's Auto Time Sync line with five stations or more "
+                        f"({'on both, fed the recorded slots' if fed else 'off the air'})") as s:
                 t0 = time.time()
                 n0 = {n: len(_log_lines(r, "ft8: Auto Time Sync")) for n, r in _both(o)}
                 got = {}
-                while time.time() - t0 < 300 and not got:
+                while time.time() - t0 < 300 and len(got) < want:
                     time.sleep(15)
                     for n, r in _both(o):
                         for ln in _log_lines(r, "ft8: Auto Time Sync")[n0[n]:]:
@@ -1547,8 +1588,9 @@ def t_ft8_auto_sync_air(o):
                                 got[n] = ln.split("ft8: ", 1)[-1][:160]
                 moved = {n: [t for t in oa.msgs_since(r, t0) if "clock moved" in t] for n, r in _both(o)}
                 res.update(lines=got, moved=moved)
-                if not got:
-                    raise Refused("no Auto Time Sync line with five stations in 5 minutes (the band, the antenna?)")
+                if len(got) < want:
+                    raise Refused(f"no Auto Time Sync line with five stations in 5 minutes on {want - len(got)} of "
+                                  f"{want} ({'the fed slots' if fed else 'the band, the antenna?'}): {got}")
                 if not all("NTP keeps the clock" in v for v in got.values()):
                     raise Refused(f"the line does not say NTP keeps the clock: {got}")
                 if any(moved.values()):
@@ -1558,6 +1600,13 @@ def t_ft8_auto_sync_air(o):
     except Refused as e:
         return False, str(e), res
     finally:
+        if fed:
+            for r in o.r.values():
+                try:
+                    r.send("rxwav stop")
+                    oa.ssh(r, f"rm -f {sn.RXWAV}")
+                except (Refused, OSError, subprocess.SubprocessError):
+                    pass
         oa._ft8_close(o)
         oa.home_both(o)
 
@@ -2902,8 +2951,8 @@ ROWS = [
      "connected while Field Ops is open (Back to its home too), closed with it"),
     ("field-rec-cq", "both RX", t_field_rec_cq, 400, "Rec CQ with the owner's voice: saved, 60 s at most, listed in "
      "MSG > Voice"),
-    ("ft8-auto-sync-air", "both RX", t_ft8_auto_sync_air, 360, "FT8's Auto Sync on an antenna: five stations or more, "
-     "NTP keeps the clock"),
+    ("ft8-auto-sync-air", "both RX", t_ft8_auto_sync_air, 420, "FT8's Auto Sync fed recorded 20 m slots (rxwav), else "
+     "on an antenna: five stations or more, NTP keeps the clock"),
     ("ft8-auto-pota-air x6200", "X6200 TX (the owner's own FT8 on an antenna), X6100 RX", t_ft8_auto_pota_air, 1800,
      "Auto answers a POTA activator first among callers (the owner's CQ, watched)"),
     ("kbd-shortcuts", "both RX", t_kbd_shortcuts, 150, "the Bluetooth keyboard's Shortcuts off and on: [ ] { } "

@@ -3679,6 +3679,15 @@ def _rxwav_both(o, local, at=None):
             for n, r in _both(o)}
 
 
+def _rxwav_known(o):
+    """Both radios' GUIs take the remote's rxwav (an 'rxwav stop' not refused as an unknown command)"""
+    n0 = {n: len(r.errs) for n, r in _both(o)}
+    for n, r in _both(o):
+        r.send("rxwav stop")
+    time.sleep(1.0)
+    return all(not any("unknown command rxwav" in e for e in r.errs[n0[n]:]) for n, r in _both(o))
+
+
 def _wwv_wav(local, minutes=3, ready_s=45.0):
     """WWV made by tools/wwv/make_wwv.py (the ticks, the 100 Hz code) for the first whole minute at least ready_s
     (making and copying it to both) and its lead-in from now, as a 16-bit WAV at the capture's 44.1 kHz (made at
@@ -3750,25 +3759,137 @@ def t_timesig_decode(o):
         oa.home_both(o)
 
 
+NAVTEX_DIAL, DSC_DIAL = 517000, 2186500     # USB dials: 518 kHz and 2187.5 kHz heard at 1000 Hz (the window's centre)
+NAVTEX_WORDS = ("ZCZC", "QA01", "BENCH", "TEST", "NAVTEX", "RECEIVER", "12345", "NNNN")   # tools/navtex's message
+DSC_MMSI = "123456789"                       # tools/navtex's DSC call: all ships, safety, test call, MID 123 (none's)
+
+
+def _navtex_wav(local, what):
+    """tools/navtex's audio (navtex_test wav, built first): 'navtex', the bench's own NAVTEX message (NAVTEX_WORDS), or
+    'dsc', an all-ships safety call from DSC_MMSI, as a receiver hands them to the NAVTEX window (100 Bd FSK centred
+    on 1000 Hz), at the capture's 44.1 kHz"""
+    d = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "navtex")
+    subprocess.run(["make", "-s", "-C", d, "navtex_test"], check=True, timeout=120, capture_output=True)
+    subprocess.run([os.path.join(d, "navtex_test"), "wav", what, local, "44100"], check=True, timeout=60,
+                   capture_output=True)
+
+
+def _navtex_open(o, r):
+    """r's NAVTEX window opened from the apps list (where it was last used: _navtex_mode sets its mode)"""
+    r.send("apps")
+    r.wait("the apps list", lambda: r.apps is not None, 5)
+    app = next((a for a in r.apps if a[1].lower().startswith("navtex")), None)
+    if not app:
+        raise Refused(f"{r.name}: no NAVTEX app in the remote's list")
+    r.take_control()
+    r.send(f"open {app[0]}")
+    r.wait("NAVTEX", lambda: oa.win(r).lower().startswith("navtex"), 10)
+
+
+def _navtex_mode(o, r, dsc):
+    """r's NAVTEX window in DSC (dsc) or NAVTEX: its Mode key ('Mode: DSC') pressed once when it reads the other. The
+    window takes its mode from the dial as it opens, and an app opens where it was last used (dialog_app_memory: the
+    X6100's last NAVTEX was DSC on 2186.5, 12-06), so a dial set before the open does not choose it"""
+    def cur():
+        for t in oa.fkeys(r)[0]:
+            m = re.match(r"mode:?\s*(dsc|navtex)\b", oa.flat(t), re.I)
+            if m:
+                return m.group(1).upper()
+        return ""
+    want = "DSC" if dsc else "NAVTEX"
+    now = cur()
+    if not now:
+        raise Refused(f"{r.name}: no Mode key on the NAVTEX window's page")
+    if now != want:
+        oa.press_label(r, r"^Mode", (oa.win(r),))
+        if not _until(lambda: cur() == want, 5, 0.5):
+            raise Refused(f"{r.name}: the NAVTEX window's Mode key still {cur()!r} after a press ({want} wanted)")
+
+
+def _navtex_save(o, r, res):
+    """Save on r's NAVTEX window (page 2): 'Saved dsc-...' and the web's Files page lists it under navtex/. Its name"""
+    t0 = time.time()
+    oa.press_label(r, r"^Save", (oa.win(r),))
+    said = oa.wait_msg(r, t0, r"^Saved (dsc|navtex)-", 6)
+    saved = said.split()[-1]
+    st, body = oa.http(r, "/files/navtex/")
+    res["files"] = st == 200 and saved in body
+    if not res["files"]:
+        raise Refused(f"{r.name}: the web Files page's navtex/ lists no {saved} ({st})")
+    return saved
+
+
+def _navtex_fed(o, res):
+    """Both radios, fed tools/navtex's audio in place of their receivers (rxwav): NAVTEX on 518 kHz reads the bench's
+    message (four of its words on the screen at least), DSC on 2187.5 kHz the call (DSC_MMSI on the screen); Save on
+    the X6200. The saved file's name"""
+    loc = {w: os.path.join(o.st.run_dir, f"navtex_{w}.wav") for w in ("navtex", "dsc")}
+    for w, p in loc.items():
+        _navtex_wav(p, w)
+    with o.step("both: NAVTEX on 518 kHz fed the bench's message (rxwav): its words on the screen") as s:
+        # each window opens where its app was last used and its Mode key retunes it: the dials apart till both set
+        with bench.apart({"freq": bench.STEPPED, "mode": bench.STEPPED},
+                         "navtex-dsc: each NAVTEX window opened and put in NAVTEX"):
+            for n, r in _both(o):
+                _navtex_open(o, r)
+                _navtex_mode(o, r, False)
+        o.both({"freq": NAVTEX_DIAL, "mode": USB})
+        took = _rxwav_both(o, loc["navtex"])
+        if not all(took.values()):
+            raise Refused(f"a radio refused the NAVTEX recording (rxwav): {took}")
+        time.sleep(16)                      # the message's 15 s
+
+        def words(n, r):
+            t = _read(o, r, f"{n} navtex fed")[1]
+            hit = [w for w in NAVTEX_WORDS if w in t]
+            return hit if len(hit) >= 4 else None
+        for n, r in _both(o):
+            res[f"navtex {n}"] = _until(lambda n=n, r=r: words(n, r), 30, 4.0)
+            if not res[f"navtex {n}"]:
+                raise Refused(f"{n}: the fed NAVTEX message not read on the screen (four of {NAVTEX_WORDS} wanted)")
+        s.confirm(str({k: v for k, v in res.items() if k.startswith("navtex")}))
+    with o.step("both: DSC on 2187.5 kHz fed the bench's call (rxwav): its MMSI on the screen; Save on the X6200: "
+                "'Saved dsc-...', the web's Files list it") as s:
+        with bench.apart({"freq": bench.STEPPED}, "navtex-dsc: each window's Mode key to DSC (it tunes 8414.5 kHz)"):
+            for n, r in _both(o):
+                _navtex_mode(o, r, True)
+        o.both({"freq": DSC_DIAL, "mode": USB})
+        took = _rxwav_both(o, loc["dsc"])
+        if not all(took.values()):
+            raise Refused(f"a radio refused the DSC recording (rxwav): {took}")
+        time.sleep(10)                      # the call's 9 s
+        mmsi = re.compile(DSC_MMSI[:7] + r"\d{2}|\d{2}" + DSC_MMSI[2:])
+        for n, r in _both(o):
+            got = _until(lambda n=n, r=r: mmsi.search(_read(o, r, f"{n} dsc fed")[1]), 30, 4.0)
+            res[f"dsc {n}"] = got.group(0) if got else None
+            if not got:
+                raise Refused(f"{n}: the fed DSC call's MMSI ({DSC_MMSI}) not on the screen")
+        saved = _navtex_save(o, o.r[H.B], res)
+        s.confirm(str({k: v for k, v in res.items() if k.startswith("dsc") or k == "files"}))
+    return saved
+
+
 def t_navtex_dsc(o):
-    """NAVTEX and DSC off the air (not amateur frequencies: nothing sent here), the owner with an MF/HF antenna on the
-    X6200: the NAVTEX window on 518 kHz decodes text within 20 minutes (its words read); switched to DSC on 2187.5 kHz
-    (the owner, asked on the banner), a call's row (an MMSI) within 20 minutes; Save (page 2): 'Saved dsc-...' and the
-    web's Files page lists it under navtex/. The test's saved file taken away"""
+    """NAVTEX and DSC (not amateur frequencies: nothing sent here) on both radios fed tools/navtex's audio in place of
+    their receivers (the remote's rxwav: a NAVTEX message of the bench's own, a DSC all-ships safety call from a MID no
+    country has): the NAVTEX window in NAVTEX on 518 kHz reads the message (its words on the screen), switched to DSC
+    (its Mode key) on 2187.5 kHz the call (its MMSI); Save (page 2) on the X6200: 'Saved dsc-...' and the web's Files page lists it under
+    navtex/. Without rxwav, off the air on the X6200 with the owner's MF/HF antenna: text within 20 minutes, DSC
+    (the owner switches, asked on the banner) a call within 20 minutes, Save. The test's saved file taken away"""
     n = H.B
     r = o.r[n]
-    H.owner_gate("hands", "an MF/HF antenna on the X6200 for NAVTEX (518 kHz) and DSC (2187.5 kHz)")
-    res = {}
+    fed = _rxwav_known(o)
+    if not fed:
+        H.owner_gate("hands", "an MF/HF antenna on the X6200 for NAVTEX and DSC (a GUI without rxwav)")
+    res = {"fed": fed}
     saved = None
     try:
+        if fed:
+            saved = _navtex_fed(o, res)
+            return True, f"NAVTEX and DSC on both, fed the bench's message and call: {res}", res
         with o.step(f"{n}: NAVTEX on 518 kHz: text within 20 minutes") as s:
-            r.send("apps")
-            r.wait("the apps list", lambda: r.apps is not None, 5)
-            app = next((a for a in r.apps if a[1].lower().startswith("navtex")), None)
-            if not app:
-                raise Refused(f"{n}: no NAVTEX app in the remote's list")
-            r.send(f"open {app[0]}")
-            r.wait("NAVTEX", lambda: oa.win(r).lower().startswith("navtex"), 10)
+            _navtex_open(o, r)
+            _navtex_mode(o, r, False)
             _ask(o, r, "antenna on, navtex on 518 khz", lambda: abs(int(r.state.get("freq") or 0) - 518000) <= 3000,
                  180, "the dial on NAVTEX's 518 kHz")
             got = _until(lambda: (lambda t: t if re.search(r"ZCZC|NNNN|[A-Z]{4,}\s+[A-Z]{4,}\s+[A-Z]{4,}", t)
@@ -3778,26 +3899,27 @@ def t_navtex_dsc(o):
                 raise Refused(f"{n}: NAVTEX decoded nothing in 20 minutes")
             s.confirm(res["navtex"])
         with o.step(f"{n}: DSC on 2187.5 kHz: a call within 20 minutes; Save: the web's Files list it") as s:
-            _ask(o, r, "switch the navtex window to dsc on 2187.5 khz",
+            _navtex_mode(o, r, True)
+            _ask(o, r, "the dial on dsc 2187.5 khz",
                  lambda: abs(int(r.state.get("freq") or 0) - 2187500) <= 3000, 180, "the dial on DSC's 2187.5 kHz")
             got = _until(lambda: (lambda t: t if re.search(r"MMSI|\b\d{9}\b", t) else None)(
                 _read(o, r, f"{n} dsc")[1]), 1200, 60.0)
             res["dsc"] = bool(got)
             if not got:
                 raise Refused(f"{n}: DSC received no call in 20 minutes")
-            t0 = time.time()
-            oa.press_label(r, r"^Save", (oa.win(r),))
-            said = oa.wait_msg(r, t0, r"^Saved (dsc|navtex)-", 6)
-            saved = said.split()[-1]
-            st, body = oa.http(r, "/files/navtex/")
-            res["files"] = st == 200 and saved in body
-            if not res["files"]:
-                raise Refused(f"{n}: the web Files page's navtex/ lists no {saved} ({st})")
+            saved = _navtex_save(o, r, res)
             s.confirm(str(res))
         return True, f"NAVTEX and DSC off the air: {res}", res
-    except Refused as e:
+    except (Refused, subprocess.SubprocessError) as e:
         return _err(e, res)
     finally:
+        if fed:
+            for x in o.r.values():
+                try:
+                    x.send("rxwav stop")
+                    oa.ssh(x, f"rm -f {RXWAV}")
+                except (Refused, OSError, subprocess.SubprocessError):
+                    pass
         if saved and "/" not in saved:
             oa.ssh(r, f"rm -f /mnt/navtex/{saved}")
         oa.home_both(o)
@@ -3942,8 +4064,9 @@ def tests(Test, A, B):
              t_scanner_quiet, 90),
         Test("timesig-decode", "both RX", "WWV at the real UTC fed in (rxwav hook) or off the air: the time decoded, "
              "'timesig:' logged, the NTP clock left alone", t_timesig_decode, 320),
-        Test("navtex-dsc", "X6200 RX", "NAVTEX on 518 kHz and DSC on 2187.5 off the air (the owner's antenna): text, "
-             "a call, Save in the web's Files", t_navtex_dsc, 2500),
+        Test("navtex-dsc", "both RX", "NAVTEX on 518 kHz and DSC on 2187.5 fed tools/navtex's message and call (rxwav), "
+             "else off the air on the X6200 (the owner's antenna): text, a call, Save in the web's Files", t_navtex_dsc,
+             2500),
     ]
     for name, fn, est, what in (
             ("e-scan-stop", t_e_scan_stop, 120, "EMERGENCY's SCAN ALL stops on 14.300 while the other talks, logs "
