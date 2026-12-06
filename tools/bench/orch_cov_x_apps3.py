@@ -3881,9 +3881,11 @@ def t_prop_beacons(o, s, l):
                 _each(o, follow)
                 samples = {}
 
+                # a whole 3-minute round and more: a beacon is on our five bands 5 slots of 18, and in 120 s the
+                # X6200's (beacon 1) never was: its dial stood on 18.110 throughout (12-06)
                 def watch_one(n, r):
-                    samples[n] = _dials(r, 120)
-                oa.each(o, watch_one, wait=150)
+                    samples[n] = _dials(r, 190)
+                oa.each(o, watch_one, wait=220)
             hops = {n: len({f for _, f in v}) for n, v in samples.items()}
             # each radio's retune after a slot's start: the beacons fitting its dials with the first 2 s of each slot
             # left out, else 2.5 to 4 s (the X6100's dials fitted none at 2 s, the X6200's beacon 14, 12-06: its band
@@ -4910,7 +4912,7 @@ PAIRS = [
     ("apps3-ft8-list-order", t_ft8_list_order, 300, "the Panel's FT8 list: distance in km and mi, the order flipped "
      "and kept"),
     ("apps3-rade-send", t_rade_send, 420, "RADE's Send whole: rade-over's, refused under another TX and on 14.355"),
-    ("apps3-prop-beacons", t_prop_beacons, 600, "Propagation's beacons: Sweep, clock?, Band, Follow, no retune while "
+    ("apps3-prop-beacons", t_prop_beacons, 700, "Propagation's beacons: Sweep, clock?, Band, Follow, no retune while "
      "the sender is keyed, the dial given back"),
     ("apps3-ft8-auto-sync", t_ft8_auto_sync, 600, "FT8's Auto Sync from six stations played over the cable: NTP's "
      "clock left, 0.6 s moved, 2.3 s too far"),
