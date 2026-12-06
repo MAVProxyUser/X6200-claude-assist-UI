@@ -1845,7 +1845,12 @@ def _a_scan_ready(o, s, l, label):
     """Both on A, 14.200 USB at 0.1 W; l's A not scanning, no PRIORITY, its style one of the five (put back to it
     after); C LOG as found kept: (the _AScan, the style found, C LOG's text, its entries' frequencies)"""
     import suite_air_c as ac
-    with o.step(f"both on A, 14.200 USB; {s}'s A by hand, {l}'s A idle, SCAN CFG as found") as st:
+    # l's A is the style's AUTO under test: landing on 14.200 it may stop on what it hears there before the carriers
+    # (12-06: the X6100 on 14.2135, both runs, heard by it alone), its dial and mode moved; declared for the set-up
+    with o.step(f"both on A, 14.200 USB; {s}'s A by hand, {l}'s A idle, SCAN CFG as found") as st, \
+            bench.apart({k: bench.STEPPED for k in _A_KEEP},
+                        f"{label}: {l}'s A (its SCAN CFG style's AUTO) may stop on what it hears at 14.200 before the "
+                        f"test's carriers"):
         o.both_page("A")
         # s's A by hand (a VFO step: MAN-OVERRIDE, kept till a scan of its own starts): its SCAN CFG style's AUTO lock
         # otherwise moves the sender's dial and mode onto what it hears (12-06: the X6100 to 14.2135 a second after
@@ -1990,7 +1995,10 @@ def t_a_scancfg_stay(o, s, l):
                         res[f"talks {_A_QUIET_S[q]} s"]["sentry"] = [
                             x[:160] for x in _a_log_since(o.r[l], n_log, "sentry")][-8:]
                     if t_on is None or end is None:
-                        raise Refused(f"WHILE IT TALKS: A never locked on {f / 1e6:.3f} (or the carrier's end unseen)")
+                        k = res[f"talks {_A_QUIET_S[q]} s"]
+                        raise Refused(f"WHILE IT TALKS: A never locked on {f / 1e6:.3f} (or the carrier's end unseen; "
+                                      f"A's locks {_a_changes(track, on[0][0] if on else time.time())}; "
+                                      f"{k.get('sentry')})")
                     if t_off is not None and t_off < end - 0.3:
                         raise Refused(f"WHILE IT TALKS: left {end - t_off:.1f} s before the carrier ended")
                     if g is None or not _A_QUIET_S[q] - 0.5 <= g <= _A_QUIET_S[q] + tol:
