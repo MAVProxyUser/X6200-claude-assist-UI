@@ -504,8 +504,8 @@ def main():
             check(host.wait_log("winlink: not keyed, high SWR on 30m", 3), "the hold is still on 30 m: refused")
             check(host.played_count() == tx, "and not keyed")
 
-            print("an SWR trip on 7.250 MHz, outside the band table: the hold within 100 kHz of it")
-            check(host.tune(7250000) == "RPRT 0", "Pat's QSY to 7.250.000 MHz")
+            print("an SWR trip on 7.350 MHz, outside the band table (40 m to 7.300): the hold within 100 kHz of it")
+            check(host.tune(7350000) == "RPRT 0", "Pat's QSY to 7.350.000 MHz")
             trips = threading.Timer(0.5, host.swr_trip)
             trips.start()
             m.transmit(12000, 2.0)
@@ -513,14 +513,14 @@ def main():
             tx += 1
             played, stopped = host.wait_played(tx)
             check(stopped, f"stopped by the SWR protection ({len(played)} samples)")
-            check(host.wait_log("Winlink: no TX near 7.250.000 MHz for 5 minutes, check the antenna"),
+            check(host.wait_log("Winlink: no TX near 7.350.000 MHz for 5 minutes, check the antenna"),
                   "the hold said with its frequency")
-            check(host.tune(7300000) == "RPRT 0", "Pat's QSY to 7.300.000 MHz, 50 kHz from the trip")
+            check(host.tune(7400000) == "RPRT 0", "Pat's QSY to 7.400.000 MHz, 50 kHz from the trip")
             m.transmit(12000, 0.5)
-            check(host.wait_log("winlink: not keyed, high SWR near 7.250.000 MHz, the hold ends in 5 min"),
+            check(host.wait_log("winlink: not keyed, high SWR near 7.350.000 MHz, the hold ends in 5 min"),
                   "refused, near the trip")
             check(host.played_count() == tx, "and not keyed")
-            check(host.tune(7400000) == "RPRT 0", "Pat's QSY to 7.400.000 MHz, 150 kHz from it")
+            check(host.tune(7500000) == "RPRT 0", "Pat's QSY to 7.500.000 MHz, 150 kHz from it")
             m.transmit(12000, 0.5)
             tx += 1
             played, stopped = host.wait_played(tx)
@@ -529,9 +529,9 @@ def main():
             print("a trip counted as a key ends is that key's, one 2.5 s later another transmission's (#147)")
             host.swr_trip_late()
             m.transmit(12000, 0.5)
-            check(host.wait_log("Winlink: no TX near 7.400.000 MHz for 5 minutes, check the antenna"),
-                  "counted at once after the key on 7.400.000 MHz: the hold there")
-            check(host.wait_log("winlink: not keyed, high SWR near 7.400.000 MHz", 1, 3), "and that key refused")
+            check(host.wait_log("Winlink: no TX near 7.500.000 MHz for 5 minutes, check the antenna"),
+                  "counted at once after the key on 7.500.000 MHz: the hold there")
+            check(host.wait_log("winlink: not keyed, high SWR near 7.500.000 MHz", 1, 3), "and that key refused")
             check(host.played_count() == tx, "not keyed")
             check(host.tune(7102000) == "RPRT 0", "Pat's QSY to 7.102.000 MHz, 40 m")
             m.transmit(12000, 0.5)
