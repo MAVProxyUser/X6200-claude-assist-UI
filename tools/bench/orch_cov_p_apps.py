@@ -7751,10 +7751,12 @@ def _d_timing_one(o, n, out):
         out["whole"] = rounds
         if not any(x[2] and x[0][-1:] in ".0,91" for x in rounds):
             raise Refused(f"{n}: no group ending in . 0 , 9 or 1 counted right in {len(rounds)} rounds ({rounds})")
-        # a short answer: ended by the silence, 30 dots + 0.5 s at 10 WPM (4.1 s), 37.5 dots at Ratio 4.5, 3 s at 20
+        # a short answer in Learn: ended by the decoder's word space after its last character (the decoder closes
+        # every text with one, about 8 dots on), wrong; the silence (cwt_answer_ms) is for Calls, where a space does
+        # not end the answer (MANUAL 'at a word space (Learn only), or when no new character comes'; 12-05: the test
+        # had waited 30 dots here, the answers ended 0.8 s after)
         short = {}
-        for label, ratio, wpm, lo, hi in (("10 WPM, Ratio 3", 3.0, 10, 4.2, 6.6), ("10 WPM, Ratio 4.5", 4.5, 10, 5.0, 7.6),
-                                          ("20 WPM", 3.0, 20, 2.8, 4.6)):
+        for label, ratio, wpm in (("10 WPM, Ratio 3", 3.0, 10), ("10 WPM, Ratio 4.5", 4.5, 10), ("20 WPM", 3.0, 20)):
             bench.cfg_set(r, "key_ratio", ratio)
             bench.cfg_set(r, "key_speed", wpm)
             time.sleep(0.5)
@@ -7762,11 +7764,9 @@ def _d_timing_one(o, n, out):
             short[label] = (g, h, dt)
             if right or len(h) >= len(g):
                 raise Refused(f"{n}: {label}: {a!r} to {g!r} heard {h!r}, counted {'right' if right else 'wrong'}")
-            if not lo <= dt <= hi:
-                raise Refused(f"{n}: {label}: the short answer ended {dt} s after it, not {lo}-{hi} s ({short})")
+            if dt > 2.5:
+                raise Refused(f"{n}: {label}: the short answer ended {dt} s after it, not at its word space ({short})")
         out["short"] = short
-        if short["10 WPM, Ratio 4.5"][2] < short["10 WPM, Ratio 3"][2] + 0.4:
-            raise Refused(f"{n}: Ratio 4.5 waited no longer than Ratio 3 ({short})")
         bench.cfg_set(r, "key_ratio", 3.0)
         # a word space ends a Learn answer: its first character alone heard, wrong
         g, a, h, right, dt = _d_round(o, r, go, lambda x: x[0] + " " + x[1:], "a word space, 20 WPM")
@@ -7795,6 +7795,41 @@ def _d_timing_one(o, n, out):
         go.done(60)
         _d_state_until(r, ("result", "ready"), 25, "the group of one keyed again")
         out["two_dots"]["again"] = oa._cwt_heard(r)
+        # the silence ends a short answer in Calls, where a space does not: Mode to Calls, a call keyed back a
+        # character short: the result cwt_answer_ms (30 dots + 0.5 s, 3 s at least) after the decoder's last
+        # character (8.5 dots after it ends), at the KEY Speed the call went at; Mode back to Learn after
+        bench.cfg_set(r, "key_speed", oa.CWT_CALLS_WPM.get(n, 20))
+        bench.cfg_set(r, "key_ratio", 3.0)
+        time.sleep(0.5)
+        km = oa._to_label(r, r"^Mode", CW)
+        for _ in range(4):
+            if "Calls" in oa._label(r, km):
+                break
+            oa.press(r, km, CW, rest=0.8)
+        if "Calls" not in oa._label(r, km):
+            raise Refused(f"{n}: Mode reads {oa._label(r, km)!r}, not Calls")
+        try:
+            oa._cwt_start(r)
+            oa._cwt_state(r, ("listen",), 40, "Calls: the call keyed")
+            g = str(bench.cfg_get(r, "cwt_target", timeout=3) or "")
+            wpm = int(str(bench.cfg_get(r, "key_speed", timeout=3) or 20))
+            time.sleep(1.0)
+            go.send(g[:-1])
+            t_done = go.done(60)
+            _, t_res = _d_state_until(r, ("result", "ready"), 25, f"Calls: the answer {g[:-1]!r} to {g!r}")
+            h, dt = oa._cwt_heard(r), round(t_res - t_done, 2)
+            wait, dot = max(3.0, 30 * 1.2 / wpm + 0.5), 1.2 / wpm
+            out["calls_short"] = {"call": g, "heard": h, "wpm": wpm, "ended_s": dt, "silence_s": round(wait, 2)}
+            o.st.ev(f"{n}: Calls: {g!r} keyed back {g[:-1]!r}, heard {h!r}, the result {dt} s after the answer's end "
+                    f"(the silence {wait:.2f} s at {wpm} WPM)", "conf")
+            if h == g or not wait - 0.3 <= dt <= wait + 8.5 * dot + 1.8:
+                raise Refused(f"{n}: Calls: a call a character short ended {dt} s after it, not the silence's "
+                              f"{wait:.1f} s and the decoder's last character ({out['calls_short']})")
+        finally:
+            for _ in range(4):
+                if "Learn" in oa._label(r, km):
+                    break
+                oa.press(r, km, CW, rest=0.8)
         # 'Listen...' on the screen right after Start
         bench.cfg_set(r, "key_speed", 20)
         time.sleep(1.0)
@@ -7815,8 +7850,9 @@ def t_d_cwtrainer_timing(o):
     and settings put back): Start and Replay play the group a second after the press ('due', then 'playing', the hint
     'The radio keys the group'), 'Listen...' on the screen; an E keyed in that second is not taken; a whole answer at
     10 WPM ends at its last character (the result within 3 s of it), a group ending in . 0 , 9 or 1 counted right; an
-    answer a character short ends after the silence: 30 dots and half a second at 10 WPM (4.2-6.6 s with the decoder's
-    8.5 dots), longer at KEY Ratio 4.5, 3 s at 20 WPM; a word space ends it at its first character (wrong); a character
+    answer a character short ends at the decoder's word space after it (within 2.5 s at 10 WPM, Ratio 3 and 4.5, and
+    20 WPM), wrong; in Calls (where a space does not end it) a call a character short ends after the silence, 30 dots
+    and half a second, 3 s at least; a word space ends a Learn answer at its first character (wrong); a character
     begun right as a group of one ends (within two dots at 5 WPM) runs into it: 'Your turn' stays, and keyed again it
     counts"""
     res = {}
