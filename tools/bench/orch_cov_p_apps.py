@@ -1791,6 +1791,16 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     return track, on_air
 
 
+def _a_changes(track, t_ref):
+    """The track's changes of A's lock and dial: [(s from t_ref, alock, dial)]"""
+    out, last = [], None
+    for t, lk, _, fq in track:
+        if (lk, fq) != last:
+            out.append((round(t - (t_ref or t), 1), lk, fq))
+            last = (lk, fq)
+    return out[-12:]
+
+
 def _a_lock(track, f, after=0.0):
     """The first lock on f in the track (at or after after): (its start, its end or None, held seen)"""
     t_on = t_off = None
@@ -2039,12 +2049,17 @@ def t_a_scancfg_style(o, s, l):
             with o.step("SCANNER: held while it talks, on 3 s after") as st:
                 f = next(fs)
                 sc.style(1)
+                n_log = _a_log_n(o.r[l])
                 track, on = _a_carrier(o, s, l, f, [10.0], f"scancfg-whole-style SCANNER {s}>{l}", sc, after_s=10,
                                        scan=True)
                 t_on, t_off, _ = _a_lock(track, f)
                 end = on[-1][1] if on and on[-1][1] else None
                 g = (t_off - end) if t_off and end else None
-                res["SCANNER"] = {"f": f, "gone_s": g and round(g, 1)}
+                res["SCANNER"] = {"f": f, "gone_s": g and round(g, 1),
+                                  # A's lock and dial as they changed, s from the carrier's end (12-06: held 9.8 s
+                                  # after it for GO ON AFTER's 3), and the GUI's own word on the lock's end
+                                  "track": _a_changes(track, end),
+                                  "sentry": [x[:200] for x in _a_log_since(o.r[l], n_log, "sentry")][-6:]}
                 if t_on is None or end is None or (t_off is not None and t_off < end - 0.3):
                     raise Refused(f"SCANNER: locked {t_on is not None}, left before the carrier ended "
                                   f"{t_off is not None and end is not None and t_off < end - 0.3}")

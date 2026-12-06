@@ -1080,6 +1080,7 @@ static struct {
     int32_t  hz;            /* the signal's own frequency */
     ident_t  id;
     uint32_t start, last_seen, last_ms;
+    uint32_t frames;        /* the frames it was judged on (track_step), for its end's log line */
     float    heard_s, con, peak;
 } trk;
 static bool trk_prio;                   /* A's lock is on SCAN CFG's PRIORITY channel (a_prio_step) */
@@ -7399,14 +7400,21 @@ static void track_step(void) {
         }
     }
     trk.last_ms = now;
+    trk.frames++;
     /* on a lock: as SCAN CFG's STAY ON A SIGNAL and GO ON AFTER say (DOESN'T STOP, with a lock C's log scan made AUTO
      * for: the step time) */
     uint32_t stay = trk_prio || emer_scan ? stay_ms[STAY_TALKS]
                   : scan_stay == STAY_NONE ? (uint32_t)scan_dwell_ms : stay_ms[scan_stay];
+    bool quiet = now - trk.last_seen > quiet_ms[scan_quiet];
 
-    if ((smode == MODE_AUTO || trk_prio) && !trk.held &&
-        (now - trk.last_seen > quiet_ms[scan_quiet] || (stay != UINT32_MAX && now - trk.start > stay)))
+    if ((smode == MODE_AUTO || trk_prio) && !trk.held && (quiet || (stay != UINT32_MAX && now - trk.start > stay))) {
+        /* why and when, with the frames it was judged on: a lock is judged only as frames come, and a SCANNER lock
+         * went on 9.8 s after its carrier for GO ON AFTER's 3 (scancfg-whole-style, the X6200, 12-06) */
+        fprintf(stderr, "sentry: A's lock on %d Hz ended after %.1f s (%s), last heard %.1f s before, %u frames\n",
+                (int)trk.id.tune_hz, (now - trk.start) / 1000.0, quiet ? "quiet" : "its stay", (now - trk.last_seen) / 1000.0,
+                (unsigned)trk.frames);
         track_end();
+    }
 }
 
 static int sweep_next_band(int from) {
