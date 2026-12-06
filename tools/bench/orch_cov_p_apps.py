@@ -1683,6 +1683,14 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
     orch_cable.offset_over (the gates, the Watch, s armed and locked again)"""
     oc = _a_oc()
     S, L = o.r[s], o.r[l]
+    # s on its over's dial first: idle there it is heard 1 kHz under the carrier (the X6200's A locked on the X6100's
+    # dial, 14.0059, 3 s before the carrier and held it through SCANNER's 10 s after; 12-05 20:47): a lock on it is let
+    # go below, before the carrier, and A keeps off it for 2 min
+    o.changing += 1
+    try:
+        bench.ensure(S, {"freq": f - 1000, "mode": 2})
+    finally:
+        o.changing -= 1
     bench.ensure(L, {"freq": f - 3000, "mode": 2, "att": 0})
     time.sleep(2.5)
     for _ in range(3):
