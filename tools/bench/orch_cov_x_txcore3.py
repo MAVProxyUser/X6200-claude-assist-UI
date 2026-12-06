@@ -795,7 +795,7 @@ def t_cwtrainer_rx(o, n):
         with o.step(f"{n}: the trainer open: the meter at the floor, RF gain 80 kept") as st:
             _trainer_rx_open(o, r)
             during = _meter(r)
-            rfg_in = (_st(r, "rfg"), str(oa.cfg(r, "rfg")))
+            rfg_in = (_st(r, "rfg"), str(oa.cfg(r, "rfgain")))
             res.update(during=during, rfg_in=rfg_in, mode_in=_st(r, "mode"))
             if rfg_in != (80, "80"):
                 raise Refused(f"{n}: the RF gain setting with the trainer open {rfg_in} (80 kept wanted)")
@@ -827,7 +827,7 @@ def t_cwtrainer_rx(o, n):
             o.both({"freq": f, "mode": USB})
             o.both({"rfg": 80, "pre": 1, "att": 0})
             back = _meter(r)
-            res.update(open_again=low, after_restart=back, rfg_restart=str(oa.cfg(r, "rfg")))
+            res.update(open_again=low, after_restart=back, rfg_restart=str(oa.cfg(r, "rfgain")))
             if res["rfg_restart"] != "80" or back is None or abs(back - before) > 4:
                 raise Refused(f"{n}: after the restart RF gain {res['rfg_restart']}, the meter {back} dBm ({before:.1f} "
                               f"before)")
