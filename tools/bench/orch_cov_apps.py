@@ -586,11 +586,12 @@ WINDOW_BOX = (10, 118, 790, 418)            # an app's window under the frequenc
 
 # ---- both radios ----
 
-def page_both(o, letter):
-    """Both radios on the Sentry's page letter as one change, alike on the dial they shared"""
+def page_both(o, letter, realign=True):
+    """Both radios on the Sentry's page letter as one change, alike on the dial they shared (realign False: as the
+    page change leaves them, bench.open_page_both)"""
     o.changing += 1
     try:
-        bench.open_page_both([o.r[H.A], o.r[H.B]], letter)
+        bench.open_page_both([o.r[H.A], o.r[H.B]], letter, realign=realign)
     finally:
         o.changing -= 1
 

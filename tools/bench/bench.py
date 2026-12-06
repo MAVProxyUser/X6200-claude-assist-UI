@@ -1016,16 +1016,18 @@ def settled(r, still=1.5, timeout=8.0, keys=("freq", "mode", "app", "win", "pg")
     return False
 
 
-def open_page_both(radios, letter):
+def open_page_both(radios, letter, realign=True):
     """The Sentry's page letter on every radio as one transition, then the radios set alike again on the dial and mode
     they shared before: G tunes each to its own channel, the last each was on there, which differ once a test left one
-    radio on G apart (air armed-ptt-a: the X6100's G on 14.2 AM against the X6200's USB, 11 s apart, 2026-11-24)"""
+    radio on G apart (air armed-ptt-a: the X6100's G on 14.2 AM against the X6200's USB, 11 s apart, 2026-11-24).
+    realign False: what the page change itself does to the dial and mode is what is tested (leaving A armed in CW
+    locks TX and gives CW back; the mode before, the armed USB, set again over it, sentry3-ab-arm 12-05/12-06)"""
     want = {k: _value(radios[0], k) for k in ("freq", "mode")}
     alike = all(_value(r, k) == want[k] for r in radios[1:] for k in want)
     with transition():
         for r in radios:
             open_page(r, letter)
-        if alike and len(radios) > 1:
+        if realign and alike and len(radios) > 1:
             sync_pair(radios, want)
 
 

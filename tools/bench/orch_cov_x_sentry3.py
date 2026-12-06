@@ -320,7 +320,9 @@ def t_ab_arm(o):
             o.both({"freq": 14030000, "mode": CW})
             armed = True
             _arm_all(o, True)
-            oa.page_both(o, "C")
+            # what C does to the mode is the test: page_both's realign set the armed USB again over the CW the lock
+            # gave back (the GUI's log: mode 4 at the lock, the bench's 'set mode 2' 0.8 s after, 12-06)
+            oa.page_both(o, "C", realign=False)
             ok = ws._until(lambda: all(_i(r, "rxo") == 1 and _md(r) == CW for r in o.r.values()), 5)
             res["C"] = {n: (_i(r, "rxo"), _md(r)) for n, r in o.r.items()}
             armed = not ok
