@@ -3415,17 +3415,19 @@ def _digi_sizes(r):
 
 def t_psk_macro_tx(o, s, l):
     """PSK on both (memory 14.070; psk_macros.txt kept aside, s's QTH a test locator), s's macro BENCHX
-    '<CALL> DE <MYCALL> <RST> <RSTR> <QTH>' (the web), its DX call the listener's, RST snt 579 and rcvd 569: pressed it
+    '<CALL> <CALL> DE <MYCALL> <RST> <RSTR> <QTH>' (the web), its DX call the listener's, RST snt 579 and rcvd 569: pressed it
     goes out at 0.1 W through the apps' TX path (tx_player's 'keyed' line in s's log, its TX meters) and the listener's
-    text log has it expanded ('<l's call> DE <s's call> 579 569 JO22AB'); held, its text edited ('BENCH EDITED' typed):
-    in the file; held again and emptied: gone from the file and its button"""
+    text log has it expanded ('<l's call> DE <s's call> 579 569 JO22AB'); held, its name kept and its text edited
+    ('BENCH EDITED' typed): in the file; held again, its text emptied: gone from the file and its button"""
     S, L = o.r[s], o.r[l]
     res = {}
     try:
         cs, cl = H.TEST_CALLS[s], H.TEST_CALLS[l]
         with oa.file_kept(S, MACRO_FILES["psk"]), _kept_both(o, APP_FREQS), oa.cfg_kept(S, {"qth": "JO22ab"}):
+            # the call twice, as PSK macros send it: an over's first characters may be lost at the receiver while it
+            # locks on (12-06: 'ST DE Q1TST 579 569 JO22ab', 'Q DE Q2TST' and 'T LOG ONE CHECK' in other tests)
             st_, d = oa.http_json(S, "/api/macros/psk", "POST", {"name": "BENCHX",
-                                                                "text": "<CALL> DE <MYCALL> <RST> <RSTR> <QTH>"})
+                                                                "text": "<CALL> <CALL> DE <MYCALL> <RST> <RSTR> <QTH>"})
             if st_ != 200:
                 raise Refused(f"{s}: the macro not added on the web: {st_} {str(d)[:100]}")
             _app_mem(o, ["PSK 14070000 3"])
@@ -3480,14 +3482,20 @@ def t_psk_macro_tx(o, s, l):
                     raise Refused(f"the macro: {res['tx']}; {l} decoded {res['decoded']!r}, not {want!r}")
                 st.confirm(f"{res['tx']}; {res['decoded']!r}")
             with o.step(f"{s}: BENCHX held and edited ('BENCH EDITED'), then held and emptied: gone") as st:
+                # the editor asks the name first, then the text (dialog_psk.c), each window pre-filled and 'type'
+                # replacing it with Enter: one 'type' renamed the macro and left the text window open (12-06)
                 k = _find_label(S, r"^BENCHX$", PSKN)
                 oa.press(S, k, PSKN, hold=True, rest=1.0)
-                S.send("type BENCH EDITED")
+                S.send("type BENCHX")               # the name kept
+                time.sleep(1.0)
+                S.send("type BENCH EDITED")         # the text
                 time.sleep(1.5)
                 edited = oa.ssh(S, f"grep '^BENCHX' {MACRO_FILES['psk']}; true").strip()
                 k = _find_label(S, r"^BENCHX$", PSKN)
                 oa.press(S, k, PSKN, hold=True, rest=1.0)
-                S.send("type ")
+                S.send("type BENCHX")
+                time.sleep(1.0)
+                S.send("type ")                     # an empty text deletes it
                 time.sleep(1.5)
                 gone = oa.ssh(S, f"grep -c '^BENCHX' {MACRO_FILES['psk']}; true").strip()
                 try:
