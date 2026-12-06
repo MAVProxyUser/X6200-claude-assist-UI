@@ -2088,9 +2088,10 @@ def _levels(x):
 def t_e_listen_all(o, s, l):
     """l (with an SDR) on E's EMERGENCY, B on a quiet FM channel (446.100, its squelch open: its hiss), a TCI audio
     client on l; inside s's over (0.1 W, 1 kHz in USB on 14.300: the X6200's receiver's tone) F5 LISTEN from AUTO:
-    X6200 (heard 0: the tone, no hiss), the SDR by name (heard 1: the hiss, no tone), ALL (heard 2: both on TCI; the
-    speaker the SDR's alone: play 1 without headphones), AUTO again (heard as before the round). E, B and the squelch put
-    back"""
+    X6200 (heard 0: the tone, no hiss), the SDR by name (heard 1: the hiss, no tone), ALL (heard 2; without Bluetooth
+    headphones the speaker plays the SDR alone, play 1, and TCI hears what the base sends the processor then: the SDR
+    alone too, its hiss and none of the X6200's tone; both together are only on headphones), AUTO again (heard as
+    before the round). E, B and the squelch put back"""
     import suite_cover_b as cb
     from tones import TciRx
     S, L = o.r[s], o.r[l]
@@ -2161,8 +2162,11 @@ def t_e_listen_all(o, s, l):
                         bad.append(f"the tone {tx:.1f} dBFS on the X6200, {ts:.1f} on the SDR (15 dB apart wanted)")
                     if hs - hx < 6:
                         bad.append(f"the SDR's hiss {hs:.1f} dBFS, the X6200's {hx:.1f} (6 dB more wanted)")
-                    if ta < tx - 10 or ha < hs - 6:
-                        bad.append(f"ALL: the tone {ta:.1f} (X6200 {tx:.1f}), the hiss {ha:.1f} (SDR {hs:.1f})")
+                    # ALL on the speaker: the base in play mode sends the processor none of the X6200's receiver,
+                    # so TCI hears the SDR alone (hear_how, rtl_spectrum.c's player); the mix is the headphones' only
+                    if abs(ha - hs) > 6 or ta > ts + 6:
+                        bad.append(f"ALL: the tone {ta:.1f} (SDR alone {ts:.1f}, X6200 {tx:.1f}), the hiss {ha:.1f} "
+                                   f"(SDR {hs:.1f}): the SDR alone on TCI wanted")
                     if al["play"] != 1:
                         bad.append(f"ALL on the speaker: play {al['play']} (1: the SDR alone there)")
             if bad:
@@ -3016,9 +3020,12 @@ def _scan_keys_one(o, n, r):
     oa.press(r, "MFK", names, rest=0.8)                 # Pause, then Skip: the next one, scanning
     r.wait("paused", lambda: _run_label(r) == "Resume", 4)
     fp = _fq(r)
+    t_sk = time.time()
     oa.press_label(r, r"^Skip$", names)
     r.wait("Skip: the next channel", lambda: _fq(r) != fp, 4)
-    fs = _fq(r)
+    # Skip goes on scanning, 250 ms a quiet channel: the first channel visited after the press is Skip's, the dial
+    # read after the wait may be one on (27.325 -> 27.345 and 27.245 -> 27.275 read so, 12-06)
+    fs = next((f for _, f, _ in oc._visits(r, t_sk) if f != fp), _fq(r))
     out["skip"] = (fp, fs, _run_label(r))
     if fs not in CB_HZ or CB_HZ.index(fs) != (CB_HZ.index(fp) + 1) % 40 or _run_label(r) != "Pause":
         raise Refused(f"{n}: Skip from a pause: {out['skip']} (the next channel, scanning wanted)")
@@ -3245,8 +3252,8 @@ def tests(Test, A, B):
     for name, fn, est, what in (
             ("sentry3-a-scan-stop", t_a_scan_stop, 300, "A's scan in SCANNER locks on the carrier, holds, goes on "
                                                         "after, logs it"),
-            ("sentry3-e-listen-all", t_e_listen_all, 120, "E's F5 LISTEN X6200, the SDR, ALL each heard on TCI, ALL "
-                                                          "both, AUTO back"),
+            ("sentry3-e-listen-all", t_e_listen_all, 120, "E's F5 LISTEN X6200, the SDR, ALL each heard on TCI (ALL "
+                                                          "the SDR alone off headphones), AUTO back"),
             ("sentry3-scanner-run", t_scanner_run, 240, "the Scanner's Start, Pause, Resume, Skip, the knobs; a stop "
                                                         "on the carrier skipped")):
         for s, l in ((A, B), (B, A)):

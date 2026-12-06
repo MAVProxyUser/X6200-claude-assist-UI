@@ -1472,8 +1472,8 @@ written through to the card before it replaces the last copy, so a power cut kee
   is the push or a tap on the chosen row.
   **F5 LISTEN** (with EMERGENCY) chooses what the speaker plays: **AUTO** (the default: the radio in use, the one
   the scan stopped on or the one a row opens on), **X6200**, the SDR by its name (RTL4, HACK, BLADE; offered with
-  one plugged in), or **ALL** (both together in headphones or over TCI; on the speaker the SDR alone, as the base
-  gives the processor none of the X6200's audio there). Back to AUTO, what was heard before comes back.
+  one plugged in), or **ALL** (both together on Bluetooth headphones; on the speaker the SDR alone, and over TCI
+  the same, as the base gives the processor none of the X6200's audio while the speaker plays the SDR). Back to AUTO, what was heard before comes back.
 
   The apps open on the frequency chosen (it goes into their memory first) and open their squelch themselves.
   JTTY's are WSJT-X's (as the JTTY app's list). Not on E: On the Air (its own list of broadcasts) and the Scanner.

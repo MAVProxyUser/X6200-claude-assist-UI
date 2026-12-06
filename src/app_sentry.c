@@ -8212,9 +8212,9 @@ static void e_listen_next(void) {
         snprintf(t, sizeof(t), "THE RADIO IN USE: THE ONE THE SCAN STOPPED ON, OR THE ONE A ROW OPENS ON (THE " BOARD_NAME " FOR "
                                "HF AND 6 M, THE SDR FOR THE REST).");
     else if (e_listen == HEAR_BOTH)
-        snprintf(t, sizeof(t), "THE " BOARD_NAME " AND THE %s TOGETHER IN HEADPHONES OR TCI; ON THE SPEAKER THE %s ALONE (THE "
-                               "BASE GIVES THE PROCESSOR NONE OF THE " BOARD_NAME "'S AUDIO THERE).", rtl_spectrum_dev_tag(),
-                 rtl_spectrum_dev_tag());
+        snprintf(t, sizeof(t), "THE " BOARD_NAME " AND THE %s TOGETHER ON BLUETOOTH HEADPHONES; ON THE SPEAKER, AND OVER TCI, "
+                               "THE %s ALONE (THE BASE GIVES THE PROCESSOR NONE OF THE " BOARD_NAME "'S AUDIO THERE).",
+                 rtl_spectrum_dev_tag(), rtl_spectrum_dev_tag());
     else
         snprintf(t, sizeof(t), "THE %s ALONE, WHATEVER THE SCAN OR A ROW USES.", hear_name(e_listen));
     snprintf(title, sizeof(title), "LISTEN: %s", e_listen < 0 ? "AUTO" : e_listen == HEAR_BOTH ? "ALL" : hear_name(e_listen));
