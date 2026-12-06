@@ -1515,7 +1515,19 @@ _A_QUIET_S = [1, 3, 5, 10]
 # same one, and comes back to it only after 2 min: REVISIT_MS), A's place 3 kHz under each: the X6100's 50 kHz view
 # round it (and the band's first view, its scan's first hop) then holds none of its own birdies (14.0513, 14.074: air
 # sentry-lock), the X6200's 360 kHz all 20 m. Each locked one used once a test
-_A_CARRIERS = (14004000, 14007000, 14010000, 14013000, 14016000, 14019000, 14022000, 14025000, 14028000)
+_A_CARRIERS = (14004000, 14007000, 14010000, 14013000, 14016000, 14019000, 14022000, 14025000, 14028000, 14031000,
+               14034000)    # the last two for those near a birdie of the listener's (_a_free)
+
+
+def _a_birdies(L):
+    """L's own steady carriers, Birdie Cal's list (/mnt/birdies.txt; none there, none): the Sentry never stops on a
+    signal within two bins of one (app_sentry.c is_birdie), so a carrier there is never locked. The X6100's 14.018945
+    kept its A off the carrier at 14.019 (scancfg-whole-stay WHILE IT TALKS 'never locked', 12-06)"""
+    try:
+        out = oa.ssh(L, "cat /mnt/birdies.txt 2>/dev/null; true")
+    except (Refused, OSError, subprocess.SubprocessError):
+        return []
+    return [int(x) for x in out.split() if x.isdigit()]
 
 
 def _a_unsure():
@@ -1528,15 +1540,17 @@ def _a_near(v, hz, within=1500):
     return v is not None and abs(int(v) - hz) <= within
 
 
-def _a_free(old, n, sc=None):
-    """n carriers 3 kHz or more from C LOG's entries as found (a lock adds one; the put-back tells them apart). With C
-    LOG's file set aside (sc.c_log_kept) any of them: a lock within 2 kHz of an entry of its own adds to that one
-    (app_sentry.c hit_add), so the file then goes back whole by a restart (sc.c_log_touched, _a_scan_back). 14.003-14.029
-    holds 9 at most, and two of the X6100's own entries took 3 (12-05: 'C LOG has entries near ... 6 of 9 free')"""
-    got = [f for f in _A_CARRIERS if all(abs(f - x) > 3000 for x in old)]
-    if len(got) < n and sc is not None and getattr(sc, "c_log_kept", False) and len(_A_CARRIERS) >= n:
+def _a_free(old, n, sc=None, birdies=()):
+    """n carriers 3 kHz or more from C LOG's entries as found (a lock adds one; the put-back tells them apart) and 2 kHz
+    or more from the listener's birdies (_a_birdies: never locked there). With C LOG's file set aside (sc.c_log_kept)
+    any of those: a lock within 2 kHz of an entry of its own adds to that one (app_sentry.c hit_add), so the file then
+    goes back whole by a restart (sc.c_log_touched, _a_scan_back). 14.003-14.035 holds 11 at most, and two of the
+    X6100's own entries took 3 (12-05: 'C LOG has entries near ... 6 of 9 free')"""
+    clear = [f for f in _A_CARRIERS if all(abs(f - b) > 2000 for b in birdies)]
+    got = [f for f in clear if all(abs(f - x) > 3000 for x in old)]
+    if len(got) < n and sc is not None and getattr(sc, "c_log_kept", False) and len(clear) >= n:
         sc.c_log_touched = True
-        return list(_A_CARRIERS[:n])
+        return clear[:n]
     if len(got) < n:
         raise Refused(f"C LOG has entries near the carriers this test needs ({len(got)} of {n} free)")
     return got[:n]
@@ -1970,7 +1984,7 @@ def t_a_scancfg_stay(o, s, l):
     sc = None
     try:
         sc, k0, before, old = _a_scan_ready(o, s, l, "scancfg-whole-stay")
-        fl = _a_free(old, 9, sc)
+        fl = _a_free(old, 9, sc, _a_birdies(o.r[l]))
         fs = iter(fl[1:])               # fl[0]: DOESN'T STOP's, never locked, so the cap's carrier too
         tol = 4.5 if "6100" in l else 4.0
         with bench.apart({k: bench.STEPPED for k in _A_KEEP},
@@ -2104,7 +2118,7 @@ def t_a_scancfg_style(o, s, l):
     sc = None
     try:
         sc, k0, before, old = _a_scan_ready(o, s, l, "scancfg-whole-style")
-        fs = iter(_a_free(old, 5, sc))
+        fs = iter(_a_free(old, 5, sc, _a_birdies(o.r[l])))
         tol = 4.5 if "6100" in l else 4.0
         L = o.r[l]
         with bench.apart({k: bench.STEPPED for k in _A_KEEP},
