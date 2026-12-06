@@ -3895,9 +3895,9 @@ def t_ft8_auto_sync(o, s, l):
     0.1 W (made-up calls) in even slots: with NTP keeping the listener's clock the GUI's log says 'ft8: Auto Time Sync:
     median DT ... of N stations ... NTP keeps the clock' (N >= 5) and the clock stays; NTP stopped and the clock put
     0.6 s ahead: 'Auto Sync: clock moved -0.6 s by the decodes of N stations', the clock within 0.25 s of this
-    computer's, the clock chip with it (hwclock); 2.3 s ahead: 'too far: press Time Sync', the clock left; the log lines
+    computer's, the clock chip with it (hwclock); 2.3 s behind: 'too far: press Time Sync', the clock left; the log lines
     a minute apart or more; NTP started again"""
-    _clock_gate("the listener's clock put 0.6 and 2.3 s ahead with NTP stopped")
+    _clock_gate("the listener's clock put 0.6 s ahead and 2.3 s behind with NTP stopped")
     S, L = o.r[s], o.r[l]
     res = {}
     stop = threading.Event()
@@ -3946,17 +3946,23 @@ def t_ft8_auto_sync(o, s, l):
                     if not said or abs(off) > 0.25:
                         raise Refused(f"{l} 0.6 s ahead: {res['moved']}")
                     st.confirm(str(res["moved"]))
-                with o.step(f"{l}'s clock 2.3 s ahead: 'too far: press Time Sync', not moved") as st:
-                    oa.ssh(L, "python3 -c 'import time;time.clock_settime(time.CLOCK_REALTIME, time.time() + 2.3)'")
+                # 2.3 s BEHIND: an on-time station starts ~1.2 s into the listener's waterfall here (keyed 0.5 s in,
+                # plus the chain), and ft8_lib looks for a start from -1.6 s (10 symbols) to +3.2 s (20) with the data
+                # inside the slot's 93 blocks: 2.3 s ahead put them near +3.5 s, nothing decoded, no line at all
+                # (12-06). Behind they start near -1.1 s (the first Costas lost, the data all in), decoded, and the
+                # step +2.3 s is past FTX_SYNC_STEP_MAX_S (2 s)
+                with o.step(f"{l}'s clock 2.3 s behind: 'too far: press Time Sync', not moved") as st:
+                    oa.ssh(L, "python3 -c 'import time;time.clock_settime(time.CLOCK_REALTIME, time.time() - 2.3)'")
                     t1 = time.time()
                     _oc().role(o, s)
                     _five_stations(o, S, watch, 4)
                     o.roles = {H.A: "RX", H.B: "RX"}
                     said = _until(lambda: [m for m in oa.msgs_since(L, t1) if "too far" in m], 70, 3)
                     off = oa._clock_off(L)
-                    res["far"] = {"said": said[:1], "clock": round(off, 3)}
-                    if not said or abs(off - 2.3) > 0.4:
-                        raise Refused(f"{l} 2.3 s ahead: {res['far']}")
+                    res["far"] = {"said": said[:1], "clock": round(off, 3),
+                                  "log": [x[-120:] for x in _log_lines(L, "Auto Time Sync", g0)][-2:]}
+                    if not said or abs(off + 2.3) > 0.4:
+                        raise Refused(f"{l} 2.3 s behind: {res['far']}")
                     st.confirm(str(res["far"]))
                 with o.step("the log's Auto Time Sync lines a minute apart or more (seen every 5 s)") as st:
                     stop.set()
