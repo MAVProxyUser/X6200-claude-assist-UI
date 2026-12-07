@@ -3588,10 +3588,21 @@ static bool radio_tick() {
         if (state == RADIO_TX && (hw_tx_keyed_by_gui() || morse_on)) {
             tx_by_gui = true;
         }
+        /* A TX the base made with nothing keying it from the GUI, within TX_WATCH_ERROR_MS of a write error: its
+         * length in the base log when it ends (2026-12-07: the X6100's base keyed itself for a second after a block
+         * cut short, too short for the resend below, and left no line). A hand mic or the KEY jack then counts too */
+        bool     self_run   = tx_watch.run && tx_watch.error_seen
+                              && tx_watch.error_at + TX_WATCH_ERROR_MS >= tx_watch.run_start;
+        uint64_t self_start = tx_watch.run_start;
+
         if (tx_watch_check(&tx_watch, now_time, pack->tx, gui_tx)) {
             base_guard_log("base still in TX %u ms after an un-key or write error, nothing keying it from the GUI: PTT off resent",
                            TX_WATCH_HOLD_MS);
             resync_due = true;
+        }
+        if (self_run && !tx_watch.run && now_time - self_start >= 100) {
+            log_later("base in TX %u ms with nothing keying it from the GUI, from %d ms after a write error",
+                      (unsigned)(now_time - self_start), (int)((int64_t)self_start - (int64_t)tx_watch.error_at));
         }
 
         switch (tx_watch_power(&tx_watch, now_time, pack->tx)) {

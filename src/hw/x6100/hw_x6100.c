@@ -11,6 +11,7 @@
 
 #define _GNU_SOURCE
 #include "../hw.h"
+#include "../../board.h"
 #include "../../base_guard.h"
 #include "test_base.h"
 
@@ -19,11 +20,14 @@
 
 #include <dlfcn.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <unistd.h>
 
 #if __has_include(<gpiod.h>)
@@ -92,6 +96,54 @@ static atomic_bool      test_base;  /* set once by hw_start; read by the radio t
 static test_base_t      tb;
 static atomic_bool      base_tx;    /* the last packet's TX flag: the base transmits, the hand mic's PTT too */
 
+/* ---- The base's link and the clock chip take turns ------------------------------------------
+ * Both of the X6100's I2C buses are bit-banged through the processor's one pin controller (i2c-gpio, open drain by
+ * turning the pins' direction): the base's link (i2c-0) and the clock chip's (i2c-1, the PCF8563). On 2026-12-07
+ * every write error on the base's link came as something read the clock chip (x6100-rtc, hwclock, i2cget), one
+ * 0.4 ms from it, and after one of them the base keyed itself for a second, nothing keying it from the GUI. The
+ * chip's users (x6100-rtc, S02rtc) take this lock around each of their transfers; the GUI around each of its
+ * writes, waiting LINK_WAIT_US for it at most and then writing all the same: a PTT off held up no longer than a
+ * chip read or two. The X6200's buses are the processor's own I2C controllers: not needed there */
+#define LINK_WAIT_US    50000
+#define LINK_POLL_US    250
+
+static pthread_mutex_t link_mux = PTHREAD_MUTEX_INITIALIZER;
+static int             link_fd = -1;
+static bool            link_held;
+static unsigned        link_missed;    /* writes that went without it, the lock held elsewhere too long */
+
+static void link_take(void) {
+    pthread_mutex_lock(&link_mux);
+    link_held = false;
+    if (link_fd < 0) {
+        link_fd = open(BOARD_I2C_LOCK, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    }
+    if (link_fd < 0) {
+        return;                         /* no lock to be had: as before */
+    }
+    for (unsigned waited = 0;; waited += LINK_POLL_US) {
+        if (flock(link_fd, LOCK_EX | LOCK_NB) == 0) {
+            link_held = true;
+            return;
+        }
+        if ((errno != EWOULDBLOCK && errno != EINTR) || waited >= LINK_WAIT_US) {
+            if (link_missed++ % 100 == 0) {
+                fprintf(stderr, "base link: written without the clock chip's turn (%u times)\n", link_missed);
+            }
+            return;
+        }
+        usleep(LINK_POLL_US);
+    }
+}
+
+static void link_give(void) {
+    if (link_held) {
+        flock(link_fd, LOCK_UN);
+        link_held = false;
+    }
+    pthread_mutex_unlock(&link_mux);
+}
+
 /* ---- The library's writes, watched (base_guard.h) ---------------------------------------- */
 
 #define TRIES       3
@@ -116,7 +168,13 @@ bool x6100_control_cmd(x6100_cmd_enum_t cmd, uint32_t arg) {
     int      fails = 0;
     bool     ok;
 
-    while (!(ok = lib_cmd(cmd, arg)) && ++fails < TRIES) {
+    for (;;) {
+        link_take();
+        ok = lib_cmd(cmd, arg);
+        link_give();
+        if (ok || ++fails >= TRIES) {
+            break;
+        }
         usleep(RETRY_US);
     }
     if (fails) {
@@ -191,7 +249,10 @@ bool hw_control_init(void) {
     static int garbled;
     char      *ver;
 
-    if (!x6100_control_init()) {
+    link_take();                        /* its block and the version read */
+    bool ok = x6100_control_init();
+    link_give();
+    if (!ok) {
         return false;
     }
     if (x6100_control_get_base_ver().major == 0 && garbled < 5) {
@@ -518,10 +579,15 @@ void hw_poweroff(void) {
 
 /* The library reopens the bus and tries once more on its own, and reports nothing but errno */
 static bool block_send(void *ctx) {
+    bool ok;
+
     (void)ctx;
+    link_take();
     errno = 0;
     x6100_control_idle();
-    return errno == 0;
+    ok = errno == 0;
+    link_give();
+    return ok;
 }
 
 /* The test base after a failed write, a reset or a gap in its data: the explicit send around the block

@@ -9,7 +9,10 @@
 #
 # The chip is found by its I2C device (name pcf8563, address 0x51): the bus number is the kernel's, not the
 # device tree's. i2cget and i2cset (i2c-tools, in both images) take -f, the kernel's driver holding the address;
-# that driver never writes register 0, so the two do not collide. Changes go to syslog (tag rtc).
+# that driver never writes register 0, so the two do not collide. Changes go to syslog (tag rtc). Each takes its
+# turn with the base's link (flock on /run/lock/x6100-i2c.lock, which the GUI holds around its writes to the base:
+# on the X6100 both buses are bit-banged through the one pin controller, and a chip read in the middle of a write
+# to the base cut it short; x6100-rtc takes it too).
 #
 # Then the system clock from the chip as x6100-rtc keeps it (the X6200): read as its second turns, less where its
 # second falls and less what its rate (learnt at each network sync after a power-off) made of the time since it
@@ -20,6 +23,16 @@
 SYS=${X6100_RTC_SYSFS:-/sys}
 ADDR=0x51
 STOP_TEST1=0xa0   # Control_status_1 (00h): bit 7 TEST1, bit 5 STOP; bit 3 TESTC is left as it is
+LOCK=${X6100_I2C_LOCK:-/run/lock/x6100-i2c.lock}
+
+# A command on the chip's bus in its turn (flock -w: 2 s at most for the GUI's write); without flock as it is
+turn() {
+    if command -v flock > /dev/null; then
+        flock -w 2 "$LOCK" "$@"
+    else
+        "$@"
+    fi
+}
 
 say() {
     echo "$1"
@@ -28,7 +41,7 @@ say() {
 
 # A register as i2cget prints it (0x28): the number, nothing on a failed or odd read
 read_reg() {
-    v=$(i2cget -f -y "$1" $ADDR 0x00 b 2> /dev/null) || return 1
+    v=$(turn i2cget -f -y "$1" $ADDR 0x00 b 2> /dev/null) || return 1
     case "$v" in
         0x[0-9a-fA-F][0-9a-fA-F]) echo "$v" ;;
         *) return 1 ;;
@@ -55,7 +68,7 @@ start() {
             continue
         fi
         new=$(printf '0x%02x' $((reg & ~STOP_TEST1 & 0xff)))
-        if i2cset -f -y "$bus" $ADDR 0x00 "$new" b 2> /dev/null && now=$(read_reg "$bus") &&
+        if turn i2cset -f -y "$bus" $ADDR 0x00 "$new" b 2> /dev/null && now=$(read_reg "$bus") &&
                 [ $((now & STOP_TEST1)) -eq 0 ]; then
             say "Clock chip (i2c-$bus): was stopped (control $reg, STOP/TEST1 set), started ($now); NTP, Time Sync or Settings write its time"
         else

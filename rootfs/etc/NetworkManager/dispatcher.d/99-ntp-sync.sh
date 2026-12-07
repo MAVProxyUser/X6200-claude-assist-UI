@@ -22,11 +22,12 @@ sync_clock() {
         sleep 10
     done
     # the clock chip from it, its rate measured first against the last such sync (x6100-rtc: what it ran while
-    # the radio was off, taken out at the next start); hwclock where the helper is not
+    # the radio was off, taken out at the next start); hwclock where the helper is not, in its turn with the
+    # base's link (the X6100: both buses bit-banged through one pin controller; S02rtc)
     if [ -x /usr/sbin/x6100-rtc ]; then
-        /usr/sbin/x6100-rtc save --trusted || hwclock -w -u -f /dev/rtc1
+        /usr/sbin/x6100-rtc save --trusted || flock -w 2 /run/lock/x6100-i2c.lock hwclock -w -u -f /dev/rtc1
     else
-        hwclock -w -u -f /dev/rtc1
+        flock -w 2 /run/lock/x6100-i2c.lock hwclock -w -u -f /dev/rtc1
     fi && touch /var/run/time-sync
     # ntpd starts at boot (S49ntp), mostly before any network: the server names in ntp.conf did not
     # resolve then, and it asks for them again only minutes later, up to 17. Until then it keeps

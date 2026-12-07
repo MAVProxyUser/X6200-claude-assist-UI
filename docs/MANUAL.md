@@ -13203,6 +13203,40 @@ stopped ... started"). The chip takes the right time at the next NTP sync
 time set in Settings > General > DATE / TIME, or a time station on the
 [GPS / Clock](#gps--clock) page, and keeps it from then on.
 
+A chip can also stop while the radio is on. It was seen on an X6100 whose
+chip also read its low-voltage flag now and then (the kernel's log: "low
+voltage detected"): a read the chip gets wrong can write the read's own
+address byte, 0xA3, into its control register, which sets those same two
+bits, and its time stands still. The radio writes the chip from its own
+clock every 15 minutes. When the chip's second does not turn after that
+write, the radio starts the chip the same way, writes it again and says so
+in the system log ("Clock chip: had stopped ... started ... and set from the
+system clock"). Up to v0.3.12.49 it stayed stopped until the next start,
+and the radio came back at the time it had stopped. The X6100's clock bus
+is driven by the processor's own pins, so each read is a chance to go
+wrong, and the radio now reads the chip some 30 times per check where it
+read some 500. `x6100-rtc status` over SSH names a stopped chip's control
+register. A chip that keeps reading its low-voltage flag needs its backup
+supply looked at.
+
+#### The X6100 transmitted for a second with nothing keying it
+
+On the X6100 the link to the base (the board that transmits and receives)
+and the clock chip's bus are both driven bit by bit by the processor's own
+pins, through the same part of the processor. When the clock chip was read
+at the same moment as the radio sent its settings to the base, the settings
+could arrive cut short or wrong. Up to v0.3.12.49 the base's log
+(`/mnt/base_i2c.log`) then showed "register block not sent", and once
+(2026-12-07, during a clock test) the base transmitted for about a second at
+the set power with nothing keying it. Now the two take turns: everything
+that reads or writes the clock chip (the 15-minute refresh, the NTP sync,
+FT8's Time Sync, Settings' date and time, the boot check) waits until the
+radio is not sending to the base, and the radio waits at most 50 ms for a
+clock read before it sends. A transmission the base makes on its own within
+10 seconds of a failed write to it is now written to the base's log with how
+long it lasted ("base in TX ... ms with nothing keying it from the GUI").
+The X6200's two buses are separate hardware and never had this.
+
 #### The GPS icon turns grey after a while
 
 The arrow at the top is green while a GPS position has come in the last 10

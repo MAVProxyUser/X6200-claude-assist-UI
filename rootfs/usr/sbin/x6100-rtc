@@ -20,6 +20,18 @@ rate learnt is the chip's while the radio is off. So S02rtc's loop writes it aga
 15 minutes (refresh): what a start takes out is then the time it was off, at the rate it has off, and not the
 hours it ran warm (ten hours on were some 2 s at the next start).
 
+A chip can stop while the radio runs: the X6100's did on 2026-12-07, its control register read 0xa3 (STOP and
+TEST1 set, as some chips come new, which S02rtc clears at boot) and its time stood. 0xA3 is the read's own address
+byte: a read whose repeated START the chip missed wrote it there (its bus bit-banged, its low-voltage flag read set
+now and then that day: its supply suspect). A write whose second then does not turn clears those two bits the same
+way, writes again and says so in the system log (refresh too); the chip read some 30 times a check, not 500.
+
+The X6100's two I2C buses, the clock chip's and the base's link, are both bit-banged through the processor's one
+pin controller, and a chip read in the middle of one of the GUI's writes to the base cut that write short: on
+2026-12-07 every write error on the base's link came with a chip read, and after one the base keyed itself for a
+second. Each transfer here takes its turn (/run/lock/x6100-i2c.lock, which the GUI holds around each of its writes)
+and waits for the GUI's; the X6200's buses are the processor's own controllers, the lock there always free.
+
   x6100-rtc load [--dry-run]   boot (S02rtc): the system clock from the chip, its phase and rate taken out
   x6100-rtc save [--trusted]   the system clock into the chip (the NTP sync: --trusted, its rate measured
                                first; FT8's Time Sync: not trusted)
@@ -29,9 +41,12 @@ hours it ran warm (ten hours on were some 2 s at the next start).
   x6100-rtc status             the record and the chip against the system clock now
 """
 import calendar
+import errno
 import fcntl
+import glob
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -44,6 +59,9 @@ RTC_SET_TIME = 0x4024700A   # _IOW('p', 0x0a, struct rtc_time)
 MAX_PPM = 200.0             # a crystal further off than this is a bad measurement, not a rate
 MIN_LEARN_S = 3600          # a rate from less than an hour is mostly the readings' own few ms
 LOG = "/var/log/x6100-rtc.log"  # this start's load line, kept: the system log turns over within hours
+I2C_ADDR = "0x51"
+I2C_LOCK = "/run/lock/x6100-i2c.lock"   # the base's link and the clock chip take turns (hw_x6100.c holds it too)
+STOP_TEST1 = 0xA0           # control register 0 (Control_status_1): bit 7 TEST1, bit 5 STOP (S02rtc's at boot too)
 STA_UNSYNC = 0x0040
 TIME_ERROR = 5
 
@@ -80,30 +98,161 @@ def ntp_synced():
         return False
 
 
-def rtc_read(fd):
-    b = fcntl.ioctl(fd, RTC_RD_TIME, bytes(36))
+_turn_fd = None
+_turn_depth = 0
+
+
+class bus_turn:
+    """The chip's bus and the base's link take turns (the X6100: both bit-banged through one pin controller, see
+    above). Held around each transfer: the GUI's writes wait for it, 50 ms at most; this waits for theirs (the
+    register block, some 40 ms each 3 s) up to `wait` s, then no transfer: RuntimeError. Nests. No lock file to be had
+    (no /run/lock): as before"""
+
+    def __init__(self, wait=2.0):
+        self.wait = wait
+
+    def __enter__(self):
+        global _turn_fd, _turn_depth
+        if _turn_depth == 0:
+            if _turn_fd is None:
+                try:
+                    _turn_fd = os.open(I2C_LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o644)
+                except OSError:
+                    _turn_fd = -1
+            end = time.monotonic() + self.wait
+            while _turn_fd >= 0:
+                try:
+                    fcntl.flock(_turn_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        raise RuntimeError("the base's link busy for %.1f s: the clock chip not read" % self.wait)
+                    time.sleep(0.001)
+        _turn_depth += 1
+        return self
+
+    def __exit__(self, *exc):
+        global _turn_depth
+        _turn_depth -= 1
+        if _turn_depth == 0 and _turn_fd >= 0:
+            fcntl.flock(_turn_fd, fcntl.LOCK_UN)
+        return False
+
+
+def rtc_read(fd, tries=3):
+    """The chip's time (whole seconds). A read refused EINVAL (the PCF8563's low-voltage flag, bit 7 of its seconds:
+    the X6100's chip read it set now and then with its time good, three times in four hours on 2026-12-07, the next
+    read clean; one such read among rtc_edge's hundreds ended a load, a save or a refresh) is read again; still
+    refused: the chip's time is not to be trusted"""
+    for k in range(tries):
+        try:
+            with bus_turn():
+                b = fcntl.ioctl(fd, RTC_RD_TIME, bytes(36))
+            break
+        except OSError as e:
+            if e.errno != errno.EINVAL:
+                raise
+            if k == tries - 1:
+                raise RuntimeError("the clock chip says its time is not reliable (its low-voltage flag: its battery "
+                                   "ran down, or it was never set since)")
+            time.sleep(0.005)
     s, mi, h, d, mo, y = struct.unpack("9i", b)[:6]
     return calendar.timegm((y + 1900, mo + 1, d, h, mi, s, 0, 0, 0))
 
 
-def rtc_edge(fd, timeout=2.5):
-    """The chip's second as it turns: (its new second, the system time then, the monotonic time then)"""
-    first = rtc_read(fd)
+def chip_bus():
+    """The PCF8563's I2C bus, the kernel's number (its device at 0x51 named pcf8563), as S02rtc finds it"""
+    for d in sorted(glob.glob("/sys/bus/i2c/devices/*-0051")):
+        try:
+            with open(d + "/name") as f:
+                if f.read().strip() == "pcf8563":
+                    return os.path.basename(d).split("-")[0]
+        except OSError:
+            continue
+    return None
+
+
+def chip_control(bus):
+    """Its control register 0 as i2cget reads it beside the kernel's driver (-f: that driver never writes it), or
+    None"""
+    try:
+        with bus_turn():
+            out = subprocess.run(["i2cget", "-f", "-y", bus, I2C_ADDR, "0x00", "b"], capture_output=True, text=True,
+                                 timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        return None
+    return int(out, 16) if re.fullmatch(r"0x[0-9a-fA-F]{2}", out) else None
+
+
+def chip_stopped():
+    """(its bus, its control register) when STOP or TEST1 is set there, else None"""
+    bus = chip_bus()
+    reg = chip_control(bus) if bus else None
+    return (bus, reg) if reg is not None and reg & STOP_TEST1 else None
+
+
+def chip_start():
+    """STOP and TEST1 cleared, those two bits only, as S02rtc does at boot: (the register as it was, as it is now),
+    None when the chip was not stopped that way; still stopped: RuntimeError"""
+    st = chip_stopped()
+    if not st:
+        return None
+    bus, reg = st
+    try:
+        with bus_turn():
+            subprocess.run(["i2cset", "-f", "-y", bus, I2C_ADDR, "0x00", "0x%02x" % (reg & ~STOP_TEST1 & 0xff), "b"],
+                           capture_output=True, timeout=5, check=False)
+    except (OSError, subprocess.SubprocessError, RuntimeError):
+        pass
+    now = chip_control(bus)
+    if now is None or now & STOP_TEST1:
+        raise RuntimeError("the clock chip stopped (its control register 0x%02x: STOP/TEST1 set), could not start "
+                           "it (now %s)" % (reg, "unreadable" if now is None else "0x%02x" % now))
+    return reg, now
+
+
+def rtc_edge(fd, timeout=3.5, coarse=0.05):
+    """The chip's second as it turns: (its new second, the system time then, the monotonic time then). Read each 50
+    ms till its second turns, then each 2 ms only from just before the next turn, a second on: some 30 reads, not
+    the 500 of reading each 2 ms throughout. On the X6100 the chip's bus is bit-banged (i2c-gpio, 2 us steps) and
+    a read now and then comes back wrong (2026-12-07: 4 in 858, a year 40 on, the low-voltage flag); one whose
+    repeated START the chip misses writes the read's address byte, 0xA3, into its control register: STOP and TEST1,
+    its time standing (twice that day). A turn is a read one second on from the one before, within 10 ms of it; a
+    read anywhere else is a bad one, passed over (one 38 years on, taken for the turn, saved its phase as 1.2e9 s)"""
+    prev, m_prev = rtc_read(fd), time.monotonic()
+    bad = 0
+    fine_at = None                      # from here reads each 2 ms: just before the turn expected
     end = time.monotonic() + timeout
     while time.monotonic() < end:
-        t0, m0 = time.time(), time.monotonic()
-        r = rtc_read(fd)
-        t1, m1 = time.time(), time.monotonic()
-        if r != first:
-            return r, (t0 + t1) / 2, (m0 + m1) / 2
-        time.sleep(0.002)
+        now = time.monotonic()
+        time.sleep(0.002 if fine_at is not None and now >= fine_at else
+                   min(coarse, fine_at - now) if fine_at is not None else coarse)
+        with bus_turn():                # the times around the read alone, not the wait for the GUI's write
+            t0, m0 = time.time(), time.monotonic()
+            r = rtc_read(fd)
+            t1, m1 = time.time(), time.monotonic()
+        if r == prev + 1:
+            if m0 - m_prev < 0.01:
+                return r, (t0 + t1) / 2, (m0 + m1) / 2
+            # turned within the last 50 ms: the next turn a second after that one, read closely from just before
+            fine_at = m1 + 1.0 - coarse - 0.03
+        elif r != prev:
+            bad += 1
+            if bad > 5:
+                raise RuntimeError("the clock chip's reads jump (%d reads neither its second nor the next)" % bad)
+        prev, m_prev = r, m1
+    st = chip_stopped()
+    if st:
+        raise RuntimeError("the clock chip does not count: stopped (its control register 0x%02x: STOP/TEST1 set)"
+                           % st[1])
     raise RuntimeError("the clock chip does not count (stopped, or no battery)")
 
 
 def rtc_write(fd, sec):
     tm = time.gmtime(sec)
-    fcntl.ioctl(fd, RTC_SET_TIME, struct.pack("9i", tm.tm_sec, tm.tm_min, tm.tm_hour, tm.tm_mday,
-                                              tm.tm_mon - 1, tm.tm_year - 1900, 0, 0, 0))
+    with bus_turn():
+        fcntl.ioctl(fd, RTC_SET_TIME, struct.pack("9i", tm.tm_sec, tm.tm_min, tm.tm_hour, tm.tm_mday,
+                                                  tm.tm_mon - 1, tm.tm_year - 1900, 0, 0, 0))
 
 
 def rec_load():
@@ -132,12 +281,29 @@ def phase_now(fd):
     return r - s, s
 
 
+def write_measure(fd):
+    """The system clock into the chip just after the system's second turns, then the chip's own second measured,
+    whatever it does with the write: (its phase, the system time then)"""
+    t = time.time()
+    time.sleep(1.02 - (t - int(t)) if t - int(t) > 0.02 else 0.02 - (t - int(t)))
+    rtc_write(fd, int(time.time()))
+    ph, s = phase_now(fd)
+    if not -1.5 < ph < 2.5:         # just written: its second within one of the system's, or the write did not take
+        raise RuntimeError("the clock chip read %+.0f s off the system clock just after it was written" % ph)
+    return ph, s
+
+
 def save(trusted, learn=True, quiet=False):
     rec = rec_load()
     fd = os.open(DEV, os.O_RDWR)
     try:
+        ph = None
         if learn and trusted and rec.get("trusted"):
-            ph, s = phase_now(fd)
+            try:
+                ph, s = phase_now(fd)
+            except RuntimeError as e:       # a chip that stood still: how far it ran is not known, nothing learnt
+                say("Clock chip: no rate measured: %s" % e)
+        if ph is not None:
             run = ph - rec.get("phase", 0.0)
             el = s - rec["saved"]
             if el >= MIN_LEARN_S and abs(run) < 600:
@@ -153,12 +319,19 @@ def save(trusted, learn=True, quiet=False):
                         % (run, el / 3600, ppm, rec["ppm"]))
                 else:
                     say("Clock chip: ran %+.3f s in %.1f h, %+.0f ppm: not taken" % (run, el / 3600, ppm))
-        # written just after the system's second turns: the chip's own second then measured, whatever it does
-        # with the write
-        t = time.time()
-        time.sleep(1.02 - (t - int(t)) if t - int(t) > 0.02 else 0.02 - (t - int(t)))
-        rtc_write(fd, int(time.time()))
-        ph, s = phase_now(fd)
+        started = None
+        try:
+            ph, s = write_measure(fd)
+        except RuntimeError as e:
+            if "does not count" not in str(e):
+                raise
+            started = chip_start()
+            if not started:
+                raise
+            ph, s = write_measure(fd)
+            # an event, not the 15 minutes' routine: in the system log whoever wrote
+            say("Clock chip: had stopped (its control register 0x%02x: STOP/TEST1 set), started (0x%02x) and set "
+                "from the system clock, its second %+.3f s off it" % (started[0], started[1], ph))
         rec.update({"saved": s, "phase": ph, "trusted": bool(trusted)})
         rec_save(rec)
         if quiet:

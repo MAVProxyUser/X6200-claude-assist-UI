@@ -2046,6 +2046,97 @@ def t_update_same_latest(o):
 
 # ======== The clock chip kept with the processor's clock (rtc-drift-correction) ========
 
+# x6100-rtc's own rtc_read on the radio, its chip's read refused EINVAL (the PCF8563's low-voltage flag) once, then every
+# time: the first read again and the time given, the second 'not reliable'
+I2C_LOCK = "/run/lock/x6100-i2c.lock"   # the chip's bus and the base's link take turns (BOARD_I2C_LOCK)
+
+RTC_PROBE = r"""
+import errno, importlib.machinery, importlib.util, os
+ld = importlib.machinery.SourceFileLoader("x6100_rtc", "/usr/sbin/x6100-rtc")
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("x6100_rtc", ld))
+ld.exec_module(m)
+import fcntl as realf
+real, left = realf.ioctl, [1]
+class F:
+    def __getattr__(self, k):           # flock and its flags (bus_turn) as they are
+        return getattr(realf, k)
+    @staticmethod
+    def ioctl(fd, req, arg):
+        if req == m.RTC_RD_TIME and left[0] > 0:
+            left[0] -= 1
+            raise OSError(errno.EINVAL, "Invalid argument")
+        return real(fd, req, arg)
+m.fcntl = F()
+fd = os.open(m.DEV, os.O_RDONLY)
+try:
+    try:
+        once = str(m.rtc_read(fd))
+    except Exception as e:
+        once = "refused: %s" % e
+    left[0] = 99
+    try:
+        always = "read %d" % m.rtc_read(fd)
+    except Exception as e:
+        always = str(e)
+finally:
+    os.close(fd)
+print("once=" + once)
+print("always=" + always)
+# the chip's bus in its turn with the base's link: the lock held elsewhere 0.3 s, a read waits for it; held past
+# bus_turn's wait, no read
+import threading, time
+lk = os.open(m.I2C_LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+fd = os.open(m.DEV, os.O_RDONLY)
+try:
+    left[0] = 0
+    realf.flock(lk, realf.LOCK_EX)
+    threading.Timer(0.3, lambda: realf.flock(lk, realf.LOCK_UN)).start()
+    t = time.monotonic()
+    m.rtc_read(fd)
+    waited = time.monotonic() - t
+    realf.flock(lk, realf.LOCK_EX)
+    try:
+        with m.bus_turn(wait=0.1):
+            m.rtc_read(fd)
+        busy = "read"
+    except RuntimeError as e:
+        busy = str(e)
+    realf.flock(lk, realf.LOCK_UN)
+finally:
+    os.close(fd)
+    os.close(lk)
+print("turn=waited %.2f / %s" % (waited, busy))
+# a chip that stopped while running (the X6100's, 12-07: control 0xa3): the write's second not turning, save
+# clears STOP and TEST1 alone and writes again, said in the log; i2c and the write faked, the chip not touched
+import subprocess, time, types
+left[0] = 0
+said, ctl, sets, calls = [], [0xa3], [], [0]
+def run(argv, **kw):
+    out = types.SimpleNamespace(stdout="", returncode=0)
+    if argv[0] == "i2cget":
+        out.stdout = "0x%02x\n" % ctl[0]
+    elif argv[0] == "i2cset":
+        sets.append(argv[6])
+        ctl[0] = int(argv[6], 16)
+    return out
+def wm(fd):
+    calls[0] += 1
+    if calls[0] == 1:
+        raise RuntimeError("the clock chip does not count: stopped (its control register 0x%02x)" % ctl[0])
+    return 0.25, time.time()
+m.subprocess = types.SimpleNamespace(run=run, SubprocessError=subprocess.SubprocessError)
+m.chip_bus = lambda: "1"
+m.write_measure = wm
+m.say = lambda msg, keep=False: said.append(msg)
+m.rec_save = lambda r: None
+try:
+    m.save(True, learn=False, quiet=True)
+except Exception as e:
+    said.append("raised: %s" % e)
+print("stopped=" + " / ".join(said) + " / set " + ",".join(sets) + " / writes %d" % calls[0])
+"""
+
+
 def t_rtc_drift(o):
     """On both: `x6100-rtc status`: a record with a learnt rate (ppm within 200, learnt n times) the same as
     /mnt/rtc-drift.json, written within the last 20 minutes (S02rtc's loop writes the chip again each 15: warm, it
@@ -2054,13 +2145,31 @@ def t_rtc_drift(o):
     system's: the PCF8563 keeps its own count through a write); `x6100-rtc load --dry-run` (what the next start
     does): the clock would move under 0.2 s; this boot's 'Clock chip: the system clock moved' line, kept in
     /var/log/x6100-rtc.log (or in the system log or the start trace; a start before that file and a system log
-    turned over since: said, not judged)"""
+    turned over since: said, not judged). The tool's own read with its chip's read refused EINVAL (RTC_PROBE): once,
+    read again and the time given (12-07: the X6100's chip read its low-voltage flag set now and then, its time good,
+    and one such read ended the dry run); every time, 'not reliable' said; a chip that stopped while running (the
+    X6100's the same day: control 0xa3, STOP and TEST1 set, its time standing) after a write whose second did not
+    turn: those two bits alone cleared (0x03), written again, 'had stopped ... started' said (i2c and the write
+    faked in RTC_PROBE). A chip misbehaving on its own (its low-voltage flag in the kernel's log since this start,
+    STOP/TEST1 in its control register now, or the status refused: the X6100's on 12-07, its supply suspect) is said
+    in the result; a check that then fails there is not judged and the test is a LOOK naming it (hardware for the
+    owner); the tool's own handling (the faked reads) is judged on every chip. The chip's bus in its turn with the
+    base's link (/run/lock/x6100-i2c.lock; 12-07: on the X6100 a chip read in the middle of a write to the base cut
+    it short, and after one the base keyed itself for a second): RTC_PROBE's read waits while the lock is held
+    elsewhere and gives up past its wait; the X6100's GUI is seen holding it (its register block each 3 s, polled
+    8 s); and no write error on the X6100's base link (kernel log, base log) while this test reads its chip"""
     wsy = _m("orch_cov_w_system")
-    res = {}
+    res, sick, unjudged = {}, {}, {}
+    naks0 = {}
     try:
         for n, r in _both(o):
+            naks0[n] = _int(_ssh(r, "dmesg | grep -c 'i2c-0: sendbytes: NAK'; true").strip(), 0)
+        for n, r in _both(o):
             with o.step(f"{n}: the chip's record and its age, hwclock, the next start's dry run, this boot's line") as s:
-                st = json.loads(_ssh(r, "x6100-rtc status 2>/dev/null | tail -1").strip() or "{}")
+                try:                    # a chip that will not count: the status's last line its refusal
+                    st = json.loads(_ssh(r, "x6100-rtc status 2>/dev/null | tail -1; true").strip() or "{}")
+                except ValueError:
+                    st = {}
                 rec = st.get("record") or {}
                 filej = _ssh(r, "cat /mnt/rtc-drift.json 2>/dev/null; true").strip()
                 try:
@@ -2068,8 +2177,10 @@ def t_rtc_drift(o):
                 except ValueError:
                     fj = {}
                 # hwclock prints the local time: TZ=UTC, as the record and date +%s are
-                hw = _ssh(r, "d=$(date +%s); h=$(TZ=UTC hwclock -r -u -f /dev/rtc1 2>/dev/null); echo \"d=$d\"; "
-                             "echo \"h=$h\"; true")
+                # read again on a refusal (the X6100's chip read its low-voltage flag now and then: one read empty)
+                hw = _ssh(r, "for i in 1 2 3; do d=$(date +%s); h=$(TZ=UTC flock -w 3 " + I2C_LOCK + " hwclock -r -u "
+                             "-f /dev/rtc1 2>/dev/null) && "
+                             "[ -n \"$h\" ] && break; sleep 0.3; done; echo \"d=$d\"; echo \"h=$h\"; true")
                 hk = _kv(hw)
                 hws = None
                 try:
@@ -2084,6 +2195,7 @@ def t_rtc_drift(o):
                 except (ValueError, KeyError):
                     hws = None
                 dry = _ssh(r, "x6100-rtc load --dry-run 2>&1 | tail -1").strip()
+                probe = _kv(bench.ssh(r.host, "python3 -", timeout=30, input=RTC_PROBE))
                 mv = re.search(r"would move ([+-][\d.]+) s \(the chip's second ([+-][\d.]+) s, its rate ([+-][\d.]+) "
                                r"ppm over ([\d.]+) h", dry)
                 kept = _ssh(r, "cat /var/log/x6100-rtc.log 2>/dev/null; true").strip()
@@ -2097,9 +2209,23 @@ def t_rtc_drift(o):
                 res[n] = {"ppm": rec.get("ppm"), "n": rec.get("n"), "trusted": rec.get("trusted"), "phase": phase,
                           "ran": st.get("ran_since_saved"), "hours": st.get("hours_since_saved"),
                           "file_same": fj == rec, "hw_off": None if hw_off is None else round(hw_off, 2),
-                          "dry_move": mv.group(1) if mv else None, "boot": boot_line[-140:] or
+                          "dry_move": mv.group(1) if mv else None, "refused": probe, "boot": boot_line[-140:] or
                           ("the system log turned over since the start" if turned else "")}
+                health = _kv(_ssh(r, "echo \"vl=$(dmesg | grep -c 'low voltage detected')\"; for d in "
+                                     "/sys/bus/i2c/devices/*-0051; do [ \"$(cat $d/name)\" = pcf8563 ] && b=${d##*/} "
+                                     "&& echo \"ctl=$(flock -w 3 " + I2C_LOCK + " i2cget -f -y ${b%-0051} 0x51 0x00 b)"
+                                     "\"; done; true"))
+                why = []
+                if _int(health.get("vl"), 0):
+                    why.append(f"its low-voltage flag read {health['vl']} times since this start")
+                if re.fullmatch(r"0x[0-9a-fA-F]{2}", health.get("ctl", "")) and int(health["ctl"], 16) & 0xA0:
+                    why.append(f"its control register {health['ctl']} (STOP/TEST1)")
+                if not rec:
+                    why.append("its status refused: " + _ssh(r, "x6100-rtc status 2>&1 | tail -1; true").strip()[-90:])
+                res[n]["chip"] = health
                 bad = []
+                if why:
+                    sick[n] = why
                 if not isinstance(rec.get("ppm"), (int, float)) or abs(rec["ppm"]) > 200 or _int(rec.get("n"), 0) < 1:
                     bad.append(f"no learnt rate ({rec.get('ppm')}, n {rec.get('n')})")
                 if fj != rec:
@@ -2115,11 +2241,49 @@ def t_rtc_drift(o):
                     bad.append(f"the dry run: {dry[-160:]!r}")
                 if "Clock chip" not in boot_line and not turned:
                     bad.append("no 'Clock chip: the system clock moved' line of this boot")
+                if not re.fullmatch(r"\d{10}", probe.get("once", "")) or \
+                        abs(_int(probe.get("once"), 0) - _int(hk.get("d"), 0)) > 30:
+                    bad.append(f"a read refused once not read again: {probe.get('once')!r}")
+                # the tool's own handling (faked reads): judged on any chip
+                handling = []
+                if "not reliable" not in probe.get("always", ""):
+                    handling.append(f"a read refused every time: {probe.get('always')!r}")
+                stp = probe.get("stopped", "")
+                if not all(x in stp for x in ("had stopped", "0xa3", "started (0x03)", "set 0x03", "writes 2")):
+                    handling.append(f"a chip stopped while running not started: {stp!r}")
+                tm = re.match(r"waited ([\d.]+) / (.*)", probe.get("turn", ""))
+                if not tm or not 0.25 <= float(tm.group(1)) < 2.0 or "busy" not in tm.group(2):
+                    handling.append(f"the chip read not in its turn with the base's link: {probe.get('turn')!r}")
+                # the GUI's side: the X6100's holds the lock around each write to its base (the block each 3 s)
+                held = _kv(_ssh(r, "python3 -c \"import fcntl,os,time\nf=os.open('" + I2C_LOCK + "',os.O_RDWR|"
+                                   "os.O_CREAT,0o644)\nb=n=0\nend=time.monotonic()+8\nwhile time.monotonic()<end:\n"
+                                   " n+=1\n try:\n  fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB); fcntl.flock(f,"
+                                   "fcntl.LOCK_UN)\n except BlockingIOError: b+=1\n time.sleep(0.0005)\n"
+                                   "print('busy=%d' % b); print('polls=%d' % n)\"; true", t=30))
+                res[n]["gui_turn"] = held
+                if n == "x6100" and _int(held.get("busy"), 0) < 1:
+                    handling.append(f"the GUI's writes to its base not seen holding the lock (8 s polled: {held})")
+                if handling:
+                    raise Refused(f"{n}: {handling + bad}")
+                if bad and n in sick:       # the chip's own fault: for the owner, not judged
+                    unjudged[n] = bad
+                    s.confirm(f"{n}: its chip misbehaving ({'; '.join(sick[n])}), so not judged: {bad}; {res[n]}")
+                    continue
                 if bad:
                     raise Refused(f"{n}: {bad}")
                 s.confirm(str(res[n]))
+        with o.step("x6100: no write error on its base's link while its chip was read") as s:
+            r = dict(_both(o))["x6100"]
+            naks = _int(_ssh(r, "dmesg | grep -c 'i2c-0: sendbytes: NAK'; true").strip(), 0) - naks0["x6100"]
+            if naks:
+                raise Refused(f"{naks} write errors on the X6100's base link (i2c-0 NAKs) during the chip's reads: "
+                              + _ssh(r, "tail -3 /mnt/base_i2c.log; true").strip()[-300:])
+            s.confirm("no i2c-0 NAK in the kernel's log over the test")
+        hw = "; ".join(f"{n}'s clock chip misbehaving (hardware: {', '.join(w)})" for n, w in sick.items())
+        if unjudged:
+            return None, f"{hw}: not judged there: {unjudged}; the tool's handling passed: {res}", res
         return True, f"the chip's record kept fresh, its phase and rate taken out, the next start's move small on " \
-                     f"both: {res}", res
+                     f"both{' (' + hw + ', the tool kept its time all the same)' if hw else ''}: {res}", res
     except CATCH as e:
         return False, _err(e), res
     finally:

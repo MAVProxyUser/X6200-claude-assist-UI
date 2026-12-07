@@ -249,6 +249,11 @@
 #define BOARD_RTC_DEV       "/dev/rtc1"
 #endif
 
+/* The clock chip's bus and the base's link take turns: a flock on this file around each transfer (the GUI's writes to
+ * the X6100's base, hw_x6100.c; clock_rtc_save; x6100-rtc; S02rtc). The X6100's two I2C buses are both bit-banged
+ * through the one pin controller, and a chip read in the middle of a write to the base cut the write short */
+#define BOARD_I2C_LOCK      "/run/lock/x6100-i2c.lock"
+
 /* The user's data: the settings database, logs, macros, recordings, themes. The radio's data
  * partition; a desktop build passes its own directory (-DBOARD_DATA='"..."') */
 #ifndef BOARD_DATA

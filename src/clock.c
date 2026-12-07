@@ -25,6 +25,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/time.h>
 #include <linux/rtc.h>
@@ -725,19 +726,29 @@ bool clock_fields_set(const struct tm *was, const struct tm *now) {
 }
 
 /* The time as it is when written: an edit's own moment, written at the next focus, left the chip that many seconds
- * behind */
+ * behind. In its turn with the base's link (BOARD_I2C_LOCK): the GUI's writes to the base hold it for some 40 ms at
+ * most; a second at most here, then written all the same */
 bool clock_rtc_save(void) {
-    time_t    now = time(NULL);
+    time_t    now;
     struct tm utc;
     int       rtc = open(BOARD_RTC_DEV, O_WRONLY);
+    int       turn;
     int       res;
 
     if (rtc < 0) {
         LV_LOG_ERROR("Can't open " BOARD_RTC_DEV ": %s\n", strerror(errno));
         return false;
     }
+    turn = open(BOARD_I2C_LOCK, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    for (int i = 0; turn >= 0 && i < 400 && flock(turn, LOCK_EX | LOCK_NB) != 0; i++) {
+        usleep(2500);
+    }
+    now = time(NULL);
     gmtime_r(&now, &utc);
     res = ioctl(rtc, RTC_SET_TIME, &utc);
+    if (turn >= 0) {
+        close(turn);                    /* the lock with it */
+    }
     close(rtc);
     if (res != 0) {
         LV_LOG_ERROR("Can't set RTC time: %s\n", strerror(errno));

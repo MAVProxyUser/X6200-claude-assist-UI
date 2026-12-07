@@ -188,7 +188,8 @@ static void frame_done(const wwv_info_t *in) {
         return;
     }
     /* into the clock chip too, kept across a power-off (x6100-rtc: its second's phase) */
-    sh_run("/usr/sbin/x6100-rtc save >/dev/null 2>&1 || hwclock -w -u -f /dev/rtc1", NULL, NULL);
+    sh_run("/usr/sbin/x6100-rtc save >/dev/null 2>&1 || flock -w 2 /run/lock/x6100-i2c.lock hwclock -w -u -f /dev/rtc1",
+           NULL, NULL);
     snprintf(clock_text, sizeof(clock_text), "Clock set from WWV: moved %+.3f s.", -off);
     msg_update_text_fmt("Time Signal: clock moved %+.2f s by WWV", -off);
     LV_LOG_USER("timesig: clock moved %+.3f s by WWV (%d minutes agreeing)", -off, in->frames_ok);

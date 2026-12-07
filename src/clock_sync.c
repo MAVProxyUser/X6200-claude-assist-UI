@@ -167,7 +167,8 @@ bool clock_sync_allowed(clock_by_t by, clock_by_t *keeper) {
  * waits for the second to set it). GoldCorpHF: through x6100-rtc, which writes the PCF8563 on its second's turn and
  * notes the phase its rate is learnt from (89860552), hwclock only where it is missing */
 static void rtc_write(void) {
-    sh_run("/usr/sbin/x6100-rtc save >/dev/null 2>&1 || hwclock -w -u -f " BOARD_RTC_DEV, NULL, NULL);
+    sh_run("/usr/sbin/x6100-rtc save >/dev/null 2>&1 || flock -w 2 /run/lock/x6100-i2c.lock hwclock -w -u -f "
+           BOARD_RTC_DEV, NULL, NULL);
 }
 
 bool clock_sync_step(double step, clock_by_t by, const char *name) {
