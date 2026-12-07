@@ -1290,11 +1290,13 @@ _A_Q_ALIKE = "Q0O@8BRAE2D"     # the CQ's blocky Q in a 160x120 picture, read (1
 
 def _a_cq_read(txt):
     """'CQ CQ SSTV' in a picture's OCR, in order: C and a look-alike of its Q twice (up to two stray marks between),
-    then SST (its V read U, Y or lost). OCR read the blocky Q as e, a, 8, B, R or @ on every picture of 12-05 that a
-    look shows whole; 'SST' alone was too loose (a Replay's 'Q1TST' read 'QiISsT' and 'THANKS' 'co os' passed it).
-    Tried on every saved picture 12-06: the 4 CQs pass, no Reply, Replay or older picture does"""
+    then S and its T within two marks (its T read i, its second S o: 'SSiy', 'SoTy', 'Ssoiy' on the X6200's noisy
+    copy of 12-06 20:10, whole to a look; its V read U, Y or lost). OCR read the blocky Q as e, a, 8, B, R or @ on
+    every picture of 12-05 that a look shows whole; 'SST' alone was too loose (a Replay's 'Q1TST' read 'QiISsT' and
+    'THANKS' 'co os' passed it). Tried on every saved picture 12-06 20:40 (28): the 10 CQs that passed before and
+    that one pass, no Reply, Replay or older picture does"""
     t = re.sub(r"[^A-Z0-9@]", "", txt.upper())
-    return re.search(rf"C[{_A_Q_ALIKE}].{{0,2}}C[{_A_Q_ALIKE}].{{0,3}}SS?T", t) is not None
+    return re.search(rf"C[{_A_Q_ALIKE}].{{0,2}}C[{_A_Q_ALIKE}].{{0,3}}S.{{0,2}}[TI1L]", t) is not None
 
 
 def _a_pic_call(txt, call):
@@ -1824,9 +1826,12 @@ def _a_chain(S, tones, watch, out):
 
 
 def _a_busy(L, f, t0, t1, half=1500, over_db=6.0):
-    """L's frames between t0 and t1 (one view), each bin averaged over them: the highest within half of f over the
-    median bin, when that is over_db (the Sentry's HEARD_DB: a lock there is still heard), else None. Averaged first,
-    so noise alone stays a dB or two over the median"""
+    """L's frames between t0 and t1 (one view), each bin averaged over them: the highest within half of f over its
+    neighbours (the median bin of 1 kHz each side), when that is over_db (the Sentry's HEARD_DB: a lock there is still
+    heard), else None. Averaged first, so noise alone stays a dB or two over them. Over its neighbours, not the view's
+    median: the X6200's own passband lifts its spectrum 9-12 dB from 1 kHz under its dial to 2 kHz over it (measured
+    12-06, the X6100's flat), and f is 3 kHz over L's dial: that lift read 8.5-9.7 dB 'busy' at every carrier tried
+    (scancfg-whole-stay/-style x6100>x6200, 12-06). A steady line (the X6100's 14.0209) stands over its neighbours"""
     sums, n, view = None, 0, None
     for t, cen, wid, v in list(L.r.spectra):
         if not (t0 <= t <= t1) or not v:
@@ -1844,10 +1849,14 @@ def _a_busy(L, f, t0, t1, half=1500, over_db=6.0):
     cen, wid, nb = view
     per = wid / nb
     a, b = int((f - half - (cen - wid / 2)) / per), int((f + half - (cen - wid / 2)) / per)
-    seg = avg[max(a, 0):min(b + 1, nb)]
-    if not seg or a >= nb or b < 0:
+    if a >= nb or b < 0 or max(a, 0) > min(b, nb - 1):
         return None
-    over = max(seg) - sorted(avg)[nb // 2]
+    k = max(3, int(1000 / per))
+
+    def local(i):
+        nbr = sorted(avg[max(i - k, 0):i + k + 1])
+        return nbr[len(nbr) // 2]
+    over = max(avg[i] - local(i) for i in range(max(a, 0), min(b + 1, nb)))
     return round(over, 1) if over >= over_db else None
 
 
@@ -1880,7 +1889,10 @@ def _a_carrier(o, s, l, f, tones, label, sc, after_s=0.0, during=None, scan=Fals
                 break
             o.st.ev(f"{l}'s A locked on {other} before the carrier at {f / 1e6:.3f} (something in its view): let go",
                     "radio")
-            if abs(other - f) <= _A_VISIT_HZ:
+            # s's own idle dial (f - _A_TONE_HZ) is the lock let go on purpose: heard there, 2.8 kHz from the
+            # carrier, past the 2.5 kHz A keeps off. Counted near (the place's 0.5 kHz margin), the carrier moved,
+            # s's dial with it, and A locked on it again: no spare left (scancfg-whole-* x6100>x6200, 12-06 21:40)
+            if abs(other - f) <= _A_VISIT_HZ and abs(other - (f - _A_TONE_HZ)) > 300:
                 near = other
             sc.let_go()
             time.sleep(2.0)
@@ -8470,12 +8482,24 @@ def _d_refusals_one(o, n, out):
                     out["inside"] = _d_keyed(r, t0, e0, wait=5.0)
                     if not out["inside"]["keyed"]:
                         raise Refused(f"{n}: inside the own list (14.040) the group keyed nothing ({out['inside']})")
-                    p = oa._tci_cw(r, "E", 20)          # an answer: the round ends, its key reads Start again
-                    try:
-                        p.wait(timeout=30)
-                    except subprocess.TimeoutExpired:
-                        p.kill()
-                    oa._cwt_state(r, ("result", "ready"), 20, "the answer inside the own list")
+                    # an answer: the round ends, its key reads Start again. The trainer takes it from its decoder:
+                    # a lone E (one dit, no speed to go by) went unheard on the X6200 (round 'listen' 20 s after,
+                    # 12-06 22:00), so a word, keyed once more if the round goes on
+                    for k in range(2):
+                        p = oa._tci_cw(r, "TEST", 20)
+                        try:
+                            p.wait(timeout=30)
+                        except subprocess.TimeoutExpired:
+                            p.kill()
+                        try:
+                            oa._cwt_state(r, ("result", "ready"), 10 if k == 0 else 20,
+                                          "the answer inside the own list")
+                            break
+                        except Refused:
+                            if k:
+                                raise
+                            o.st.ev(f"{n}: the trainer's round still 'listen' 10 s after the answer: keyed again",
+                                    "radio")
                     o.changing += 1
                     try:
                         for x in o.r.values():
