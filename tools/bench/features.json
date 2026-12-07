@@ -7809,7 +7809,7 @@
  {
   "id": "js8-knob-offset",
   "area": "app-js8",
-  "feature": "Main knob moves the TX offset (1 Hz slow, 5/10 Hz fast); while it turns the list fades to show the TX band, back 2.5 s after (#159); Hold: Off/On (page 3)",
+  "feature": "Main knob moves the TX offset (1 Hz slow, 5/10 Hz fast); while it turns the list fades to show the TX band, back 2.5 s after (#159); Hold (Settings..., its row): replies stay on your offset or move to theirs",
   "radios": [
    "x6100",
    "x6200"

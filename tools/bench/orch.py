@@ -2918,8 +2918,29 @@ def t_rigctl(o):
             return out
         got2 = in_parallel(o, ptt)
         s.confirm(str(got2))
-    return True, "rigctl F/f and M/m confirmed on both and alike; its PTT refused on both, nothing keyed", \
-        {"set": got, "ptt": got2}
+    with o.step("v, V VFOB, v, V VFOA, v on both: VFO A, then B (the radio's state vfo 1), then A again") as s:
+        def vfo(n, r):
+            out = rig(r.host, ["v"])
+            if out[0].split()[:1] != ["VFOA"]:
+                raise Refused(f"rigctl's v answered {out} on VFO A")
+            try:
+                out += rig(r.host, ["V VFOB", "v"])
+                if not out[1].startswith("RPRT 0") or out[2].split()[:1] != ["VFOB"]:
+                    raise Refused(f"rigctl's V VFOB answered {out}")
+                r.wait("VFO B", lambda: int(r.state.get("vfo", -1)) == 1, 5)
+            finally:
+                out += rig(r.host, ["V VFOA", "v"])
+            if not out[-2].startswith("RPRT 0") or out[-1].split()[:1] != ["VFOA"]:
+                raise Refused(f"rigctl's V VFOA answered {out}")
+            r.wait("VFO A again", lambda: int(r.state.get("vfo", -1)) == 0, 5)
+            return out
+        with bench.apart({"vfo": bench.STEPPED, "freq": bench.STEPPED, "mode": bench.STEPPED},
+                         "rigctl: each radio to VFO B and back by its own rigctl"):
+            got3 = in_parallel(o, vfo)
+        alike(o, ("vfo", "freq", "mode"))
+        s.confirm(str(got3))
+    return True, ("rigctl F/f and M/m confirmed on both and alike; its PTT refused on both, nothing keyed; v/V: VFO A, "
+                  "B, A again, each radio's state the same"), {"set": got, "ptt": got2, "vfo": got3}
 
 
 def t_dial_lock(o):
@@ -5196,7 +5217,10 @@ def suite_more_ported():
 # TX shift; each under the suite's Watch, which compares every receiver setting as a radio keys), both radios as
 # possible senders (the Watch stops two on the air at once), then control back and the two alike ----
 
-AIR_SKIP = {"power-steps", "ft8-stop", "remote-busy", "ext-tune", "ft8-cq"}     # orch's own already
+# the orc's own already; the suite's remote-busy, ext-tune and ft8-cq run as air groups all the same (2026-12-07):
+# they alone judge the broadcast "tx 0|1", TCI's one over at a time, another page's "tune 0" with control, the
+# app's TX Call from the browser and CQ going on with the page closed (features no orc test of its own covered)
+AIR_SKIP = {"power-steps", "ft8-stop"}
 
 
 def air_groups():
@@ -5347,7 +5371,7 @@ ORCH_COVERS = {
     "ft8-qso": (["ft8-auto-sequence", "ft8-auto-log", "ft8-qso-two-logs"], ["panel-ft8-auto-hold"]),
     "ft8-stop": (["panel-ft8-stop", "ft8-tx-call-stop"], []),
     "tci-control": (["tci-vfo", "tci-modulation"], []),
-    "rigctl": (["rigctl-get-freq", "rigctl-set-freq", "rigctl-mode", "rigctl-ptt-refused"], []),
+    "rigctl": (["rigctl-get-freq", "rigctl-set-freq", "rigctl-mode", "rigctl-ptt-refused", "rigctl-vfo"], []),
     "dial-lock": (["radio-core-freq-lock", "panel-user-lock"], []),
     "remote-security": (["auth-token", "role-view-refusals"], []),
     "rx-session-refused": (["panel-ptt-refused-no-tx", "panel-ft8-tx-refused-no-tx"], ["role-view-refusals"]),
@@ -7613,8 +7637,8 @@ TESTS = [
           lambda s, l, n: (lambda o: ft8_stop(o, s, l, n)), 35),
     Test("tci-control", "both RX", "TCI vfo and modulation on both radios' own TCI: each confirmed by its own state, "
          "the two alike", t_tci_control, 20),
-    Test("rigctl", "both RX", "rigctl F/f M/m on both: confirmed by each radio's state, alike; its PTT refused",
-         t_rigctl, 15),
+    Test("rigctl", "both RX", "rigctl F/f M/m on both: confirmed by each radio's state, alike; its PTT refused; v/V: "
+         "VFO A, B, A again", t_rigctl, 25),
     Test("dial-lock", "both RX", "the dial lock on both: a set refused with the dial kept; off, the set taken",
          t_dial_lock, 15),
     Test("remote-security", "both", "a stranger's token: watch only, its set/PTT/knob/control/TUNE/FT8 each refused",
@@ -7903,7 +7927,9 @@ for _mod in ("orch_cov_w_gated", "orch_cov_w_internet", "orch_cov_w_system", "or
              "orch_cov_p_apps",
              # the third wave (2026-11-29): features no orc test covered, or covered only in part
              "orch_cov_x_look3", "orch_cov_x_sys3", "orch_cov_x_txcore3", "orch_cov_x_sentry3", "orch_cov_x_remote3",
-             "orch_cov_x_apps3"):
+             "orch_cov_x_apps3",
+             # the fourth wave (2026-12-07): the 20 features only checks outside the orc claimed
+             "orch_cov_y_claims"):
     _m = __import__(_mod)
     _m.H = sys.modules[__name__]
     TESTS += _m.tests(Test, A, B)

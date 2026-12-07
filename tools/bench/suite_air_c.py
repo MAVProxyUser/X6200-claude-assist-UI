@@ -2150,6 +2150,11 @@ def b_ft8(P):
             S.wait("TX Call off", lambda: not S.ft8.get("tx"), 4)
         P.watch_on(W0, "FT8 CQ 1")
         bench.tx_log({"who": S.name, "f": F_FT8, "w": S.pwr(), "what": "air_c ft8 CQ"})
+        # queued 4-9 s into a slot: past the start limit of this one and well before the next, so TX Call goes off
+        # before any slot can take it. Queued at any moment, a slot that began in the second between the CQ (TX on)
+        # and TX Call off sent it, as it should (2026-12-07: 'keyed True' with the listener's windows both in it)
+        while not 4.0 <= time.time() % 15.0 <= 9.0:
+            time.sleep(0.1)
         S.send("ft8 cq")
         S.wait("CQ", lambda: S.ft8.get("cq") == 1 and S.ft8.get("tx") == 1, 4)
         hz = F_FT8 + int(S.ft8.get("txf") or 1500)
@@ -2206,8 +2211,9 @@ def b_ft8(P):
         for t, d in tl:
             if d.get("in") is None or d.get("in") < 0:
                 continue
-            if ins and t - ins[-1][0] < 0.3:
-                continue        # the new page's greeting and that second's own line (round 2: 0.01 s, 3 ms apart): one
+            if ins and t - ins[-1][0] < 0.5:
+                continue        # the new page's greeting and that second's own line (round 2: 0.01 s, 3 ms apart;
+                #                 12-07: 0.33 s, a step of 349 ms): one
             ins.append((t, d.get("in"), d.get("slot"), d.get("rep")))
         gaps = [round(b[0] - a[0], 2) for a, b in zip(ins, ins[1:])]
         steps = [a[1] - b[1] for a, b in zip(ins, ins[1:])]

@@ -184,6 +184,7 @@
 #include "dialog_bands.h"   /* "bandsapp?" */
 #include "birdie.h"         /* "birdie?" */
 #include "knob_info.h"      /* "cfg? mfk_ctrl" */
+#include "js8_window.h"     /* "cfg? js8_aside" */
 #include "waterfall_view.h" /* "cfg? wf_3d_peaks" */
 #include "wefax_window.h"
 #include "voice.h"
@@ -1962,6 +1963,11 @@ static bool cfg_value(const char *name, char *out, size_t n) {
         pthread_mutex_lock(&focus_mux);
         snprintf(out, n, "%s (%s)", mfk_txt[0] ? mfk_txt : "none", mfk_edit ? "edit" : "choose");
         pthread_mutex_unlock(&focus_mux);
+        return true;
+    }
+    if (!strcmp(name, "js8_aside")) {           /* read only: JS8's list faint while the main knob moves the TX
+                                                 * offset (#159), 1/0: back 2.5 s after the last turn */
+        snprintf(out, n, "%d", dialog_js8_list_aside() ? 1 : 0);
         return true;
     }
     if (!strcmp(name, "rx_dsp_off")) {          /* read only: an app holds the base's NR, NB and notches off: 1/0 */

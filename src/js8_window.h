@@ -19,6 +19,10 @@ extern dialog_t *dialog_js8; /* the app, opened from APP */
  * test harness reads it). */
 bool dialog_js8_selected_call(char *call, unsigned len); /* len: size of call */
 
+/* The list stepped aside (faint) while the main knob moves the TX offset, back 2.5 s after the last turn (the
+ * bench's "cfg? js8_aside") */
+bool dialog_js8_list_aside(void);
+
 #ifdef __cplusplus
 }
 #endif

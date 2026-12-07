@@ -2070,16 +2070,19 @@ static bool tx_queue(const char *message)
  * the signals round it show, and back ASIDE_MS after the last turn */
 #define ASIDE_MS 2500
 static lv_timer_t *aside_timer;
+static volatile bool aside_now;     /* the list faint now: "cfg? js8_aside" (the bench's), read off the LVGL thread */
 
 static void aside_end(lv_timer_t *t) {
     (void)t;
     aside_timer = NULL;     /* one shot: LVGL deletes it */
+    aside_now   = false;
     if (table) lv_obj_set_style_opa(table, LV_OPA_COVER, 0);
 }
 
 static void list_aside(void) {
     if (!table) return;
     lv_obj_set_style_opa(table, LV_OPA_20, 0);
+    aside_now = true;
     if (aside_timer) {
         lv_timer_reset(aside_timer);
         return;
@@ -3390,6 +3393,7 @@ static void destruct_cb(void) { /* the app closes: the radio goes back to how it
 
     if (aside_timer) lv_timer_del(aside_timer);
     aside_timer = NULL;
+    aside_now   = false;
     /* dialog_destruct() deletes these with dialog.obj, right after us */
     waterfall = NULL;
     lane      = NULL;
@@ -4855,6 +4859,10 @@ static void saved_open(int focus) {
 }
 
 /* tools/js8_ui_harness asks which station is selected. */
+bool dialog_js8_list_aside(void) {
+    return aside_now;
+}
+
 bool dialog_js8_selected_call(char *out, unsigned size) {
     float hz;
     int   db;
