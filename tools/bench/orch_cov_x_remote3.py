@@ -1216,6 +1216,52 @@ def _tci_stream(host, fmt, secs, pause_at=None, pause_s=0.0, rcvbuf=None):
     return st
 
 
+class _Pinger:
+    """ping to the radio each 0.5 s while a stream runs: the WiFi's own stalls (the X6100's: 0.4-1 s now and then
+    on 12-07, idle, where the X6200's stayed under 50 ms on the same access point) told from the radio's"""
+
+    def __init__(self, host):
+        self.rtts, self.p = [], None
+        try:
+            self.p = subprocess.Popen(["ping", "-i", "0.5", host], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                      text=True)
+            threading.Thread(target=self._read, daemon=True).start()
+        except OSError:
+            self.p = None
+
+    def _read(self):
+        for line in self.p.stdout:
+            m = re.search(r"time=([\d.]+)", line)
+            if m:
+                self.rtts.append(float(m.group(1)))
+
+    def stop(self):
+        if self.p:
+            self.p.terminate()
+            try:
+                self.p.wait(3)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+        return {"n": len(self.rtts), "max_ms": round(max(self.rtts)) if self.rtts else None,
+                "over_300": sum(1 for x in self.rtts if x > 300)}
+
+
+def _stream_judged(host, fmt, secs, ok, **kw):
+    """_tci_stream with the radio pinged meanwhile; one that fails ok() while the ping stalled over 300 ms (the WiFi,
+    which TCI's frames are dropped for rather than sent late, by design) measured once more, the first kept in
+    "wifi_first". The result's "ping": what the ping saw"""
+    pg = _Pinger(host)
+    st = _tci_stream(host, fmt, secs, **kw)
+    st["ping"] = pg.stop()
+    if not ok(st) and (st["ping"]["max_ms"] or 0) > 300:
+        first = {k: st.get(k) for k in ("windows", "gap", "closed", "ping")}
+        pg = _Pinger(host)
+        st = _tci_stream(host, fmt, secs, **kw)
+        st["ping"] = pg.stop()
+        st["wifi_first"] = first
+    return st
+
+
 # A page's WebSockets: their binary frames counted by URL (window.__wsbin: {url: [frames, bytes]}), the texts it
 # sends kept (window.__wssent)
 COUNT_JS = r"""
@@ -1257,11 +1303,14 @@ def t_panel_sound(o):
         for n, r in _both(o):
             out = res[n] = {}
             with o.step(f"{n}: TCI as the Panel asks for 30 s: real time, no gap, not closed") as s:
-                st = _tci_stream(r.host, (24000, "int16", 1, 512), 30)
-                out["tci"] = {k: st.get(k) for k in ("windows", "gap", "closed", "rate", "ch", "pings")}
-                late = st["windows"][1:]
-                if st["closed"] is not None or not late or any(not 95 <= w <= 105 for w in late) or st["gap"] > 1.0 \
-                        or (st["rate"], st["ch"]) != (24000, 1):
+                def good(st):
+                    late = st["windows"][1:]
+                    return st["closed"] is None and late and all(95 <= w <= 105 for w in late) and st["gap"] <= 1.0 \
+                        and (st["rate"], st["ch"]) == (24000, 1)
+                st = _stream_judged(r.host, (24000, "int16", 1, 512), 30, good)
+                out["tci"] = {k: st.get(k) for k in ("windows", "gap", "closed", "rate", "ch", "pings", "ping",
+                                                     "wifi_first") if k in st}
+                if not good(st):
                     raise Refused(f"{n}: the Panel's TCI sound: {out['tci']}")
                 s.confirm(str(out["tci"]))
             with o.step(f"{n}: the Panel in Chromium, Sound pressed: its TCI frames flow, the chip ok, no page error") as s:
@@ -1696,11 +1745,14 @@ def t_tci_throughput(o):
         for n, r in _both(o):
             out = res[n] = {}
             with o.step(f"{n}: 48 kHz float32 stereo for 60 s: real time in every window, kept") as s:
-                st = _tci_stream(r.host, (48000, "float32", 2, 2048), 60)
-                late = st["windows"][1:]
-                out["wsjtx"] = {k: st.get(k) for k in ("windows", "gap", "closed", "pings", "rate", "ch")}
+                def good(st):
+                    late = st["windows"][1:]
+                    return st["closed"] is None and len(late) >= 8 and all(95 <= w <= 105 for w in late)
+                st = _stream_judged(r.host, (48000, "float32", 2, 2048), 60, good)
+                out["wsjtx"] = {k: st.get(k) for k in ("windows", "gap", "closed", "pings", "rate", "ch", "ping",
+                                                       "wifi_first") if k in st}
                 out["wsjtx"]["kB_s"] = round(st["bytes"] / max(1.0, st["secs"]) / 1000)
-                if st["closed"] is not None or len(late) < 8 or any(not 95 <= w <= 105 for w in late):
+                if not good(st):
                     raise Refused(f"{n}: WSJT-X's format: {out['wsjtx']}")
                 s.confirm(str(out["wsjtx"]))
             with o.step(f"{n}: 24 kHz int16 mono for 20 s: 48 kB a second") as s:
@@ -1711,11 +1763,15 @@ def t_tci_throughput(o):
                     raise Refused(f"{n}: the Panel's format: {out['panel']}")
                 s.confirm(str(out["panel"]))
             with o.step(f"{n}: a client that stops reading 8 s: at most 2 s of audio after it, real time again") as s:
-                st = _tci_stream(r.host, (48000, "float32", 2, 2048), 26, pause_at=6.0, pause_s=8.0, rcvbuf=65536)
-                after = st["windows"][1:]
-                out["slow"] = {"backlog_s": st.get("backlog_s"), "windows": st["windows"], "closed": st["closed"]}
-                if st["closed"] is not None or st.get("backlog_s") is None or st["backlog_s"] > 2.0 or not after or \
-                        any(not 95 <= w <= 105 for w in after):
+                def good(st):
+                    after = st["windows"][1:]
+                    return st["closed"] is None and st.get("backlog_s") is not None and st["backlog_s"] <= 2.0 and \
+                        after and all(95 <= w <= 105 for w in after)
+                st = _stream_judged(r.host, (48000, "float32", 2, 2048), 26, good, pause_at=6.0, pause_s=8.0,
+                                    rcvbuf=65536)
+                out["slow"] = {"backlog_s": st.get("backlog_s"), "windows": st["windows"], "closed": st["closed"],
+                               "ping": st.get("ping"), **({"wifi_first": st["wifi_first"]} if "wifi_first" in st else {})}
+                if not good(st):
                     raise Refused(f"{n}: a slow client: {out['slow']} (frames queued for it, not dropped?)")
                 s.confirm(str(out["slow"]))
         return True, f"TCI's audio over WiFi on both: {res}", res

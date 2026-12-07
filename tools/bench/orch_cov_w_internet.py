@@ -1131,8 +1131,16 @@ def _loose(s):
 def _col_title(txt):
     """The column's title (cluster_column.c 'Cluster %s - %s') in OCR text, read loosely: (its band word as _loose
     makes it, 'FREQ' or 'TIME', the words read), None when there is none"""
-    m = re.search(r"CLUSTER\s+(\S+)\s*[-~\u2010-\u2014]?\s*(FRE\S|T\S{2}E)", (txt or "").upper())
-    return (_loose(m.group(1)), "FREQ" if m.group(2).startswith("FRE") else "TIME", m.group(0)) if m else None
+    t = _col_titles(txt)
+    return t[0] if t else None
+
+
+def _col_titles(txt):
+    """Every reading of the column's title in OCR text (the whole screen's, the box's, the rows'), as _col_title; the
+    word Cluster read loosely, the band and order after it holding it to the title ('Cbusiter 28m - Freq', 12-07)"""
+    return [(_loose(m.group(1)), "FREQ" if m.group(2).startswith("FRE") else "TIME", m.group(0)) for m in
+            re.finditer(r"(?:CLUSTER|C[A-Z]{4,6}R)\s+(\S+)\s*[-~\u2010-\u2014]?\s*(FRE\S|T\S{2}E)",
+                        (txt or "").upper())]
 
 
 def t_cluster_column(o):
@@ -1154,11 +1162,14 @@ def t_cluster_column(o):
 
     rows_txt = {}
 
-    def title(n, r, label):
+    def title(n, r, label, band=None):
+        """the title read; of the readings (the whole screen's, the box's) the one with this band's word if any: the
+        whole screen's read 40m's 0 as 4 where the box's read it right (12-07)"""
         p, txt = _text(o, r, label, box=COLUMN_BOX)
         rows_txt[n] = oa.ocr(p, box=COLUMN_ROWS_BOX, psm=6, stretch=True) + "\n" + \
             oa.ocr(p, box=COLUMN_ROWS_BOX, psm=11)
-        return _col_title(txt), txt
+        ts = _col_titles(txt + "\n" + rows_txt[n])
+        return next((t for t in ts if band and t[0] == _loose(band)), ts[0] if ts else None), txt
     try:
         with cfg_each(o, {"cluster_order": 0, "cluster_all_bands": 0}):
             with o.step("the column on (web): 'Cluster <band> - Freq' and the band's spots") as s:
@@ -1172,12 +1183,14 @@ def t_cluster_column(o):
                 o.both({"freq": f + 200, "mode": 3})
                 disp("cluster_column", 1)
                 for n, r in o.r.items():
-                    m, txt = title(n, r, "cluster column")
+                    m, txt = title(n, r, "cluster column", band)
                     if not m or m[0] != _loose(band) or m[1] != "FREQ":
                         raise Refused(f"{n}: the column's title is not 'Cluster {band} - Freq' "
                                       f"({' '.join(txt.split())[:120]!r})")
                     mine = [x for x in spots(r) if band_of(x["f"]) == band]
-                    calls = [x["c"] for x in mine if oa.ocr_has(txt, x["c"])]
+                    # the calls in the rows' own read too: the box's read 'PD26ELF' as 'PO26ELF', 'W8FN' as 'WSFN'
+                    # where the rows' read them right (12-07)
+                    calls = [x["c"] for x in mine if oa.ocr_has(txt + "\n" + rows_txt[n], x["c"])]
                     khz = [x["f"] // 1000 for x in mine if oa.ocr_alike(rows_txt[n], str(x["f"] // 1000))]
                     if not calls or not khz:
                         raise Refused(f"{n}: the column shows none of the band's calls/kHz ({' '.join(txt.split())[:120]!r})")
@@ -1186,12 +1199,12 @@ def t_cluster_column(o):
             with o.step("Order / Time and All bands from the web: the title reads Time, then All") as s:
                 disp("cluster_order", 1)
                 for n, r in o.r.items():
-                    m, txt = title(n, r, "cluster column time")
+                    m, txt = title(n, r, "cluster column time", band)
                     if not m or m[1] != "TIME":
                         raise Refused(f"{n}: Order Time: the title {m[2] if m else txt.split()[:8]}")
                 disp("cluster_all_bands", 1)
                 for n, r in o.r.items():
-                    m, txt = title(n, r, "cluster column all")
+                    m, txt = title(n, r, "cluster column all", "ALL")
                     if not m or m[0] != "ALL":
                         raise Refused(f"{n}: All bands: the title {m[2] if m else txt.split()[:8]}")
                 disp("cluster_order", 0)

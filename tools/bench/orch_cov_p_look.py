@@ -2297,7 +2297,10 @@ def t_wf_line_zoom(o):
                     alone = _rgb_diff(a[n], a2[n], SCALE_BOX)
                     moved = _rgb_diff(a2[n], b[n], SCALE_BOX)
                     res[n][f"wf_zoom {wz}"] = {"alone": round(alone, 3), "zoom_1_to_2": round(moved, 3)}
-                    if wz == 1 and moved < max(0.03, 3 * alone):
+                    # the scale's labels change digits more than places: the X6200's 14.150-14.250 to 14.175-14.225
+                    # is 2.8-3.0% of the strip (12-07), the X6100's 1.8-3.4% by the band's labels; with wf_zoom off it
+                    # moves 0.0%, as by itself
+                    if wz == 1 and moved < max(0.01, 3 * alone):
                         raise Refused(f"{n}: wf_zoom on: zoom 1 -> 2 moved the scale {moved:.1%} (by itself "
                                       f"{alone:.1%})")
                     if wz == 0 and moved > max(0.02, 3 * alone + 0.01):

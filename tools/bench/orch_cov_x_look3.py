@@ -1373,11 +1373,17 @@ def _uses_alone(o, n, r, hz, tci_port, kbd=None):
         said = oa.ssh(r, f"python3 -c {shlex.quote(PAT_PY)} {int(hz)}", 20).strip()
         holder["pat"] = said
 
+    def rigctl():
+        # a new frequency, 200 Hz off the dial Pat's left: rigctld.c counts only a new one as use, as TCI does (12-07:
+        # sent the dial it was on, the rain came 17 s on)
+        holder["rig_k"] = holder.get("rig_k", 0) + 1
+        rig(oa._addr(r.host), [f"F {hz + (200 if holder['rig_k'] % 2 else 0)}"])
+
     uses = [("front key", lambda: _tap(r, KEY_GEN)),
             ("main knob", lambda: (ws._detents(r, 1), time.sleep(0.4), ws._detents(r, -1))),
             ("TCI frequency", tci),
             ("Pat's frequency", pat),
-            ("rigctl frequency", lambda: rig(oa._addr(r.host), [f"F {hz}"]))]
+            ("rigctl frequency", rigctl)]
     if kbd:
         uses.append(("keyboard", lambda: _bi()._type(r, kbd, ["lshift"])))
     return uses, holder
