@@ -138,6 +138,7 @@
 /* ... and before its first frame, from the key: over the X6200's WiFi WSJT-X's first frames came 0.5 s and more
  * after it, behind its 6 Mbit/s of TX audio (each frame twice its size) and our 3 Mbit/s of RX audio (2026-11-21) */
 #define TX_FIRST_AUDIO_MS 2000
+#define TX_GAP_MS     100           /* a wait between a client's TX audio frames counted (txs.n_gaps) */
 /* A client's start after its own unkey, while the radio still plays that over out (its unkey is answered at once: the
  * X6200 has 1.2-1.4 s to go): kept until the radio is free, this long at most, then keyed, instead of refused */
 #define KEY_WAIT_MS   3000
@@ -261,9 +262,12 @@ static int             bt_nnew;
 static atomic_bool     cap_wanted;      /* a client wants RX audio: set by the socket thread alone (cap_update) */
 
 /* RADE's speech in place of the RX audio (tci_server_speech_on): one writer, the capture thread reads. A talk burst
- * starts once SPEECH_PREBUF is in, so the bursts of the decoder (a modem frame is 120 ms) play without gaps */
+ * starts once SPEECH_PREBUF is in, so the bursts of the decoder (a modem frame is 120 ms) play without gaps. With
+ * 200 ms the ring held as little as 80 ms before a burst, and a decode that came later than that ran it dry: it waited
+ * for 200 ms more and put 0.2-0.4 s of silence into the speech (rade-rx, 2026-12-07). 400 ms leaves 280 ms */
 #define SPEECH_RING    65536            /* 2.7 s at 24 kHz, a power of two */
-#define SPEECH_PREBUF  (TCI_SPEECH_RATE / 5)
+#define SPEECH_PREBUF  (TCI_SPEECH_RATE * 2 / 5)
+#define SPEECH_DRY_LOG (TCI_SPEECH_RATE * 2)    /* a burst starting this soon after the last one ran dry: logged */
 static atomic_bool     speech_on;
 static float           speech_ring[SPEECH_RING];
 static atomic_uint     speech_head, speech_tail;
@@ -330,6 +334,9 @@ static struct {
     /* What the over had, for the log when it ends for silence or the limit: audio frames taken, frames dropped (the
      * key not yet taken, another client's), TX_CHRONO frames sent */
     uint32_t    n_taken, n_early, n_chrono;
+    /* The client's audio frames: the longest wait between two, and how many waits were over TX_GAP_MS. A wait longer
+     * than the play stream holds is silence on the air, and time put into the over (its log at the end) */
+    uint32_t    gap_max_ms, n_gaps;
     int         unkeyed_ci;     /* the client whose own unkey ended the last over, and when: its next start while that */
     uint64_t    unkeyed_ms;     /* over plays out waits for the radio (KEY_WAIT_MS) instead of being refused */
     bool        took;       /* the socket thread has seen this start's key take (tx_session_tick) */
@@ -1551,6 +1558,10 @@ static void tx_session_end(int ci, bool drain) {
         atomic_load(&key_refused) != key_gen)
         atomic_store(&key_cancelled, key_gen);
     if (txs.owner == ci) {
+        if (txs.n_taken)
+            LV_LOG_USER("tci: over of %s ended after %llu ms: %u audio frames taken, the longest wait between two %u ms"
+                        " (%u over %d ms)", clients[ci].ip, (unsigned long long)(now_ms() - txs.start_ms), txs.n_taken,
+                        txs.gap_max_ms, txs.n_gaps, TX_GAP_MS);
         put_cmd(C_UNKEY, drain, 0, true);
         txs.owner = -1;
     }
@@ -1950,6 +1961,7 @@ static void handle_cmd(int ci, char *line) {
                     txs.owner         = ci;
                     txs.start_ms      = now_ms();
                     txs.n_taken = txs.n_early = txs.n_chrono = 0;
+                    txs.gap_max_ms = txs.n_gaps = 0;
                     txs.took    = false;
                     txs.last_audio_ms = txs.start_ms;
                     txs.chrono_t0     = 0;
@@ -2144,7 +2156,16 @@ static void handle_tx_audio(int ci, const uint8_t *frame, size_t len) {
     tci_decode_first(frame + sizeof(h), frames, ch, h.format, pcm);
     if (h.sample_rate >= 8000 && h.sample_rate <= 48000)
         txs.rate = h.sample_rate;
-    txs.last_audio_ms = now_ms();
+    uint64_t now = now_ms();
+    if (txs.n_taken) {
+        uint64_t gap = now - txs.last_audio_ms;
+
+        if (gap > txs.gap_max_ms)
+            txs.gap_max_ms = (uint32_t)gap;
+        if (gap > TX_GAP_MS)
+            txs.n_gaps++;
+    }
+    txs.last_audio_ms = now;
     txs.n_taken++;
     size_t k = resample(pcm, frames, txs.rate, out, sizeof(out) / sizeof(out[0]));
     tx_hold_audio(&txs.hold, out, k);
@@ -2302,11 +2323,18 @@ static void tx_session_tick(uint64_t now) {
 /* RADE's speech over the capture's n samples (the capture thread's clock paces it): silence while there is none, and
  * at the start of a burst until SPEECH_PREBUF is in */
 static void speech_read(float *x, size_t n) {
-    static bool playing;
-    unsigned    tail = atomic_load(&speech_tail), used = atomic_load(&speech_head) - tail;
+    static bool               playing, dried;
+    static unsigned long long clock, dry_at;      /* samples read, and the read the ring ran dry at */
+    unsigned                  tail = atomic_load(&speech_tail), used = atomic_load(&speech_head) - tail;
 
-    if (!playing && used >= SPEECH_PREBUF)
+    if (!playing && used >= SPEECH_PREBUF) {
         playing = true;
+        /* the speech went on after a pause this short: the decoder fell behind (or lost the signal a moment), the over
+         * went on. That silence went into the speech */
+        if (dried && clock - dry_at < SPEECH_DRY_LOG)
+            LV_LOG_USER("tci: RADE speech ran dry: %llu ms of silence put in", (clock - dry_at) * 1000 / TCI_SPEECH_RATE);
+        dried = false;
+    }
     for (size_t k = 0; k < n; k++) {
         if (playing && used) {
             x[k] = speech_ring[tail++ % SPEECH_RING];
@@ -2315,8 +2343,12 @@ static void speech_read(float *x, size_t n) {
             x[k] = 0.0f;
         }
     }
-    if (!used)
+    clock += n;
+    if (!used && playing) {
         playing = false;
+        dried   = true;
+        dry_at  = clock;
+    }
     atomic_store(&speech_tail, tail);
 }
 

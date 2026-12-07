@@ -86,6 +86,43 @@ static void test_reference(void)
            ok, NREF);
 }
 
+/* The app's own sender (freedv_text_make, what freedv_tx.c sends since 2026-12-07): every reference frame as FreeDV's
+   encoder sends it, float for float as the test's sender, read back; a short buffer refused, a longer one 0 after 180 */
+static void test_app_sender(void)
+{
+    int ok = 0;
+
+    for (int r = 0; r < NREF; r++) {
+        float mine[EOO_N + 20], theirs[EOO_N];
+        char  sym[NSYM + 1], text[FREEDV_TEXT_MAX + 1];
+
+        for (int i = 0; i < EOO_N + 20; i++)
+            mine[i] = 7.0f;
+        bool made = freedv_text_make(ref[r].in, mine, EOO_N + 20);
+
+        fdv_encode(ref[r].in, theirs);
+        for (int k = 0; k < NSYM; k++)
+            sym[k] = (char)('0' + symbol_of(&mine[2 * k]));
+        sym[NSYM] = '\0';
+        bool same = made && !memcmp(mine, theirs, sizeof(theirs)), tail = true;
+
+        for (int i = EOO_N; i < EOO_N + 20; i++)
+            tail &= mine[i] == 0.0f;
+        CHECK(same && tail && !strcmp(sym, ref[r].sym), "\"%s\": the app sends %s, FreeDV %s (as the test's %d, 0 "
+              "after 180 %d)", ref[r].in, sym, ref[r].sym, same, tail);
+        freedv_text_result_t res = freedv_text_read(mine, EOO_N, text, NULL);
+
+        CHECK(res == FREEDV_TEXT_READ && !strcmp(text, ref[r].got), "\"%s\": the app's frame read %d \"%s\"",
+              ref[r].in, res, text);
+        ok += same && tail && res == FREEDV_TEXT_READ && !strcmp(text, ref[r].got);
+    }
+    float shortbuf[EOO_N - 1] = {0};
+
+    CHECK(!freedv_text_make("Q1TST", shortbuf, EOO_N - 1) && shortbuf[0] == 0.0f, "a short buffer taken");
+    CHECK(!freedv_text_make("Q1TST", NULL, EOO_N), "no buffer taken");
+    printf("app sender: %d of %d frames as FreeDV's encoder sends them, read back\n", ok, NREF);
+}
+
 /* Without noise: any amplitude, a phase error short of 45 degrees, just 112 floats, rade_c's junk after 120 */
 static void test_clean(void)
 {
@@ -340,6 +377,7 @@ static void test_crafted(void)
 int main(void)
 {
     test_reference();
+    test_app_sender();
     test_clean();
     test_noise();
     test_symbol_errors();

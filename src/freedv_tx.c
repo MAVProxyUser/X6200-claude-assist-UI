@@ -13,6 +13,7 @@
 #ifdef RADE_ENABLED
 
 #include "audio.h"
+#include "freedv_text.h"
 #include "olivia_resamp.h"
 
 #include "rade_api.h"
@@ -157,26 +158,16 @@ static void *encoder_thread(void *arg)
     return NULL;
 }
 
-/* The End-of-Over's 8 characters of 7 bits, +-1.0 (rade_v1_text_test.c) */
+/* The End-of-Over's callsign in FreeDV's form (freedv_text.h): FreeDV's program shows it, and its CRC keeps a callsign
+   read through bit errors off the other screen. Before 2026-12-07 this app sent its own form (8 characters of 7 bits,
+   rade_v1_text_test.c's): no check, and from the X6100 at 12 dB SNR the X6200 showed Q1TST as 'Q5TSX' */
 static void set_callsign(const char *call)
 {
     int    n = rade_n_eoo_bits(tx.rade);
     float *bits = calloc((size_t)(n > 0 ? n : 1), sizeof(float));
-    int    len = call ? (int)strlen(call) : 0;
 
-    if (!bits || n < FREEDV_CALL_MAX * 7) {
-        free(bits);
-        return;
-    }
-    for (int i = 0; i < FREEDV_CALL_MAX; i++) {
-        unsigned char c = i < len ? (unsigned char)toupper((unsigned char)call[i]) : ' ';
-
-        if (c < 32 || c > 126)
-            c = ' ';
-        for (int b = 0; b < 7; b++)
-            bits[i * 7 + b] = ((c >> (6 - b)) & 1) ? 1.0f : -1.0f;
-    }
-    rade_tx_set_eoo_bits(tx.rade, bits);
+    if (bits && freedv_text_make(call, bits, n))
+        rade_tx_set_eoo_bits(tx.rade, bits);
     free(bits);
 }
 

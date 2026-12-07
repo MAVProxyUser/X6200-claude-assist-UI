@@ -201,6 +201,21 @@ static void eoo_explain(const float *eoo, int n, char *buf, size_t size)
              ours[0], ours[1], ours[2], ours[3], ours[4], ours[5], ours[6], ours[7], head, tail, weak);
 }
 
+/* An End-of-Over whose callsign did not read, its soft bits kept in EOO_KEEP (one float a line, the last one only) for
+ * a look at what the air did to them (12-07: the X6100's overs at 12 dB read the first 56 near right, and no more) */
+#define EOO_KEEP "/tmp/rade_eoo_last.txt"
+
+static void eoo_keep(const float *eoo, int n)
+{
+    FILE *f = fopen(EOO_KEEP, "w");
+
+    if (!f)
+        return;
+    for (int i = 0; i < n; i++)
+        fprintf(f, "%.4f\n", eoo[i]);
+    fclose(f);
+}
+
 static void feat_push(const float *feat)
 {
     uint32_t h = atomic_load_explicit(&rx.feat_idx.head, memory_order_relaxed);
@@ -290,8 +305,10 @@ static void *decode_thread(void *arg)
         if (has_eoo) {
             char why[256] = "";
 
-            if (eoo && !call[0])
+            if (eoo && !call[0]) {
                 eoo_explain(eoo, n_eoo, why, sizeof(why));
+                eoo_keep(eoo, n_eoo);
+            }
             fprintf(stderr, "rade: end of over after %.1f s in sync, its callsign %s%s%s%s%s%s\n", sync_rounds * 0.12,
                     eoo && call[0] ? "'" : "", eoo && call[0] ? call : "not readable", eoo && call[0] ? "'" : "",
                     why[0] ? " (" : "", why, why[0] ? ")" : "");

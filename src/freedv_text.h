@@ -20,9 +20,12 @@
  *    - floats 112-179: (1,0) in every symbol, known filler.
  *  The decoder is FreeDV's kind: soft decisions, belief propagation (sum-product), 30 rounds.
  *
- *  Our own form (freedv_tx.c, as rade_c's rade_v1_text_test.c) is 8 characters of 7 bits, +-1, in
- *  floats 0-55, and zeros after them. So the two tell apart by their shape: FreeDV's fills floats
- *  56-111 as much as floats 0-55, ours leaves them empty.
+ *  This app sends FreeDV's form (freedv_text_make) since 2026-12-07: FreeDV's program shows the
+ *  callsign, and the CRC keeps a callsign read through bit errors off the screen (our own form read
+ *  Q1TST as 'Q5TSX' at 12 dB SNR). Our own form, which it sent before (as rade_c's
+ *  rade_v1_text_test.c), is 8 characters of 7 bits, +-1, in floats 0-55, and zeros after them; it is
+ *  still read. The two tell apart by their shape: FreeDV's fills floats 56-111 as much as floats
+ *  0-55, ours leaves them empty.
  */
 
 #pragma once
@@ -35,6 +38,7 @@ extern "C" {
 
 #define FREEDV_TEXT_MAX     8       /* characters */
 #define FREEDV_TEXT_FLOATS  112     /* the soft bits it needs; the four symbols after them help the noise estimate */
+#define FREEDV_TEXT_SEND    180     /* the floats FreeDV's sender fills: the code word, then the filler */
 
 typedef enum {
     FREEDV_TEXT_OTHER = 0,  /* not FreeDV's form: floats 56-111 are empty, as our form leaves them */
@@ -55,6 +59,11 @@ typedef struct {
    its NUL, "" unless FREEDV_TEXT_READ. diag may be NULL. Any thread; no state */
 freedv_text_result_t freedv_text_read(const float *eoo, int n, char text[FREEDV_TEXT_MAX + 1],
                                       freedv_text_diag_t *diag);
+
+/* text in FreeDV's form, as FreeDV's sender makes it, into the n floats of rade_tx_set_eoo_bits() (n at least
+   FREEDV_TEXT_SEND; any after it 0): its first 8 characters, those outside FreeDV's set left out, lower case as upper.
+   False (eoo untouched) when n is too small, or without RADE. Any thread; no state */
+bool freedv_text_make(const char *text, float *eoo, int n);
 
 #ifdef __cplusplus
 }

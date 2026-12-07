@@ -6831,18 +6831,21 @@ keeps about 1.4 s of audio waiting for each client, and when the link stalls
 for longer the client loses those frames for good. A client on the radio's
 Wi-Fi lost seconds of speech that way while big files went over the same link
 (the test's screenshots), and the speech it got came seconds late. Over a
-link that keeps up, the speech comes whole. The callsign that the last End-of-Over carried is
+link that keeps up, the speech comes whole. Each stretch of speech starts
+0.4 s after the decoder has it: the decoder works in bursts and is late now
+and then, and that much in hand plays its speech through without a gap. The
+callsign that the last End-of-Over carried is
 shown after "last over", and only when it reads as a callsign (3 to 8
 letters, digits and /, with a letter and a digit). The app reads it in
 either form:
-- **FreeDV's own**, as FreeDV's program sends it: error correction and a
-  check sum, read as FreeDV reads it. It comes through down to about 5 dB
-  SNR. FreeDV versions from before July 2026 send / as 0 (K6AQ/5 shows as
-  K6AQ05).
-- **this app's**, the form rade_c's own test sends (8 characters of 7 bits),
-  as this app sends yours. It has no error correction and no check: it needs
-  about 15 dB SNR, and below that a bit error can show a callsign a letter
-  off.
+- **FreeDV's own**, as FreeDV's program sends it and as this app sends
+  yours: error correction and a check sum, read as FreeDV reads it. It comes
+  through down to about 5 dB SNR. FreeDV versions from before July 2026 send
+  / as 0 (K6AQ/5 shows as K6AQ05).
+- **the older form** that rade_c's own test sends (8 characters of 7 bits),
+  which this app sent before December 2026. It has no error correction and
+  no check: it needs about 15 dB SNR, and below that a bit error can show a
+  callsign a letter off.
 
 **Sending: record, then send, not live.** Linux records only the hand mic, and
 only while the radio is receiving (the same limit as the
@@ -6862,8 +6865,11 @@ message:
   are low because the power reading follows the average of RADE's signal, and
   its peaks go several dB higher. Stop ends the send. The End-of-Over frame at
   the end of an over carries your callsign (Settings > callsign; the first 8
-  characters) in this app's form: this app shows it, FreeDV's own program
-  does not. Send again sends the same over once
+  characters) in FreeDV's own form, so FreeDV's program shows it too; it
+  comes through down to about 5 dB SNR. The X6100's overs read only 12-14 dB
+  at a receiver however strong they come in (its base's power loop puts a
+  sideband and phase wander on what it sends at RADE's low powers), and their
+  callsign shows after some overs and not others. Send again sends the same over once
   more; Discard drops it, and Rec starts a new one.
 - Send is refused without a callsign set, while another transmission runs, or
   when the radio does not transmit on this frequency.

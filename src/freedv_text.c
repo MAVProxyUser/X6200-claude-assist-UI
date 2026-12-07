@@ -4,13 +4,16 @@
  *  FreeDV RADE V1: reading the callsign FreeDV's own program sends in the End-of-Over. The form is
  *  in freedv_text.h.
  *
- *  A C port of the receiving half of FreeDV's RADE text, freedv/freedv-backend at commit
+ *  A C port of FreeDV's RADE text, freedv/freedv-backend at commit
  *  49006b029853061ca4e992f9632a51875aa3ecf1 (12 November 2026), https://github.com/freedv/freedv-backend:
  *    src/pipeline/rade_text.cpp    the frame: CRC-8, the 6-bit characters, the interleaver, the QPSK on the axes
  *    src/pipeline/ldpc_decode.cpp  soft-decision belief propagation (sum-product) over LDPC(112,56), 30 rounds,
  *                                  the channel's values from each symbol's phase and its amplitude
  *    src/pipeline/HRA_56_56.h      the code's parity-check matrix, which is codec2's HRA_56_56 (David Rowe);
  *                                  hra_56_56[] below is its message half, checked against codec2's H_rows
+ *    src/pipeline/rade_text.cpp's rade_text_generate_tx_string() and ldpc_encode(): the sender (freedv_text_make,
+ *                                  what this app sends since 2026-12-07; tools/freedv_text checks it frame for frame
+ *                                  against FreeDV's)
  *  freedv-gui sent the same form from src/pipeline/rade_text.c (on codec2's LDPC code) from December 2024 until
  *  that code moved to freedv-backend in June 2026. What differs from FreeDV's receiver here:
  *  - the noise is estimated from the 56 symbols themselves (the distance to the nearest point) and from the four
@@ -308,7 +311,69 @@ freedv_text_result_t freedv_text_read(const float *eoo, int n, char text[FREEDV_
     return FREEDV_TEXT_READ;
 }
 
+/* convert_callsign_to_ota_string_: 0 = left out */
+static uint8_t ota_code(char c)
+{
+    if (c >= 38 && c <= 46)
+        return (uint8_t)(c - 37);
+    if (c == '/')
+        return 46;
+    if (c >= '0' && c <= '9')
+        return (uint8_t)(c - '0' + 10);
+    if (c >= 'A' && c <= 'Z')
+        return (uint8_t)(c - 'A' + 20);
+    if (c >= 'a' && c <= 'z')
+        return (uint8_t)(c - 'a' + 20);
+    return 0;
+}
+
+bool freedv_text_make(const char *text, float *eoo, int n)
+{
+    static const float map[4][2] = {{1, 0}, {0, 1}, {0, -1}, {-1, 0}};
+    uint8_t code[FREEDV_TEXT_MAX] = {0}, cw[NBITS], crc, par = 0;
+    int     len = 0;
+
+    if (!eoo || n < FREEDV_TEXT_SEND)
+        return false;
+    /* the first 8 characters given, those outside the set left out, as FreeDV's sender */
+    for (int i = 0; text && text[i] && i < FREEDV_TEXT_MAX; i++) {
+        uint8_t c = ota_code(text[i]);
+
+        if (c)
+            code[len++] = c;
+    }
+    crc = crc8(code, FREEDV_TEXT_MAX);
+    for (int b = 0; b < 8; b++)
+        cw[b] = (crc >> b) & 1;
+    for (int b = 0; b < 6 * FREEDV_TEXT_MAX; b++)
+        cw[8 + b] = (code[b / 6] >> (b % 6)) & 1;
+    /* the parity half: an accumulator over each check's three message bits */
+    for (int i = 0; i < NCHECK; i++) {
+        uint8_t x = 0;
+
+        for (int k = 0; k < 3; k++)
+            x ^= cw[hra_56_56[i][k]];
+        par ^= x;
+        cw[NSYM + i] = par;
+    }
+    for (int k = 0; k < NSYM; k++) {
+        int s = (INTERLEAVE * k) % NSYM, v = cw[2 * k] << 1 | cw[2 * k + 1];
+
+        eoo[2 * s] = map[v][0];
+        eoo[2 * s + 1] = map[v][1];
+    }
+    for (int i = NBITS; i < n; i++)
+        eoo[i] = i < FREEDV_TEXT_SEND && i % 2 == 0 ? 1.0f : 0.0f;     /* the filler: (1,0) in every symbol */
+    return true;
+}
+
 #else   /* RADE_ENABLED */
+
+bool freedv_text_make(const char *text, float *eoo, int n)
+{
+    (void)text; (void)eoo; (void)n;
+    return false;
+}
 
 freedv_text_result_t freedv_text_read(const float *eoo, int n, char text[FREEDV_TEXT_MAX + 1],
                                       freedv_text_diag_t *diag)

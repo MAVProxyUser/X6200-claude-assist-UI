@@ -836,6 +836,10 @@ RADE_W = {"x6100": 1.0}     # rade-rx's power by sender (H.W otherwise): the X61
                             # +61 Hz sideband and 3-5 deg of phase wander on all it sends (-30 dBc, orch_skirt): its
                             # RADE over at 0.1 W read SNR 7-13 dB at the X6200 and never gave its call, where the
                             # X6200's at 0.1 W read 21-29 (12-05). RADE sends at its own 0.5-3 W anyway
+RADE_RX_AGAIN = {"x6100": 2}    # rade-rx: the same over sent again this many times more when its call did not read:
+                                # the X6100's at 1 W read 12-14 dB at the X6200 (its power loop's sideband and phase
+                                # wander, at -58 dBm), its End-of-Over call in about one over of two (12-07; rade-over's
+                                # RADE_CALL_AGAIN). The speech is judged on the last over
 RADE_RATE_TOL = 0.02        # the speech heard at most 2 % longer or shorter than the sent (_time_scale; in pitch the
                             # 11-17 cable capture was 0.6 % off, RADE's vocoder 1-7 % on 12-05 with the timing exact)
 RADE_SLIP_S = 0.15          # a jump of the heard speech against the sent this big between 1 s windows: time lost or
@@ -865,6 +869,9 @@ def _wav_write(path, x, fs):
         w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
 
 
+RADE_TX_SRCS = ("tools/freedv_tx_test.c", "src/freedv_tx.c", "src/freedv_text.c", "src/olivia_resamp.c")
+
+
 def _rade_tx_tool():
     """tools/freedv_tx_test.c with src/freedv_tx.c against RADE built for this computer (tools/rade/build.sh, cached
     in ~/.cache/openx6x00/rade), as tools/freedv_tx_test.sh builds it; rebuilt when a source is newer"""
@@ -873,7 +880,7 @@ def _rade_tx_tool():
     if not os.path.exists(os.path.join(pre, "lib/librade.a")):
         raise Refused(f"tools/rade/build.sh gave no RADE prefix ({pre!r})")
     exe = os.path.join(RADE_DIR, "freedv_tx_test")
-    srcs = [os.path.join(TOP, p) for p in ("tools/freedv_tx_test.c", "src/freedv_tx.c", "src/olivia_resamp.c")]
+    srcs = [os.path.join(TOP, p) for p in RADE_TX_SRCS]
     if not os.path.exists(exe) or any(os.path.getmtime(p) > os.path.getmtime(exe) for p in srcs):
         inc = []
         for d in ("src", ""):
@@ -900,7 +907,9 @@ def _rade_over(call):
         x, fs = _wav_read(tmp)
         _wav_write(speech, x / max(1e-9, float(np.max(np.abs(x)))) * 0.6, fs)
     raw = os.path.join(RADE_DIR, f"over_{call}.raw")
-    if not os.path.exists(raw):
+    # made again when the encoder changed (12-07: the End-of-Over's callsign in FreeDV's form, src/freedv_text.c)
+    if not os.path.exists(raw) or any(os.path.getmtime(os.path.join(TOP, p)) > os.path.getmtime(raw)
+                                      for p in RADE_TX_SRCS):
         exe = _rade_tx_tool()
         over, r24 = os.path.join(RADE_DIR, f"over_{call}.wav"), os.path.join(RADE_DIR, f"over_{call}_24k.raw")
         _run([exe, speech, over, call], timeout=300)
@@ -1035,6 +1044,18 @@ def _rms_db(x):
     return round(20 * math.log10(float(np.sqrt(np.mean(x ** 2))) + 1e-9), 1) if len(x) else None
 
 
+RADE_RX = {"agc": 0, "nr": 0, "filter": (100, 3000)}     # rade-rx: the listener as RADE's line says (wide, AGC, NR off)
+
+
+def _gui_log_lines(r, pattern):
+    """r's GUI log lines matching pattern (grep's basic regex), None when unread"""
+    try:
+        out = oa.ssh(r, f"grep -a '{pattern}' /tmp/x6100_log.txt; true", 15)
+    except (Refused, OSError):
+        return None
+    return [x.strip() for x in str(out).splitlines() if x.strip()]
+
+
 def t_rade_rx(o, s, l):
     """RADE V1 received: an over made here with the RADE app's own encoder (src/freedv_tx.c and the real RADE library,
     tools/freedv_tx_test.c as tools/freedv_tx_test.sh builds it) from this computer's speech, a test call in its
@@ -1045,7 +1066,9 @@ def t_rade_rx(o, s, l):
     before the over, the speech's envelope matching what was said, its spectrum not flat, its timing the sent's (the
     envelope's best stretch within 2 %: RADE's vocoder makes its own pitch). No call decoded: the over again with l's
     ATT on, as its operator would on a strong signal (the X6100 read 97 %, SNR 2.6 dB and no call where the X6200
-    read 23 % and 8.5 dB of a like signal, 2026-12-05); its ATT put back"""
+    read 23 % and 8.5 dB of a like signal, 2026-12-05); its ATT put back. The X6100's over sent again up to
+    RADE_RX_AGAIN times more when its call did not read, the speech judged on the last. The listener's TCI speech
+    running dry (its log) and the sender's longest wait between TCI frames are told with any jump in the speech"""
     S, L = o.r[s], o.r[l]
     res = {}
     rec = None
@@ -1075,6 +1098,10 @@ def t_rade_rx(o, s, l):
                     o.st.ev(f"{l}: RADE kept its own dial ({e})", "radio")
                 f, md = int(L.state.get("freq", 0)), int(L.state.get("mode", -1))
                 bench.ensure(S, {"freq": f, "mode": md})
+                # the receiver as the app's own line tells its operator: "Filter wide, AGC and NR off". The test left
+                # what the test before it had: the X6100 on fast AGC read SNR 4.7 dB, no call, of a signal 79 dB up
+                # (12-07)
+                bench.ensure(L, RADE_RX)
             finally:
                 o.changing -= 1
             o.pair_alike(ref=l)                         # s set as RADE left l's receiver
@@ -1085,7 +1112,8 @@ def t_rade_rx(o, s, l):
             if re.search(r"not built", before, re.I):
                 raise Refused(f"{l}: RADE is not built into its image")
             digits = [H.TEST_CALLS[s][1]] + [d for d in "1234567890" if d != H.TEST_CALLS[s][1]]
-            call = next((f"Q{d}TST" for d in digits if not oa.ocr_has(before, "last over", f"Q{d}TST")),
+            call = next((f"Q{d}TST" for d in digits if not (oa.ocr_has(before, "last over", f"Q{d}TST") or
+                                                             oa.ocr_alike(before, f"last over Q{d}TST"))),
                         H.TEST_CALLS[s])
             res["call"] = call
             st.confirm(f"the over's call {call}")
@@ -1094,6 +1122,7 @@ def t_rade_rx(o, s, l):
                        check=True, timeout=60)
         got = {}
         att0 = L.state.get("att")
+        dry0 = _gui_log_lines(L, "tci: RADE speech ran dry")
 
         def body(watch):
             with o.step(f"{s} plays the RADE over through its TCI ({secs:.1f} s, its call {call})") as st:
@@ -1110,19 +1139,32 @@ def t_rade_rx(o, s, l):
                 st.confirm(f"keyed {t1 - t0:.1f} s")
         w = RADE_W.get(s, H.W)
         res["w"] = w
-        with contextlib.ExitStack() as hot:
-            if w >= 0.5 and not int(att0 or 0):     # 10 dB more than the 0.1 W that read 87 %: ATT on from the start
-                hot.enter_context(bench.apart({"att": (0, 1)}, f"rade-rx: {l}'s ATT on for {s}'s {w:g} W"))
-                hot.callback(lambda: bench.ensure(L, {"att": 0}))
-                bench.ensure(L, {"att": 1})
-            H.over(o, s, l, f, md, "rade-rx", body, w=w, pages=False)
+
+        def one_over(label):
+            with contextlib.ExitStack() as hot:
+                if w >= 0.5 and not int(att0 or 0):     # 10 dB more than the 0.1 W that read 87 %: ATT on from the start
+                    hot.enter_context(bench.apart({"att": (0, 1)}, f"rade-rx: {l}'s ATT on for {s}'s {w:g} W"))
+                    hot.callback(lambda: bench.ensure(L, {"att": 0}))
+                    bench.ensure(L, {"att": 1})
+                H.over(o, s, l, f, md, label, body, w=w, pages=False)
+        def call_seen(text):        # as the judge reads it: the OCR made Q1TST 'Q47ST' (12-07)
+            return oa.ocr_has(text, "last over", call) or oa.ocr_alike(text, f"last over {call}")
+        one_over("rade-rx")
         time.sleep(2.5)
         after = oa.ocr(oa.shot(o, L, "rade after the over"))
+        # the X6100's End-of-Over call reads in about one over of two (RADE_RX_AGAIN): the same over again
+        for i in range(RADE_RX_AGAIN.get(s, 0)):
+            if call_seen(after):
+                break
+            res.setdefault("again_after", []).append(" ".join(after.split())[:80])
+            one_over(f"rade-rx again {i + 1}")
+            time.sleep(2.5)
+            after = oa.ocr(oa.shot(o, L, f"rade after the over again {i + 1}"))
         lv = re.search(r"level\s*(\d+)\s*%", oa.ocr(got.get("mid")), re.I)
         res["level_pct"] = int(lv.group(1)) if lv else None
         # no call after the over: again with l's ATT on, as its operator would on a strong signal. The level's digits
         # read badly ('B 4' for 84, 12-05), so any miss tries it; the sender's own faults (time put in mid-over) stay
-        if not oa.ocr_has(after, "last over", call) and not int(att0 or 0) and w < 0.5:
+        if not call_seen(after) and not int(att0 or 0) and w < 0.5:
             res["first_after"] = " ".join(after.split())[:120]
             with bench.apart({"att": (int(att0 or 0), 1)}, f"rade-rx: {l}'s ATT on for the over again, no call "
                                                            f"decoded (its RADE input {res['level_pct']} %)"):
@@ -1150,11 +1192,12 @@ def t_rade_rx(o, s, l):
         scale, scale_r = _time_scale(ref, ref_fs, x, TCI_FS)
         last = re.search(r"last\s*over:?\s*([A-Z0-9/]{3,10})", after)
         slips = _slips(ref, ref_fs, seg, TCI_FS)
-        try:                                            # the sender's own count of the over's TCI audio
-            sent_log = (oa.ssh(S, "grep 'tci: start .* ended' /tmp/x6100_log.txt | tail -1; true", 10).strip()
-                        .split("tci: ")[-1][:200])
-        except Refused:
-            sent_log = None
+        # the sender's own count of the over's TCI audio (its longest wait between frames), the listener's TCI speech
+        # running dry (silence put in while its decoder was late)
+        sent = _gui_log_lines(S, "tci: over of .* ended")
+        sent_log = sent[-1].split("tci: ")[-1][:200] if sent else None
+        dry = _gui_log_lines(L, "tci: RADE speech ran dry")
+        dry = [x.split("tci: ")[-1] for x in dry[len(dry0):]] if dry is not None and dry0 is not None else None
         mid_txt = oa.ocr(got.get("mid"))
         snr = re.search(r"(-?\d+[.,]\d)\s*d[B8]", mid_txt)
         res.update(env_r=r_env, lag_s=lag, flat=_flatness(seg, TCI_FS), speech_dbfs=_rms_db(seg),
@@ -1162,12 +1205,12 @@ def t_rade_rx(o, s, l):
                    speech_s=round(len(seg) / TCI_FS, 2), sent_s=round(len(ref) / ref_fs + RADE_SKIP_S, 2),
                    f0_sent=f0_sent, f0_heard=f0_heard, pitch_ratio=rate, time_scale=scale, time_scale_r=scale_r,
                    last_read=last.group(1) if last else None,
-                   slips=slips, sender_tci=sent_log,
+                   slips=slips, sender_tci=sent_log, listener_dry=dry,
                    before_dbfs=_rms_db(pre), mid_sync=bool(re.search(r"\bSYNC\b", mid_txt)),
                    mid_searching=bool(re.search(r"searching", mid_txt, re.I)),
                    snr=snr.group(1) if snr else None,
                    rows=[w for w in ("input", "speech", "gaps", "decode", "synth") if oa.ocr_has(mid_txt, w)],
-                   last_over=oa.ocr_has(after, "last over", call) or oa.ocr_alike(after, f"last over {call}"))
+                   last_over=call_seen(after))
         bad = []
         if not res["mid_sync"] or res["mid_searching"]:
             bad.append(f"mid-over {l}'s RADE did not read SYNC (picture: {' '.join(mid_txt.split())[:100]!r})")
@@ -1181,7 +1224,8 @@ def t_rade_rx(o, s, l):
                        f"{f0_heard} Hz against {f0_sent}): a sample rate off on its way out")
         if slips:
             bad.append(f"the speech heard jumps against the sent mid-over: {', '.join(f'{d:+.2f} s at {t} s' for t, d in slips)}"
-                       f" into the speech (time {'put in' if slips[0][1] > 0 else 'lost'}; {l} counted no losses; "
+                       f" into the speech (time {'put in' if slips[0][1] > 0 else 'lost'}; {l}'s TCI speech: "
+                       f"{'; '.join(dry) if dry else 'never ran dry' if dry is not None else 'its log unread'}; "
                        f"{s}'s TCI: {sent_log})")
         elif r_env is None or r_env < RADE_ENV_R:
             bad.append(f"{l}'s TCI audio against the speech sent: {r_env} (at least {RADE_ENV_R} wanted)")

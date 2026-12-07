@@ -2922,15 +2922,43 @@ def _rade_text(o, r, label):
     return oa.ocr(oa.shot(o, r, label), box=oa.WINDOW_BOX, psm=6, scale=2)
 
 
+# The over's power as the listener hears it: its S-meter (dBm) over the over against over the path proof's 0.1 W tone,
+# both at the listener's same ATT, PRE, RF gain and AGC. The X6100's TX meter reads under at these levels (0.0 W at a
+# 0.1 W setting, bench.path_proof), and over RADE's 0.5 W it read 0.3 W on 12-05 and 0.1 W on 12-07, when the X6200
+# heard the over 2.8 dB weaker than on 12-05 (SNR 15.9 -> 13.1) and the path's tone 2.6 dB weaker (52.5 -> 49.9 dB):
+# the same over against the tone, read by a meter in 0.1 W steps. (Spectrum sums are no measure here: the X6100's
+# spectrum showed the same 0.1 W tone 20 dB under the X6200's and a wide signal 16 dB over it, 12-07)
+RADE_CALL_AGAIN = {"x6100": 2}  # rade-over: the same over sent again this many times more when its call did not read.
+                                # The X6100 factory base's power loop (a +61 Hz sideband, phase wander) leaves its RADE
+                                # 10-14 dB SNR at the X6200 at -58 dBm, 60 dB over the noise: its End-of-Over found, its
+                                # carriers' phases off by 40 deg (the frame's soft bits, 12-07), the call read in about
+                                # one over of two (rade-over failed, apps3-rade-send passed, minutes apart). An operator
+                                # sees the call on the next over; the X6200's overs read 22-24 dB and get no second
+RADE_OVER_TONE_DB = 2.0         # the over at least this over the 0.1 W tone: louder than PWR's 0.1 W
+RADE_RX_KEYS = ("att", "pre", "rfg", "agc")
+
+
+def _call_seen(text, call):
+    """'last over: <call>' in text, a lookalike digit allowed (the OCR read Q1TST as 'Q47ST', 12-07)"""
+    return oa.ocr_has(text, "last over") and (oa.ocr_has(text, call) or oa.ocr_alike(text, f"last over {call}"))
+
+
+def _smeter_dbm(r, t0, t1):
+    """The median of r's S-meter readings between t0 and t1 (dBm), None without them"""
+    v = sorted(oc.meters(r, t0, t1))
+    return v[len(v) // 2] if v else None
+
+
 def t_rade_over(o, s, l):
     """RADE on both (TCI clients held, 14.236 USB), after a 0.1 W path proof: s's Rec records from the hand mic (the
     state's play 2: the mic into Linux, the receiver off; what the room gives, no speech needed), a PTT under it drops
     it ('RADE: the radio keyed, recording dropped'); Rec 6 s, Stop: 'encoding' then 'over ready N s'; with no callsign
-    Send is refused; Power 0.5 W, Send: s on the air at about 0.5 W (PWR untouched), l's RADE in SYNC and 'last over:
-    <s's call>' (l's input too loud with no call: its ATT on and the over sent again, as its operator would; still none:
-    its AGC off too, as RADE's screen says, and again); Send
-    again, Stop (Rec) 1 s in: 'RADE: not sent'; Discard: Send says 'Rec first'. Not here: the built-in mic, where no
-    TX"""
+    Send is refused; Power 0.5 W, Send: s on the air at about 0.5 W (PWR untouched: its meter, or l hearing the over
+    2+ dB over the 0.1 W path tone), l's RADE in SYNC and 'last over: <s's call>' (l's input too loud with no call:
+    its ATT on and the over sent again, as its operator would; still none: its AGC off too, as RADE's screen says, and
+    again; the X6100's over sent again up to RADE_CALL_AGAIN times more, its call read from any); Send again, Stop (Rec)
+    1 s in: 'RADE: not sent'; Discard: Send says 'Rec first'. Not here: the built-in
+    mic, where no TX"""
     S, L = o.r[s], o.r[l]
     res = {}
     tci = {}
@@ -2945,6 +2973,8 @@ def t_rade_over(o, s, l):
                 proof = bench.path_proof(o.c, total, S, L, F_RADE, label=f"rade-over {s} path proof")
             finally:
                 o.changing -= 1
+            res["tone"] = {"dbm": _smeter_dbm(L, proof["t_on"] + 0.8, proof["t_off"] - 0.2),
+                           "rx": {k: L.state.get(k) for k in RADE_RX_KEYS}}
             st.confirm(f"{proof.get('rise_db')} dB")
         tci = oa._tci_hold(o)
         oc.ensure_alike(o, F_RADE, USB, agc=2)
@@ -3005,9 +3035,11 @@ def t_rade_over(o, s, l):
                     t2 = time.time()
                     oa.press_label(S, r"^Send", RADE, rest=0.2)
                     S.wait("the over on the air", lambda: S.tx or watch.why, 5)
+                    t_on = time.time()
                     time.sleep(3.0)
                     sync = _rade_text(o, L, "rade listener sync")
                     S.wait("its end", lambda: not S.tx or watch.why, 40)
+                    over_dbm = _smeter_dbm(L, t_on + 1.0, time.time() - 0.3)
                     time.sleep(3.0)
                     after = _rade_text(o, L, "rade listener last over")
                     fr = [x[1] for x in oc.t_frames(S, t2)]
@@ -3020,7 +3052,13 @@ def t_rade_over(o, s, l):
                                    "level_pct": int(lv.group(1)) if lv else None,     # the listener's input, mid-over
                                    "snr_db": float(snr.group(1)) if snr else None,
                                    "too_loud": bool(re.search(r"too\s*loud", one, re.I)),
-                                   "last_over": oa.ocr_has(after, "last over") and oa.ocr_has(after, call)}
+                                   "last_over": _call_seen(after, call)}
+                    tone = res.get("tone") or {}
+                    same = tone.get("rx") == {k: L.state.get(k) for k in RADE_RX_KEYS}
+                    res["send"]["over_vs_tone_db"] = round(over_dbm - tone["dbm"], 1) \
+                        if same and None not in (over_dbm, tone.get("dbm")) else None
+                    res["send"]["smeter_dbm"] = {"tone": tone.get("dbm"), "over": over_dbm,
+                                                 "alike": same}
                     loud = res["send"]["too_loud"] or (res["send"]["level_pct"] or 0) >= 90 or \
                         (res["send"]["snr_db"] is not None and res["send"]["snr_db"] < 5)
                     # l's input clipped (the X6100's: 97 %, SNR 2.9 dB, no call, 2026-12-05): its ATT on, as its
@@ -3032,11 +3070,14 @@ def t_rade_over(o, s, l):
                     tries = [("att", {"att": 1}, "ATT on, its RADE input too loud")] if loud else []
                     if agc0:
                         tries.append(("agc_off", {"att": 1, "agc": 0}, "ATT on and AGC off, as RADE's screen says"))
+                    tries += [(f"again{i + 1}", {}, "the same over again, its call not read")
+                              for i in range(RADE_CALL_AGAIN.get(s, 0))]
                     for key, setting, why in tries:
                         if not res["send"]["sync"] or res["send"]["last_over"]:
                             break
                         was = {"att": att0, "agc": agc0}
-                        with bench.apart({k: (was[k], v) for k, v in setting.items()}, f"rade-over: {l}'s {why}"):
+                        with (bench.apart({k: (was[k], v) for k, v in setting.items()}, f"rade-over: {l}'s {why}")
+                              if setting else contextlib.nullcontext()):
                             try:
                                 bench.ensure(L, setting)
                                 time.sleep(2.0)
@@ -3055,14 +3096,19 @@ def t_rade_over(o, s, l):
                                 res[f"send_{key}"] = {"level_pct": int(lv.group(1)) if lv else None,
                                                       "snr_db": float(snr.group(1)) if snr else None}
                                 res["send"].update(sync=oa.ocr_has(sync, "SYNC"),
-                                                   last_over=oa.ocr_has(after, "last over") and oa.ocr_has(after, call))
+                                                   last_over=_call_seen(after, call))
                             finally:
-                                bench.ensure(L, was)
+                                if setting:
+                                    bench.ensure(L, was)
                     res["send"]["w_max"] = max(fr or [0])
                     if res["send"]["w_max"] > 1.0:
                         raise Refused(f"{s} read {res['send']['w_max']} W sending RADE: over the chain's 1 W")
-                    if not lit or not 0.2 <= res["send"]["w_median"] <= 0.9:
-                        raise Refused(f"{s}'s TX meter over the RADE over {lit[:10]}: not near 0.5 W")
+                    up = res["send"]["over_vs_tone_db"]
+                    heard_ok = up is not None and up >= RADE_OVER_TONE_DB
+                    if (not lit or not 0.2 <= res["send"]["w_median"] <= 0.9) and not heard_ok:
+                        raise Refused(f"{s}'s TX meter over the RADE over {lit[:10]}: not near 0.5 W, and {l} heard "
+                                      f"it {up} dB over the path's 0.1 W tone (at least {RADE_OVER_TONE_DB}; S-meter "
+                                      f"{res['send']['smeter_dbm']})")
                     if abs(S.pwr() - H.W) > 0.05:
                         raise Refused(f"{s}'s PWR read {S.pwr()} W after RADE's send ({H.W} before)")
                     if not res["send"]["sync"] or not res["send"]["last_over"]:
@@ -3097,7 +3143,8 @@ def t_rade_over(o, s, l):
                     res["discarded"] = said
                     st.confirm(said)
         return True, f"RADE {s}->{l}: dropped under a PTT, over ready {res['ready']} s, refused with no call, sent " \
-                     f"at {res['send']['w_median']} W (PWR {res['send']['pwr']}), {l} in SYNC with 'last over: " \
+                     f"at {res['send']['w_median']} W (PWR {res['send']['pwr']}; {l} heard it " \
+                     f"{res['send']['over_vs_tone_db']} dB over the 0.1 W tone), {l} in SYNC with 'last over: " \
                      f"{call}'; Stop: {res['stopped']!r}; Discard: {res['discarded']!r}", res
     except Refused as e:
         return False, str(e), res
