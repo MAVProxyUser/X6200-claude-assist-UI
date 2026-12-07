@@ -132,9 +132,15 @@ def tx_log(entry):
 
 def ssh(host, cmd, timeout=60, input=None):
     """cmd on the radio; input: its standard input. -4: the radios' .local names have no IPv6 answer, each lookup of
-    one cost about 5 s (2026-11-23)"""
-    r = subprocess.run(["ssh", "-4", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{host}", cmd],
-                       capture_output=True, text=True, timeout=timeout, input=input)
+    one cost about 5 s (2026-11-23). A name the Mac's mDNS did not answer this once is asked again, twice, 3 s apart
+    (12-07: three tests in one night ended on 'Could not resolve hostname', the next command fine); the command has
+    not run then, so it runs once all the same"""
+    for k in range(3):
+        r = subprocess.run(["ssh", "-4", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", f"root@{host}", cmd],
+                           capture_output=True, text=True, timeout=timeout, input=input)
+        if r.returncode != 255 or "Could not resolve hostname" not in r.stderr or k == 2:
+            break
+        time.sleep(3.0)
     if r.returncode:
         raise Refused(f"{host}: {cmd.split()[0]}: {(r.stderr or r.stdout).strip()[-200:]}")
     return r.stdout

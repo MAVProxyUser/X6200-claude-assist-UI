@@ -797,7 +797,10 @@ def _col_ages(lines):
 def _list_view(p):
     """The Cluster app's rows read off a picture: (rows with their Hz, the VFO row's index or None)"""
     rows = [x for x in _tsv_rows(p, oa.WINDOW_BOX, by_line=True) if x["y"] > oa.WINDOW_BOX[1] + 36]
-    vfo = next((i for i, x in enumerate(rows) if oa.ocr_has(x["text"], "VFO")), None)
+    # VFO as a word of its own read loosely: its V read Y, its O 0 (12-07: '> 7,600.90 YFO' on the X6200; the same
+    # row as before on all 32 saved band list pictures)
+    vfo = next((i for i, x in enumerate(rows) if oa.ocr_has(x["text"], "VFO") or
+                re.search(r"(?<![A-Z0-9])[VY]F[O0](?![A-Z0-9])", x["text"])), None)
     for x in rows:
         x["hz"] = _row_hz(x["text"])
     return rows, vfo

@@ -3045,7 +3045,10 @@ def t_display_colours(o):
     Waterfall colours (wf_palette) set to each of Theme,
     Classic, Gauss, Grey, Fire, Ice and Rainbow (GET /api/display returns each), the waterfall's picture changing
     from one to the next more than it moves by itself; the Trace colour set to red and the Fill colour to green (the
-    spectrum filled for it): the spectrum's picture gains that colour; GET returns them; all put back as found"""
+    spectrum filled for it): the spectrum's picture gains that colour; GET returns them; all put back as found (PRE
+    too). The floor lifted into the window first, by PRE on and Auto level offset 10 dB: auto levels keep the
+    window's bottom at S_MIN or above, and the X6100's floor behind 80 dB of pad lay under it (10 px of red on
+    12-07, 1002 red and 8295 green with PRE on, tried by hand; its waterfall every palette's darkest colour)"""
     import orch_cable as oc
     res = {}
     names = ("Theme", "Classic", "Gauss", "Grey", "Fire", "Ice", "Rainbow")
@@ -3056,9 +3059,20 @@ def t_display_colours(o):
             time.sleep(1.5)
             d0 = _get(r, "/api/display")
             keep = {k: d0.get(k) for k in ("wf_palette", "spectrum_line_color", "spectrum_fill_color",
-                                           "spectrum_filled", "wf_3d", "spectrum_show")}
+                                           "spectrum_filled", "wf_3d", "spectrum_show", "auto_level_offset")}
+            pre0 = int(r.state.get("pre") or 0)
             o.changing += 1
             try:
+                # the floor lifted first, for the palettes too: behind the 80 dB pad the X6100's waterfall lay all at
+                # the bottom of its window, every palette's darkest colour (3 means for 6 palettes, 12-07)
+                if not pre0:
+                    r.send("set pre 1")
+                    r.wait("PRE on", lambda: int(r.state.get("pre") or 0) == 1, 4)
+                if float(keep["auto_level_offset"] or 0) < 10:
+                    _call(r, "/api/display", {"name": "auto_level_offset", "val": 10})
+                    if _disp_read(r, "auto_level_offset", 10) != 10:
+                        raise Refused(f"{n}: Auto level offset did not go to 10 dB")
+                    time.sleep(3.0)
                 with o.step(f"{n}: each of the seven waterfall colours: read back, the waterfall's picture changes") \
                         as s:
                     pics, seen = [], {}
@@ -3125,6 +3139,9 @@ def t_display_colours(o):
                 for k, v in keep.items():
                     if v is not None:
                         _call(r, "/api/display", {"name": k, "val": int(v)}, want=None)
+                if int(r.state.get("pre") or 0) != pre0:
+                    r.send(f"set pre {pre0}")
+                    r.wait("PRE as found", lambda: int(r.state.get("pre") or 0) == pre0, 4)
                 o.changing -= 1
         return True, f"the waterfall's seven colours and the spectrum's trace and fill on both: {res}", res
     except CATCH as e:

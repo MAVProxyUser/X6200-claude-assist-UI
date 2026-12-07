@@ -79,8 +79,10 @@ def http_json(r, path, method="GET", body=None):
         return st, text
 
 
+# The copy kept on the data partition, not /tmp: a radio restarted inside a test (the owner's reboot, a hung GUI's
+# restart) lost it there and the file the test made stayed (2026-12-07)
 KEEP = r"""
-f={f}; b=/tmp/bench_cov_$(echo {f} | tr / _)
+f={f}; mkdir -p /mnt/bench_backups; b=/mnt/bench_backups/cov_$(echo {f} | tr / _)
 if [ "$1" = save ]; then if [ -e $f ]; then cp -p $f $b; echo saved; else rm -f $b; echo none; fi
 else if [ -e $b ]; then cmp -s $f $b && echo same || {{ cp -p $b $f; echo restored; }}; rm -f $b
      else rm -f $f; echo removed; fi; fi
@@ -89,17 +91,25 @@ else if [ -e $b ]; then cmp -s $f $b && echo same || {{ cp -p $b $f; echo restor
 
 @contextlib.contextmanager
 def file_kept(r, *paths):
-    """r's files kept aside (or noted absent), put back byte for byte after (a file the test made: removed)"""
+    """r's files kept aside (or noted absent), put back byte for byte after (a file the test made: removed). The put
+    back tried again for half a minute: one lost .local lookup left an iradio run's env file on the X6100, its next GUI
+    start (days later) MP3 only (2026-12-07); still not back, said on the run's log"""
     for p in paths:
         ssh(r, "set -- save\n" + KEEP.format(f=p))
     try:
         yield
     finally:
         for p in paths:
-            try:
-                ssh(r, "set -- back\n" + KEEP.format(f=p))
-            except (Refused, OSError, subprocess.SubprocessError):
-                pass
+            for k in range(4):
+                try:
+                    ssh(r, "set -- back\n" + KEEP.format(f=p))
+                    break
+                except (Refused, OSError, subprocess.SubprocessError) as e:
+                    if k == 3:
+                        print(f"{r.name}: {p} NOT put back after the test ({e}): left as the test made it",
+                              file=sys.stderr, flush=True)
+                    else:
+                        time.sleep(8)
 
 
 def cfg(r, name, timeout=4.0):

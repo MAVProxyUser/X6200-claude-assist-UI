@@ -4832,12 +4832,22 @@ def t_b_iradio_formats(o):
                             continue
                         if ff and not res["ffmpeg"][n]:
                             continue
+                        t_play = time.time()
                         full, procs, log, st0 = _b_ir_play(o, r, i)
                         lines = full.splitlines() + ["", ""]
                         dec = "ffmpeg" if any("ffmpeg" in x for x in procs) else "mpg123" if any(
                             "mpg123" in x for x in procs) else None
                         if lines[0] != "playing" or not lines[1].startswith(fmt) or dec != ("ffmpeg" if ff else "mpg123"):
-                            raise Refused(f"{n}: {nm}: the state {lines[:2]}, the decoder {dec} ({procs})")
+                            # what the radio said: why its window ended the play (12-07: the X6200's HLS helper gone
+                            # 1.5 s after 'playing HLS', its state file left saying so, nothing kept to say why)
+                            # and its window's own word: why the GUI ended the play (the speaker took no audio,
+                            # could not be played, the station stopped sending)
+                            try:
+                                win = " ".join(_b_text(o, r, f"iradio {nm} ended", box=oa.WINDOW_BOX)[1].split())[-160:]
+                            except (Refused, OSError) as e:
+                                win = f"(not read: {e})"
+                            raise Refused(f"{n}: {nm}: the state {lines[:2]}, the decoder {dec} ({procs}); it said "
+                                          f"{oa.msgs_since(r, t_play)[-4:]}; its window: {win!r}")
                         gets = [x["path"] for x in log if x.get("ev") == "get"]
                         if path.startswith("/list") and (gets[:2] != [path, "/bench.mp3?first"] or
                                                          "/bench.mp3?second" in gets):
