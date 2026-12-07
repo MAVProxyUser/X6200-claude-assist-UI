@@ -2361,6 +2361,76 @@ def t_sstv_tx_files(o):
                 pass
 
 
+# ---- The apps' dial memory never in CW or CW-R (app_window.c app_mode_fit) ----
+
+APP_FREQS = "/mnt/app_freqs"
+
+
+def _app_mem(r, name):
+    """r's memory line of app name as (freq, mode), None with none"""
+    for line in ssh(r, f"cat {APP_FREQS} 2>/dev/null; true").splitlines():
+        w = line.split()
+        if len(w) == 3 and w[0] == name:
+            return int(w[1]), int(w[2])
+    return None
+
+
+def t_app_mem_no_cw(o):
+    """No app opens in CW or CW-R, where its audio is not heard (12-07: the Bands test left CW-R, SSTV kept it and
+    sstv-reply heard no picture). On both: SSTV's memory put in CW-R at 3.845 MHz opens in LSB (the Sentry's rule
+    under 10 MHz), WeFax's in CW at 7.7935 MHz in USB; WeFax closed in CW-R saves USB. /mnt/app_freqs put back"""
+    import suite_more
+    res = {}
+    try:
+        with contextlib.ExitStack() as keep:
+            for r in o.r.values():
+                keep.enter_context(file_kept(r, APP_FREQS))
+            for r in o.r.values():
+                ssh(r, f"touch {APP_FREQS}; sed -i '/^SSTV /d;/^WeFax /d' {APP_FREQS}; "
+                       f"printf 'SSTV 3845000 5\\nWeFax 7793500 4\\n' >> {APP_FREQS}")
+
+            def opens(app, f, want):
+                def one(n, r):
+                    if not suite_more.open_app(r, app):
+                        raise Refused(f"{n}'s {app} app did not open")
+                    bench.settled(r, still=1.0, timeout=5.0)
+                    got = (int(r.state.get("freq", 0)), int(r.state.get("mode", -1)))
+                    if got != (f, want):
+                        raise Refused(f"{n}: {app} opened on {got[0]} Hz in mode {got[1]}, not {f} in {want}")
+                    return got
+                o.changing += 1
+                try:
+                    return each(o, one, wait=40)
+                finally:
+                    o.changing -= 1
+            with o.step("SSTV's memory in CW-R at 3.845 MHz: it opens in LSB on both") as st:
+                res["sstv"] = opens("sstv", 3845000, MODE["LSB"])
+                st.confirm(str(res["sstv"]))
+            close_both(o)
+            with o.step("WeFax's memory in CW at 7.7935 MHz: it opens in USB on both") as st:
+                res["wefax"] = opens("wefax", 7793500, MODE["USB"])
+                st.confirm(str(res["wefax"]))
+            with o.step("WeFax put in CW-R and closed: its memory says USB on both") as st:
+                o.changing += 1
+                try:
+                    o.both({"mode": MODE["CW-R"]})
+                    for r in o.r.values():
+                        bench.close_apps(r)
+                finally:
+                    o.changing -= 1
+                res["saved"] = {n: _app_mem(r, "WeFax") for n, r in o.r.items()}
+                bad = {n: m for n, m in res["saved"].items() if m is None or m[1] != MODE["USB"]}
+                if bad:
+                    raise Refused(f"WeFax's memory after a close in CW-R: {bad}")
+                st.confirm(str(res["saved"]))
+        return True, (f"SSTV's CW-R memory opened in LSB, WeFax's CW one in USB, WeFax closed in CW-R kept USB, on "
+                      f"both ({res})"), res
+    except Refused as e:
+        return False, str(e), res
+    finally:
+        home_both(o)
+
+
 # ---- JS8 and GhostNet ----
 
 JS8_NAMES = ("JS8",)
@@ -5889,6 +5959,7 @@ COVERS = {
     "wefax-power": (["wefax-power"], []),
     "sstv-browser": (["sstv-pics-browser-delete"], []),
     "sstv-tx-files": (["sstv-tx-files"], []),
+    "app-mem-no-cw": (["digi-app-reopen-last-freq"], []),
     "js8-freq": (["js8-freq", "ghostnet-mode"], []),
     "ghostnet-popup": (["ghostnet-net-list", "ghostnet-rtty-window"], []),
     "ghostnet-reminder": ([], ["ghostnet-reminder"]),
@@ -5971,6 +6042,8 @@ ROWS = [
     ("wefax-power", t_wefax_power, 40, "WeFax's Power steps 0.1/0.2/0.5/1 W, the button and the state alike"),
     ("sstv-browser", t_sstv_browser, 70, "SSTV's RX Pics Browser and Delete picture; the Gallery lists and deletes"),
     ("sstv-tx-files", t_sstv_tx_files, 30, "SSTV's TX folders; a Gallery upload lands in tx_pics"),
+    ("app-mem-no-cw", t_app_mem_no_cw, 120, "No app opens in CW or CW-R: SSTV's CW-R memory at 3.845 in LSB, "
+     "WeFax's CW one in USB, WeFax closed in CW-R saves USB"),
     ("js8-freq", t_js8_freq, 150, "JS8's Freq: GhostNet mode (7.107, its groups, BAND_UP 14.107), Custom 14080, "
      "JS8Call's again; one radio at a time in a TX session"),
     ("ghostnet-popup", t_ghostnet_popup, 150, "GhostNet's popup: a net's reminder set and cleared, its RTTY entry "

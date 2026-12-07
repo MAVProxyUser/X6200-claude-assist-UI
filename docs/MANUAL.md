@@ -5669,7 +5669,9 @@ TX power while a digital app is open:
 - The Power button in the apps sets the power: 0.1, 0.2, 0.5, 1, 2, 3, 5,
   7 W. WSPR's Power button is its own and leaves the radio's power alone (see
   [WSPR](#wspr)).
-- Digital apps reopen on their last frequency and mode.
+- Digital apps reopen on their last frequency and mode. They never reopen in
+  CW or CW-R, where their audio is not heard or sent: an app closed in one
+  reopens in USB (SSTV in LSB under 10 MHz, as the Sentry opens it).
 
 ### ALC in CW
 
@@ -5767,7 +5769,8 @@ APP (page 1) > Modes opens a menu: RTTY, PSK31, PSK63, FT8, FT4, FT2, WSPR, Oliv
 Pressing Modes again closes the menu.
 
 - Callsign and QTH: Settings > General > STATION.
-- The apps reopen on their last frequency and mode.
+- The apps reopen on their last frequency and mode (never in CW or CW-R: USB,
+  SSTV in LSB under 10 MHz).
 - Power is capped at 7 W while an app is open (see
   [Digital-mode TX level](#digital-mode-tx-level)).
 - The squelch opens while a decoder app is open (FT8, JS8, WSPR, SSTV, WeFax,

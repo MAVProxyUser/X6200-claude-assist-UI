@@ -37,6 +37,16 @@ static dialog_t *under;              /* the window one was opened over, still ru
                                       * keyboard): on top again as that one closes */
 static char      under_app[8];       /* its app memory's name (app_name) meanwhile */
 
+/* No app works in CW or CW-R: its audio needs a sideband (CW's narrow filter is deaf to it). A memory in one, from a
+ * mode changed while the app was open (12-07: the bench's Bands test left CW-R and SSTV kept it: no picture heard),
+ * is USB, the data modes' sideband on every band; SSTV's LSB under 10 MHz, as the Sentry opens it */
+static int32_t app_mode_fit(const char *name, int32_t freq, int32_t mode) {
+    if (mode == radio_mode_cw || mode == radio_mode_cwr) {
+        return !strcmp(name, "SSTV") && freq < 10000000 ? radio_mode_lsb : radio_mode_usb;
+    }
+    return mode;
+}
+
 bool app_mem_load(const char *name, int32_t *freq, int32_t *mode) {
     FILE *f = fopen(APP_FREQS, "r");
     char  app[16];
@@ -49,7 +59,7 @@ bool app_mem_load(const char *name, int32_t *freq, int32_t *mode) {
         if (!strcmp(app, name)) {
             fclose(f);
             *freq = hz;
-            *mode = md;
+            *mode = app_mode_fit(name, hz, md);
             return true;
         }
     }
@@ -82,7 +92,7 @@ void app_mem_set(const char *name, int32_t freq, int32_t mode) {
     for (int i = 0; i < n; i++) {
         fprintf(f, "%s\n", keep[i]);
     }
-    fprintf(f, "%s %d %d\n", name, (int)freq, (int)mode);
+    fprintf(f, "%s %d %d\n", name, (int)freq, (int)app_mode_fit(name, freq, mode));
     fclose(f);
     rename(APP_FREQS ".tmp", APP_FREQS);
 }
