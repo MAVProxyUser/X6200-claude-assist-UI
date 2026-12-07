@@ -63,6 +63,10 @@ RF_ALARM_S = 1.0            # (the cable at 0.1 W: about -70 dBm; quiet -121; th
 RF_ALARM_LOW_GAIN_DBM = -80 # the same for a receiver with its RF gain under 100, whose meter rises as the gain drops:
                             # the X6100 at rest (ATT on) -104 at RF gain 55 (peaks -95), -95 at 40, -90 at 10 (peaks
                             # -86.5), the X6200 -108 at 40 (12-05); the X6200's 0.1 W read -52.5 at the X6100 at 40
+RF_PICKUP_DBM = -85         # under this on one receiver only, the other quiet (under RF_ALARM_DBM - 10) on the same
+                            # dial: the band heard off the air, not a radio keyed (12-07, 11 AM: the X6100 read -92 on
+                            # 14.070, PSK31 and FT8 on its spectrum, the X6200 -121; a keyed partner comes through the
+                            # cable at about -60 to -80). Said once a minute with pictures, never an alarm
 W = bench.FIRST_PROBE_W     # every over at 0.1 W
 FS = 24000                  # TCI's audio
 STEP_HZ = [600, 1000, 1500, 2100, 2400]     # the stepped sequence, each STEP_S, in this order. Its gaps all differ
@@ -957,6 +961,24 @@ class Orch:
         self.on = True
         threading.Thread(target=self._guard, daemon=True).start()
 
+    def _pickup(self, loud, now):
+        """loud ({radio: dBm}) the band heard off the air (RF_PICKUP_DBM): one receiver, under RF_PICKUP_DBM, the other
+        quiet on the same dial. Said once a minute with pictures; True: no alarm"""
+        dials = {int(r.state.get("freq") or 0) for r in self.r.values()}
+        if len(loud) != 1 or len(dials) != 1:
+            return False
+        (n, dbm), = loud.items()
+        others = [x.meter for m, x in self.r.items() if m != n]
+        if dbm >= RF_PICKUP_DBM or not all(v is not None and v < RF_ALARM_DBM - 10 for v in others):
+            return False
+        if now - getattr(self, "_pickup_said", 0.0) >= 60:
+            self._pickup_said = now
+            what = (f"{n} hears {dbm} dBm with neither radio on the air and the other quiet ({others} dBm) on the "
+                    f"same dial: the band off the air, not an alarm")
+            self.st.ev(what, "radio")
+            self.snap(f"pickup: {n} {dbm} dBm")             # snap takes its pictures in a thread of its own
+        return True
+
     def snap(self, label):
         """Both screens photographed now (in a thread: the guard does not wait), kept for the console and the run"""
         def go():
@@ -1115,7 +1137,9 @@ class Orch:
             keyed = any(r.tx for r in self.r.values()) or any(v != "RX" for v in self.roles.values())
             loud = {n: r.meter for n, r in self.r.items() if r.meter is not None and
                     r.meter > (RF_ALARM_DBM if int(r.state.get("rfg", 100) or 100) >= 100 else RF_ALARM_LOW_GAIN_DBM)}
-            if loud and not keyed and not self.changing:
+            if loud and not keyed and not self.changing and self._pickup(loud, now):
+                self._rf_since = None
+            elif loud and not keyed and not self.changing:
                 if self._rf_since is None:
                     self._rf_since = now
                 elif now - self._rf_since >= RF_ALARM_S:

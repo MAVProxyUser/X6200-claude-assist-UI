@@ -5317,15 +5317,20 @@ def t_sstv_reply(o, s, l):
 
 # ---- SSTV over the cable: Auto RX Restart ----
 
+SSTV_HALT_S = 3.0       # sstv-restart: the first send halted this long after it keyed
+
+
 def _sstv_restart_round(o, S, L, watch, label):
-    """S's last complete picture again (REPEAT LAST TX: one press, on the air in about 2 s), halted 2 s in, and again
+    """S's last complete picture again (REPEAT LAST TX: one press, on the air in about 2 s), halted 3 s in, and again
     at once: the second header comes inside the first's Robot 8 (8 s). CALL CQ's steps (picture, colours, text) took
     13 s between the two starts, and the first picture was over before the second came (11-26). (When each keyed,
     the pictures L saved, each with the time it was written)"""
     import orch_cable as oc
     n0 = oc._sstv_pics(L)
     t1 = _sstv_menu_row(S, 4, watch)
-    time.sleep(max(0.0, 2.0 - (time.time() - t1)))
+    # 3 s in: at 2 the first send's header came through whole in one round and not the next (12-07: Restart OFF's
+    # listener heard only the second header and saved its picture); the second still comes inside the first's 8 s
+    time.sleep(max(0.0, SSTV_HALT_S - (time.time() - t1)))
     press_label(S, r"^Halt", ("SSTV",), rest=0.2)
     S.wait("off the air", lambda: not S.tx, 3)
     t2 = _sstv_menu_row(S, 4, watch)
@@ -5338,7 +5343,7 @@ def _sstv_restart_round(o, S, L, watch, label):
 
 
 def t_sstv_restart(o, s, l):
-    """SSTV over the cable at 0.1 W, l on Auto RX: s's CQ (Robot 8) sent whole, then again (REPEAT LAST TX) halted 2 s
+    """SSTV over the cable at 0.1 W, l on Auto RX: s's CQ (Robot 8) sent whole, then again (REPEAT LAST TX) halted 3 s
     in and sent again at once. With
     Auto RX Restart ON (page 2) l restarts its recording at the second header: the picture it saves is the second
     send's (written about a picture's length after the second start); OFF: the first's (written a picture's length

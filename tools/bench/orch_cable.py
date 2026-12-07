@@ -574,6 +574,10 @@ CW_DEC_SPEED = {"key_speed": 20}    # and the sender's speed: at its own 28 WPM 
 CW_WEAK_MAX_DB = 30       # a weak over heard at most this far over the quiet: Dec SNR 30 (with its 5 dB margin) must
                           # be able to refuse it
 CW_WEAK_STEP = 15         # the RF gain stepped down by this until the weak over is that weak (t_cw_dec_snr)
+CW_WEAK_ATT = 1           # and the listener's ATT on for the weak overs (12-07: RF gain alone left them 32-43 dB up)
+CW_WEAK5_TRIES = 2        # the weak Dec SNR 5 over, sent again when the first printed nothing (12-07: from the X6100
+                          # the X6200's decoder ran it together, "no character for '.-..-..-..-.' (too long)", right
+                          # after the Dec SNR 30 over; a fresh replay of the same audio read 'TEIT TEST')
 
 
 def replay_text(wav, lo=300, hi=1100, floor=8):
@@ -623,6 +627,17 @@ def _decoder_snr(wav, peak=None):
     return tuple(float(x) for x in m.groups()) if m else None
 
 
+def _decoder_runons(r, n0=None):
+    """r's CW decoder's 'no character for ...' lines in the GUI's log (marks it heard and could not split): their count
+    with n0 None, else the lines after the first n0 (at most 3); None when unread"""
+    try:
+        out = ssh(r.host, "grep 'cw decoder: no character' /tmp/x6100_log.txt; true", 15)
+    except (Refused, OSError):
+        return None
+    lines = [x.strip() for x in str(out).splitlines() if x.strip()]
+    return len(lines) if n0 is None else lines[n0:][-3:]
+
+
 def t_cw_dec_snr(o, s, l):
     """Dec SNR (CW 2:2): with it at 5 dB the listener copies a signal its RF gain has brought down; at 30 dB the same
     signal prints nothing of it, where the bench can make one that weak; at 5 dB again it copies. The weak overs' RF
@@ -645,27 +660,43 @@ def t_cw_dec_snr(o, s, l):
         if "TEST" not in text:
             raise Refused(f"at Dec SNR 5 dB and full RF gain {l} printed {text!r}")
         rfg0 = int(L.state.get("rfg", 100))
+        att0 = int(L.state.get("att", 0) or 0)
         i30, i5 = {}, {}
         tried = []
         try:
-            with bench.apart({"rfg": bench.STEPPED}, f"cw-dec-snr: {l}'s RF gain brings the signal down for the "
-                                                      f"threshold to show"):
+            # and its ATT on: the chain came ~17 dB hotter from 12-05 (the HOST ports' dongles out, the receivers' floor
+            # down), the X6200 heard 42.7 dB up at RF gain 15 and the X6100 32 at 10 (12-07). The X6200's RF gain
+            # took 6 dB off from 100 to 15, the ATT takes the signal down against the receiver's own noise
+            with bench.apart({"rfg": bench.STEPPED, "att": (0, CW_WEAK_ATT)},
+                             f"cw-dec-snr: {l}'s ATT and RF gain bring the signal down for the threshold to show"):
                 # the RF gain that leaves it at most CW_WEAK_MAX_DB up, stepped down from the table's: the same 55
                 # left the X6100 28.9 dB up once and 33-36 dB the next run (2026-11-26)
                 while True:
                     i30 = {}
                     text30, _ = cw_over(o, s, l, "TEST TEST", f"dec-snr 30 dB weak rfg {weak_rfg}",
-                                        listener_cfg={"cw_decoder_snr_3": 30}, listener_set={"rfg": weak_rfg},
+                                        listener_cfg={"cw_decoder_snr_3": 30},
+                                        listener_set={"rfg": weak_rfg, "att": CW_WEAK_ATT},
                                         info=i30, sender_cfg=CW_DEC_SPEED)
                     tried.append((weak_rfg, i30.get("heard")))
                     if i30.get("heard") is None or i30["heard"] <= CW_WEAK_MAX_DB or weak_rfg - CW_WEAK_STEP < 5:
                         break
                     weak_rfg -= CW_WEAK_STEP
-                text5, _ = cw_over(o, s, l, "TEST TEST", f"dec-snr 5 dB weak rfg {weak_rfg}",
-                                   listener_cfg={"cw_decoder_snr_3": 5}, listener_set={"rfg": weak_rfg}, info=i5,
-                                   sender_cfg=CW_DEC_SPEED)
+                runs = []
+                for k in range(CW_WEAK5_TRIES):
+                    i5 = {}
+                    n5 = _decoder_runons(L)
+                    text5, _ = cw_over(o, s, l, "TEST TEST", f"dec-snr 5 dB weak rfg {weak_rfg}",
+                                       listener_cfg={"cw_decoder_snr_3": 5},
+                                       listener_set={"rfg": weak_rfg, "att": CW_WEAK_ATT}, info=i5,
+                                       sender_cfg=CW_DEC_SPEED)
+                    if "TEST" in text5:
+                        break
+                    # what the decoder made of it: a run-on is the keying's, not the threshold's
+                    runs.append(_decoder_runons(L, n5) if n5 is not None else None)
+                res["snr5_tries"] = k + 1
+                res["snr5_runons"] = runs
         finally:
-            bench.ensure(L, {"rfg": rfg0})
+            bench.ensure(L, {"rfg": rfg0, "att": att0})
         res["rfg_tried"] = tried
         res.update(snr30_weak=text30, snr5_weak=text5, heard30_db=i30.get("heard"), heard5_db=i5.get("heard"),
                    wav30=i30.get("wav"), wav5=i5.get("wav"))
@@ -681,8 +712,9 @@ def t_cw_dec_snr(o, s, l):
             return False, f"RF gain down to {weak_rfg} did not bring the signal down enough to test the threshold: " \
                           f"heard {weak} dB up (at most {CW_WEAK_MAX_DB} wanted; tried {tried})", res
         if "TEST" not in text5:
-            return False, f"Dec SNR 5 missed ({text5!r}) a signal heard {i5.get('heard')} dB up (the decoder's " \
-                          f"{d5})", res
+            return False, f"Dec SNR 5 missed ({text5!r}) a signal heard {i5.get('heard')} dB up in " \
+                          f"{res.get('snr5_tries')} overs (the decoder's {d5}; its run-ons " \
+                          f"{res.get('snr5_runons')})", res
         under = d30 is not None and d30[2] < 30.0     # the decoder had the over under Dec SNR 30, most of it
         if under and "TEST" in text30:
             return False, f"Dec SNR 30 still copied {text30!r} from an over the decoder had at {d30} dB", res
@@ -965,6 +997,7 @@ def _tone_db(x, fs, hz):
 
 
 OWN_DECODE_TEXT = "VVV TEST"
+OWN_DECODE_TRIES = 2     # cw-own-decode: overs at most, a second only after the base cut an element in the first
 OWN_DECODE_WPM = 20      # the X6100's factory base keys 25-28 WPM with marks run together ('VVEA', 2026-11-27)
 
 # What a CW over keyed, read from the sender's own clean sidetone by its marks' and gaps' lengths (no decoder): the
@@ -1011,8 +1044,10 @@ def keyed_text(x, fs=24000, lo=300, hi=1100):
     gaps = [d for s, d in runs if not s]
     if not marks:
         return "", None, marks, gaps
-    short = min(marks + gaps)
-    unit = float(np.median([d for d in marks + gaps if d < 2.2 * max(short, 20)]))
+    # the shortest cluster from the 10th percentile: a lone cut mark (the X6100's base made a dot 20 ms, 12-07) is no
+    # unit
+    short = float(np.percentile(marks + gaps, 10))
+    unit = float(np.median([d for d in marks + gaps if d < 2.2 * max(short, 20)] or [short]))
     out, sym = [], ""
     for s, d in runs:
         if s:
@@ -1035,6 +1070,24 @@ def _encoder_overs(r):
         return 0
 
 
+def _own_sidetone(x, x0, on, off):
+    """The over's sidetone in the radio's own TCI audio (x from x0, 24 kHz): {seg, peak_dbfs, sidetone (what the base
+    keyed, read off it; '' with no clean reading), unit_ms, cut_ms (its shortest mark when under half a unit: an
+    element the base cut)}; {} without audio"""
+    if x0 is None or not len(x) or not on:
+        return {}
+    seg = x[max(int((on - 1.0 - x0) * 24000), 0):max(int((off + 2.5 - x0) * 24000), 0)]
+    if not len(seg):
+        return {}
+    out = {"seg": seg, "peak_dbfs": round(20 * math.log10(float(np.max(np.abs(seg))) + 1e-9), 1)}
+    keyed, unit, marks, _ = keyed_text(seg)
+    out["unit_ms"] = unit
+    clean = bool(unit and unit >= 25)          # a reading at all: noise gives units of a few ms
+    out["cut_ms"] = min(marks) if clean and marks and min(marks) < unit / 2 else None
+    out["sidetone"] = keyed if clean and "*" not in keyed else ""
+    return out
+
+
 def t_cw_own_decode(o, s, l):
     """The sender's own keying decoded (cw-decoder-own-keying): KEY Train on (sidetone only: the X6200's base keys at
     0 W, the X6100's sounds it), KEY Speed 25, more than 2 s since a key-down (the next sets the decoder to KEY
@@ -1042,15 +1095,17 @@ def t_cw_own_decode(o, s, l):
     CW Trainer test's TRAIN_VOL): the bases put their sidetone, the decoder's only copy of the radio's own keying, in
     the processor's audio not at all at VOL 0 (both read nothing at the bench's VOL 0, 2026-11-27; the trainer test
     found it on the X6200 11-26). Its own TCI audio of the over kept (own_decode_<s>.raw, 24 kHz int16 mono:
-    tools/cw_replay) with its peak"""
+    tools/cw_replay) with its peak. Sent again (OWN_DECODE_TRIES) only when the decoder missed and the over's sidetone
+    shows its base cut an element under half a unit: the judge is of a cleanly keyed over"""
     import numpy as np
     from tones import TciRx
     S = o.r[s]
     res = {}
-    text, on, off = "", None, None
+    tries = []
     try:
         import orch_cov_apps as oa
-        with cfg_kept(S, {"key_train": 1, "key_speed": OWN_DECODE_WPM, "cw_decoder": 1, "vol": oa.TRAIN_VOL}):
+        with cfg_kept(S, {"key_train": 1, "key_speed": OWN_DECODE_WPM, "cw_decoder": 1, "vol": oa.TRAIN_VOL,
+                          "key_vol": oa.TRAIN_KEY_VOL}):   # the sidetone: the bench keeps it 0 between tests (12-06)
             ensure_alike(o, F_CW, 4, agc=2)
             res["vol"] = {n: r.state.get("vol") for n, r in o.r.items()}
             rx = TciRx(S.host)
@@ -1067,52 +1122,63 @@ def t_cw_own_decode(o, s, l):
                     finally:
                         o.changing -= 1
                     try:
-                        time.sleep(2.5)
-                        n0 = len(S.cw)
-                        edges0 = _encoder_overs(S)
-                        on, off = tci_cw(o, S, OWN_DECODE_TEXT, watch)
-                        time.sleep(2.5)             # the decoder's last character out
-                        text = " ".join(S.cw[n0:].split()).upper()
-                        # keyed: its TX (the X6200), or its keyer's own line for the over (the X6100's base keys at 0 W
-                        # under KEY Train and reports no TX)
-                        res["keyed"] = any(k for t, k in S.tx_hist if on <= t <= off + 1) or \
-                            _encoder_overs(S) > edges0
+                        # a second over when the first's sidetone shows the base cut an element (the X6100's late
+                        # first edges: a 20 ms dot after a 99 ms gap in the first V, 12-07); the judge is of a clean
+                        # over
+                        for k in range(OWN_DECODE_TRIES):
+                            time.sleep(2.5)
+                            n0 = len(S.cw)
+                            edges0 = _encoder_overs(S)
+                            on, off = tci_cw(o, S, OWN_DECODE_TEXT, watch)
+                            time.sleep(2.5)             # the decoder's last character out
+                            text = " ".join(S.cw[n0:].split()).upper()
+                            # keyed: its TX (the X6200), or its keyer's own line for the over (the X6100's base keys
+                            # at 0 W under KEY Train and reports no TX)
+                            keyed = any(kk for t, kk in S.tx_hist if on <= t <= off + 1) or \
+                                _encoder_overs(S) > edges0
+                            x, x0 = rx.audio()
+                            tr = {"decoded": text, "keyed": keyed}
+                            tr.update(_own_sidetone(x, x0, on, off))
+                            tries.append(tr)
+                            if not keyed or text.startswith(tr.get("sidetone") or OWN_DECODE_TEXT) or \
+                                    not tr.get("cut_ms"):
+                                break
                     finally:
                         try:
                             S.wait("off the air", lambda: not S.tx, 5)
                         except Refused:
                             S.stop()
                         bench.arm(S, False)
-                x, x0 = rx.audio()
             finally:
                 rx.close()
-        res["decoded"] = text
-        if not res.get("keyed"):
+        res["tries"] = [{k2: v for k2, v in tr.items() if k2 != "seg"} for tr in tries]
+        if not tries or not tries[-1]["keyed"]:
             return False, f"{s} never keyed its TCI CW (KEY Train, armed): nothing for its decoder to read", res
-        if x0 is not None and len(x) and on:
-            seg = x[max(int((on - 1.0 - x0) * 24000), 0):max(int((off + 2.5 - x0) * 24000), 0)]
-            if len(seg):
-                path = os.path.join(run_dir(o), f"own_decode_{s}.raw")
-                (np.clip(seg, -1, 1) * 32767).astype("<i2").tofile(path)
-                res["audio"] = path
-                res["peak_dbfs"] = round(20 * math.log10(float(np.max(np.abs(seg))) + 1e-9), 1)
+        last = tries[-1]
+        text = last["decoded"]
+        res["decoded"] = text
+        if last.get("seg") is not None:
+            path = os.path.join(run_dir(o), f"own_decode_{s}.raw")
+            (np.clip(last["seg"], -1, 1) * 32767).astype("<i2").tofile(path)
+            res["audio"] = path
+        res["peak_dbfs"] = last.get("peak_dbfs")
         # what went out, read from the over's sidetone itself: the decoder is judged against that; the base's own
         # slips said (a reading with no clean unit, or a place that is no character, falls back on what was sent)
-        keyed = ""
-        if res.get("audio") and len(seg):
-            keyed, unit, _, _ = keyed_text(seg)
-            res["keyed"], res["unit_ms"] = keyed, unit
-            if not unit or unit < 25 or "*" in keyed:
-                keyed = ""
+        keyed = last.get("sidetone") or ""
         want = keyed or OWN_DECODE_TEXT
         slip = f"; its base keyed {keyed!r} for {OWN_DECODE_TEXT!r} (the base's timing, read off its sidetone)" \
             if keyed and keyed != OWN_DECODE_TEXT else ""
+        if len(tries) > 1:
+            slip += f"; the over before read {tries[0]['decoded']!r}: its base cut a mark to {tries[0]['cut_ms']} ms " \
+                    f"(unit {tries[0].get('unit_ms')} ms), sent again"
         # from the first word: what was keyed starts the decoder's text; a character after the over (the base's
         # receive audio coming back: 'VVV TEST B', 11-28) is said, not failed, as the test took it before
         got = " ".join(text.split())
         if not got.startswith(want):
+            cut = f"; its base cut a mark to {last['cut_ms']} ms in it too" if last.get("cut_ms") else ""
             return False, f"{s}'s own decoder read {text!r}, its keying was {want!r} (KEY Train, {OWN_DECODE_WPM} " \
-                          f"WPM, VOL {res['vol'].get(s)}; its own audio peaked at {res.get('peak_dbfs')} dBFS){slip}", res
+                          f"WPM, VOL {res['vol'].get(s)}; its own audio peaked at {res.get('peak_dbfs')} dBFS){slip}" \
+                          f"{cut}", res
         after = got[len(want):].strip()
         return True, f"{s}'s own decoder read {text!r}, as keyed, from the first word (KEY Train, {OWN_DECODE_WPM} " \
                      f"WPM, VOL {res['vol'].get(s)}; its own audio peaked at {res.get('peak_dbfs')} dBFS){slip}" + \
@@ -1504,7 +1570,9 @@ def t_cw_msg_his(o, s, l):
                     S.cw = ""
                     m.tx()
                     L.wait("its keying", lambda: L.tx or watch.why, 6)
-                    L.wait("the end", lambda: not L.tx or watch.why, 25)
+                    # off the air 2.5 s on end: a word gap in break-in reads off the air (12-07: the X6200's TX
+                    # dropped after 'TU', the first key-up taken for the end closed MSG and the message with it)
+                    wait_quiet(L, limit=25, watch=watch)
                 finally:
                     m.close()
         back = cw_settled(S)
@@ -4597,7 +4665,8 @@ def t_pskreporter(o, s, l):
             raise Refused(f"{l}: {PSKR_HOST} not pointed at itself ({check!r}): nothing sent")
         subprocess.run(["ssh", "-4", "-o", "BatchMode=yes", f"root@{L.host}", "cat > /tmp/pskr_catch.py"],
                        input=PSKR_CATCH, text=True, check=True)
-        ssh(L.host, "rm -f /tmp/pskr_catch.bin; (python3 /tmp/pskr_catch.py 420 >/dev/null 2>&1 &)")
+        ssh(L.host, "rm -f /tmp/pskr_catch.bin; (python3 /tmp/pskr_catch.py 420 >/dev/null 2>&1 & "
+                    "echo $! > /tmp/pskr_catch.pid)")
         with cfg_kept(L, {"pskreporter": 1}):
             with ft8_pair(o, "pskreporter", senders=[s]) as watch:
                 role(o, s)
@@ -4627,11 +4696,14 @@ def t_pskreporter(o, s, l):
     except Refused as e:
         return False, str(e), res
     finally:
-        # no pkill on the radios: the catcher found by ps (11-29)
-        ssh(L.host, "for p in $(ps w | grep '[p]skr_catch.py' | awk '{print $1}'); do kill $p; done; "
-                    "[ -f /tmp/hosts.bench ] && cp /tmp/hosts.bench /etc/hosts; "
-                    + "; ".join(f"ip route del blackhole {ip}/32 2>/dev/null" for ip in real)
-                    + "; rm -f /tmp/hosts.bench /tmp/pskr_catch.py /tmp/pskr_catch.bin")
+        # the hosts and routes back first, then the catcher by the pid it was started with (no pkill on the radios).
+        # Found by ps until 12-07, the grep matched this very command (its rm names the catcher's file): the shell
+        # killed itself before /etc/hosts and the route went back, and the X6200 kept both
+        ssh(L.host, "{ [ -f /tmp/hosts.bench ] && cp /tmp/hosts.bench /etc/hosts; "
+                    + "".join(f"ip route del blackhole {ip}/32 2>/dev/null; " for ip in real)
+                    + "p=$(cat /tmp/pskr_catch.pid 2>/dev/null); [ -n \"$p\" ] && "
+                    "grep -q pskr_catch /proc/$p/cmdline 2>/dev/null && kill $p; "      # that pid still the catcher
+                    "rm -f /tmp/hosts.bench /tmp/pskr_catch.py /tmp/pskr_catch.bin /tmp/pskr_catch.pid; true; }")
         if ssh(L.host, "cat /etc/hosts") != hosts0:
             o.st.ev(f"{l}: /etc/hosts not as found after the PSK Reporter test", "bad")
 
@@ -4653,38 +4725,82 @@ def _bin_db(L, hz, t0, t1, tol=25):
     return round(sum(vals) / len(vals), 1) if vals else None
 
 
+IQ_LISTEN_UP = 3000     # iq-offsets: the listener's dial this far over the sender's, its own centre spur off that bin
+IQ_MOVE = 2000          # iq-offsets: the offsets moved by this (of +-10000): 40 moved the X6100's carrier 2.0 dB on
+                        # 11-25 and 1.5 on 12-07 (26 dB up at -491,-609), under the spectrum's own spread; 200 moved it
+                        # 0.9 (12-07, keyed with silence), where the offsets uncalibrated (0, 0: 780 off) left -30 dBc
+                        # against -61..-77 calibrated (11-20). 2000 cannot hide: the carrier rises tens of dB if they act
+
+
 def t_iq_offsets(o, s, l):
-    """The X6100's IQ offsets (TX Cal, per band): set on 20 m and read back; a carrier at 0.1 W into the X6200: the
-    carrier at the dial measured with the offsets as found and with them moved (its level changes); on a band never
-    calibrated (17 m here, if so) they read 0. Put back after"""
+    """The X6100's IQ offsets (TX Cal, per band): set on 20 m and read back; an over with no audio (TCI keyed with
+    silence, 0.1 W set) into the X6200: the carrier left at the sender's dial measured with the offsets as found and
+    with them moved IQ_MOVE (its level changes). The listener's dial IQ_LISTEN_UP over the sender's while it is
+    measured: on the same dial the bin was the listener's own centre, 25 dB up with either offsets (12-07; 11-25's pass
+    was 23.2 against 21.2). The bin's floor with nothing sent read too: a carrier under it cannot show the offsets
+    either way (said, not failed). Put back after"""
     S, L = o.r[s], o.r[l]
     res = {}
     try:
         ensure_alike(o, F_USB, 2)
         io0, qo0 = int(S.state.get("txio", 0)), int(S.state.get("txqo", 0))
         levels = {}
-        for io, qo in ((io0, qo0), (io0 + 40, qo0 - 40)):
+        floor = {}
+
+        def listen_up(what):
+            return bench.apart({"freq": bench.STEPPED}, f"iq-offsets: {l}'s dial {IQ_LISTEN_UP} Hz over {s}'s for "
+                                                        f"{what} (its own centre off the carrier's bin)")
+        with o.step(f"{l}'s floor at {s}'s dial with nothing sent, its own dial {IQ_LISTEN_UP} Hz up") as st:
+            with listen_up("the floor"):
+                try:
+                    bench.ensure(L, {"freq": F_USB + IQ_LISTEN_UP})
+                    t0 = time.time()
+                    time.sleep(3.0)
+                    floor["db"] = _bin_db(L, F_USB, t0 + 0.5, time.time())
+                finally:
+                    bench.ensure(L, {"freq": F_USB})
+            st.confirm(f"{floor['db']} dB over the median")
+        for io, qo in ((io0, qo0), (io0 + IQ_MOVE, qo0 - IQ_MOVE)):
             S.send(f"set txio {io}")
             S.send(f"set txqo {qo}")
             S.wait("the offsets", lambda: (int(S.state.get("txio", 9999)), int(S.state.get("txqo", 9999))) == (io, qo), 4)
             got = {}
 
             def body(watch):
-                _, t0, t1 = bench.tci_send(S, [[1000, 3.0]], watch=watch)
-                got["t"] = (t0, t1)
+                with listen_up("the over"):
+                    try:
+                        bench.ensure(L, {"freq": F_USB + IQ_LISTEN_UP})
+                        # no audio: keyed through TCI with silence, the carrier the offsets leave alone on the air
+                        # (with a 1 kHz tone the bin 1 kHz under it held the tone's own skirt, the X6100's phase
+                        # wander at 0.1 W: 25-27 dB with the offsets moved 40 or 200, 12-07)
+                        _, t0, t1 = bench.tci_send(S, [[1000, 3.0]], amp=0.0, watch=watch)
+                        got["t"] = (t0, t1)
+                    finally:
+                        bench.ensure(L, {"freq": F_USB})
             H.over(o, s, l, F_USB, 2, f"iq-offsets {io},{qo}", body)
             levels[(io, qo)] = _bin_db(L, F_USB, got["t"][0] + 0.5, got["t"][1])
         S.send(f"set txio {io0}")
         S.send(f"set txqo {qo0}")
         res["carrier_db"] = {f"{k[0]},{k[1]}": v for k, v in levels.items()}
+        res["floor_db"] = floor.get("db")
         vals = list(levels.values())
         if None in vals:
             return None, f"the carrier at the dial not seen in {l}'s spectrum ({res})", res
         if abs(vals[0] - vals[1]) < 2:
-            return False, f"moving the offsets by 40 did not change the carrier ({res})", res
-        return True, f"the X6100's IQ offsets act: carrier {res['carrier_db']} dB at the dial in {l}'s spectrum", res
+            if res["floor_db"] is not None and max(vals) < res["floor_db"] + 3:
+                return None, (f"the carrier at {s}'s dial not over {l}'s floor there ({res}): the offsets cannot "
+                              f"show either way"), res
+            return False, f"moving the offsets by {IQ_MOVE} did not change the carrier ({res})", res
+        return True, f"the X6100's IQ offsets act: carrier {res['carrier_db']} dB at the dial in {l}'s spectrum " \
+                     f"(its floor there {res['floor_db']} dB)", res
     except Refused as e:
         return False, str(e), res
+    finally:
+        try:
+            S.send(f"set txio {io0}")
+            S.send(f"set txqo {qo0}")
+        except (NameError, Refused, OSError):
+            pass
 
 
 # The rows of Settings > TX Cal and Audio > TX AUDIO only a patched base has, each shown by its own capability
