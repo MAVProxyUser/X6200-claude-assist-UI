@@ -245,6 +245,14 @@ fi
 if wanted suite; then
     check_twice suite python3 tools/bench/suite_more_test.py
 fi
+# The orc's gates on its own tests, loaded as a run loads it: which tests work an RTL-SDR stick (NOT RUN without one)
+if wanted orcgate; then
+    if python3 -c "import numpy" 2>/dev/null; then       # orch_cable's measurements, loaded with the orc
+        check_twice orcgate python3 tools/bench/orch_gate_test.py
+    else
+        record orcgate SKIP "needs Python's numpy"
+    fi
+fi
 # acoustic.py's judgement of a mic over on made-up data (numpy)
 if wanted acoustic; then
     if python3 -c "import numpy" 2>/dev/null; then

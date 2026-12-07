@@ -8032,8 +8032,10 @@ def needs_stick(t):
         import interaction as ia
         srcs = []
         for f in ia._funcs_of(t.fn, set(), 0):
-            # the orc's own machinery (run, the gates: their words name sticks) left out; a test written here counts
-            if getattr(f, "__module__", "") == __name__ and f is not t.fn:
+            # the orc's own machinery (run, the gates: their words name sticks) left out; a test written here counts.
+            # Run as `python3 orch.py` the orc is __main__ and the test modules' `import orch` a second copy named
+            # orch: both are the orc (12-07: orch.run's "a stick missing" comment held 40 TX tests NOT RUN)
+            if getattr(f, "__module__", "") in (__name__, "orch", "__main__") and f is not t.fn:
                 continue
             try:
                 srcs.append(inspect.getsource(f))
