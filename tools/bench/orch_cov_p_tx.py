@@ -511,7 +511,11 @@ def t_alc_grey(o, s, l):
 
 # ---- cwp-own-carrier: the own carrier on the VFO line while sending CW ----
 
-WF_BOX = (0, 120, 800, 410)     # the classic screen's spectrum and waterfall (landscape px), the buttons below
+# the classic screen's zoomed spectrum (landscape px) below the TX info pop-up (x 150-650, y 125-315) and inside the
+# frame's borders (x 4 and 796): the pop-up's and the frame's edges are lines down the picture too, and the whole
+# screen's box took them for the carrier (x 796, then x 150 inside the frame, 12-06: every own picture since 12-05).
+# On a quiet screen nothing stands out in these rows (0.0x on two pictures, 12-06)
+WF_BOX = (8, 320, 792, 404)
 LINE_TOL_PX = 6                 # the own carrier's column within this of where a station on the dial is drawn
 LINE_MIN_X = 3.0                # and standing this many times over the columns' median
 
