@@ -38,6 +38,8 @@
                                  * (five voice frames each 100 ms). Over the cable B's speaker followed dsd-fme's own
                                  * output second by second (r 0.94-1.00), 1% slower: the GUI's playback clock */
 #define GAIN     1.5f           /* its speech peaks at half scale on B (D-STAR, cabled test): DMR's level */
+#define HOLD     8000           /* NXDN: a second of its speech kept while its call is not yet one, played when it is */
+#define HOLD_CALL 2400          /* NXDN: 300 ms of its voice running with a call said once: a call */
 
 extern char **environ;
 
@@ -59,6 +61,12 @@ typedef struct {
     uint32_t        call_ms[2];
     char            heard[64];      /* calls_only: the who-to-whom of the call last decoded while not active, and when */
     uint32_t        heard_ms;
+    char            pend[160], pend_sys[16];    /* calls_only: that call as said, its system and slot */
+    int             pend_s;
+    int16_t         hold[HOLD];     /* calls_only, not shown: its speech since its voice began (a pause over 300 ms
+                                     * starts it again), played first when its call becomes one */
+    int             hold_n;
+    uint32_t        hold_ms;
 } kid_t;
 
 static kid_t kids[] = {
@@ -215,6 +223,28 @@ static void speech(kid_t *k, const int16_t *s, int bytes) {
     pthread_mutex_unlock(&pcm_lock);
 }
 
+/* NXDN's speech while its call is not yet one: kept, a second at most, the oldest dropped; a pause over 300 ms (its
+ * voice stopped) starts it again */
+static void hold_speech(kid_t *k, const int16_t *s, int bytes, uint32_t t) {
+    int frames = bytes / (2 * k->channels);
+
+    if (t - k->hold_ms > 300) {
+        if (tracing() && k->hold_n) fprintf(stderr, "dsdtrace %u %s held speech dropped: %d\n", t, k->mode, k->hold_n);
+        k->hold_n = 0;
+    }
+    k->hold_ms = t;
+    if (frames > HOLD) s += (frames - HOLD) * k->channels, frames = HOLD;
+    if (k->hold_n + frames > HOLD) {
+        int drop = k->hold_n + frames - HOLD;
+
+        memmove(k->hold, k->hold + drop, (size_t)(k->hold_n - drop) * sizeof(*k->hold));
+        k->hold_n -= drop;
+    }
+    if (tracing() && !k->hold_n) fprintf(stderr, "dsdtrace %u %s speech held\n", t, k->mode);
+    for (int i = 0; i < frames; i++)
+        k->hold[k->hold_n++] = (int16_t)(k->channels == 2 ? (s[2 * i] + s[2 * i + 1]) / 2 : s[i]);
+}
+
 /* ---- what it says ---- */
 
 /* "P25p1 TGT: 00001234; SRC: 05678901; NAC: 293; Group; " -> "TG 1234 FROM 5678901 NAC 293"; YSF's and D-STAR's
@@ -302,12 +332,48 @@ static void show_if_active(kid_t *k) {
     if (s == k - kids || !kid_active(k) || (s >= 0 && kid_active(&kids[s]))) return;
     atomic_store(&shown, (int)(k - kids));
     if (tracing()) fprintf(stderr, "dsdtrace %u shown %s\n", ms_now(), k->mode);
+    if (k->hold_n && ms_now() - k->hold_ms < 300) {   /* NXDN's voice from before its call was one: played first */
+        if (tracing()) fprintf(stderr, "dsdtrace %u %s held speech played: %d\n", ms_now(), k->mode, k->hold_n);
+        pthread_mutex_lock(&pcm_lock);
+        for (int i = 0; i < k->hold_n; i++) {
+            if (pcm_w - pcm_r >= PCM) pcm_r++;
+            pcm[pcm_w++ % PCM] = k->hold[i];
+        }
+        pthread_mutex_unlock(&pcm_lock);
+    }
+    k->hold_n = 0;
     if (k->proto[0]) say(k, 0);
 }
 
 /* Two timeslots (or a second channel): dsd-fme's second slot means something only there */
 static bool tdma(kid_t *k) {
     return !strcmp(k->proto, "P25P2") || !strncmp(k->proto, "X2", 2) || !strcmp(k->proto, "DMR");
+}
+
+/* A call decoded: its slot, who to whom (pretty's), its system's name first in sys (dsd-fme's own words) */
+static void call_is(kid_t *k, int s, const char *c, const char *sys, uint32_t t) {
+    k->call_ms[s] = t;
+    synced(k, t, true);
+    show_if_active(k);
+    if (!*k->proto) {                   /* no sync said yet (DMR's, an NXDN call's first): the call's own system */
+        size_t n = strcspn(sys, " ");
+
+        snprintf(k->proto, sizeof(k->proto), "%.*s", (int)(n < sizeof(k->proto) ? n : sizeof(k->proto) - 1), sys);
+        for (char *q = k->proto; *q; q++) *q = (char)toupper((unsigned char)*q);
+        say(k, 0);
+    }
+    if (strcmp(c, k->call[s])) {
+        size_t w = 0;                   /* the log: who to whom ("TG 1234 FROM 5678"), not each change of the rest */
+
+        for (int j = 0; j < 4 && c[w]; j++) w += strcspn(c + w, " "), w += c[w] == ' ';
+        snprintf(k->call[s], sizeof(k->call[s]), "%s", c);
+        if (strncmp(k->logged[s], c, w) || strlen(k->logged[s]) != w) {
+            snprintf(k->logged[s], sizeof(k->logged[s]), "%.*s",
+                     (int)(w < sizeof(k->logged[s]) ? w : sizeof(k->logged[s]) - 1), c);
+            fprintf(stderr, "rtlspec: dsd-fme %s%s %s\n", k->proto, s ? " SLOT 2" : "", c);
+        }
+        if (*k->proto) say(k, s);
+    }
 }
 
 static void line(kid_t *k, char *l) {
@@ -365,7 +431,10 @@ static void line(kid_t *k, char *l) {
         if (k->calls_only && !kid_active(k)) {
             /* NXDN: a call decoded once is not yet one. FM's noise gave a header now and then (2026-12-04, 146.520 on
              * the X6200: "TG 777 FROM 777 RAN 7" once, and one with no one in it), never the same twice; dsd-fme says a
-             * call again each second while it goes on. So it starts when its who-to-whom comes again within 2.5 s */
+             * call again each second while it goes on. So it starts when its who-to-whom comes again within 2.5 s, or
+             * with 300 ms of its voice running (noise's lone headers bring none): its speech till then is held
+             * (hold_speech) and played first. Waiting for the second alone lost each over's first second (dv-nxdn's
+             * voice r 0.93 -> 0.73, 12-06) */
             size_t w = 0;
 
             for (int j = 0; j < 4 && c[w]; j++) w += strcspn(c + w, " "), w += c[w] == ' ';
@@ -375,33 +444,20 @@ static void line(kid_t *k, char *l) {
 
             snprintf(k->heard, sizeof(k->heard), "%.*s", (int)(w < sizeof(k->heard) ? w : sizeof(k->heard) - 1), c);
             k->heard_ms = t;
+            if (!again && k->hold_n >= HOLD_CALL && t - k->hold_ms < 300) again = true;
             if (!again) {
+                size_t n = strcspn(l + 5, " ");
+
+                snprintf(k->pend, sizeof(k->pend), "%s", c);
+                snprintf(k->pend_sys, sizeof(k->pend_sys), "%.*s",
+                         (int)(n < sizeof(k->pend_sys) ? n : sizeof(k->pend_sys) - 1), l + 5);
+                k->pend_s = s;
                 if (tracing()) fprintf(stderr, "dsdtrace %u %s call once: %s\n", t, k->mode, c);
                 return;
             }
         }
-        k->call_ms[s] = t;
-        synced(k, t, true);
-        show_if_active(k);
-        if (!*k->proto) {               /* no sync said yet (DMR's, an NXDN call's first): the call's own system */
-            size_t n = strcspn(l + 5, " ");
-
-            snprintf(k->proto, sizeof(k->proto), "%.*s", (int)(n < sizeof(k->proto) ? n : sizeof(k->proto) - 1), l + 5);
-            for (char *q = k->proto; *q; q++) *q = (char)toupper((unsigned char)*q);
-            say(k, 0);
-        }
-        if (strcmp(c, k->call[s])) {
-            size_t w = 0;               /* the log: who to whom ("TG 1234 FROM 5678"), not each change of the rest */
-
-            for (int j = 0; j < 4 && c[w]; j++) w += strcspn(c + w, " "), w += c[w] == ' ';
-            snprintf(k->call[s], sizeof(k->call[s]), "%s", c);
-            if (strncmp(k->logged[s], c, w) || strlen(k->logged[s]) != w) {
-                snprintf(k->logged[s], sizeof(k->logged[s]), "%.*s",
-                         (int)(w < sizeof(k->logged[s]) ? w : sizeof(k->logged[s]) - 1), c);
-                fprintf(stderr, "rtlspec: dsd-fme %s%s %s\n", k->proto, s ? " SLOT 2" : "", c);
-            }
-            if (*k->proto) say(k, s);
-        }
+        k->pend[0] = 0;
+        call_is(k, s, c, l + 5, t);
     }
 }
 
@@ -469,6 +525,8 @@ static void ended(kid_t *k) {
     atomic_store(&k->sync_ms, 0);
     atomic_store(&k->sync2_ms, 0);
     k->heard_ms = 0;
+    k->pend[0]  = 0;
+    k->hold_n   = 0;
 }
 
 /* A dsd-fme told to go, waited for 2 s, then killed: waited for without end (and its input still open), one blocked
@@ -559,8 +617,21 @@ static void *run(void *arg) {
                     int16_t b[1024];
                     ssize_t n;
 
-                    while ((n = recv(k->udp, b, sizeof(b), MSG_DONTWAIT)) > 0)
-                        if (atomic_load(&shown) == i) speech(k, b, (int)n);    /* the others' (noise): dropped */
+                    while ((n = recv(k->udp, b, sizeof(b), MSG_DONTWAIT)) > 0) {
+                        uint32_t now = ms_now();
+
+                        if (atomic_load(&shown) == i) {
+                            speech(k, b, (int)n);
+                        } else if (k->calls_only) {     /* NXDN's, its call not yet one: held */
+                            hold_speech(k, b, (int)n, now);
+                            if (k->pend[0] && !kid_active(k) && now - k->heard_ms < 2500 && k->hold_n >= HOLD_CALL) {
+                                if (tracing()) fprintf(stderr, "dsdtrace %u %s its voice running: a call\n", now, k->mode);
+                                call_is(k, k->pend_s, k->pend, k->pend_sys, now);
+                                k->pend[0] = 0;
+                                update_active();
+                            }
+                        }                               /* the others' (noise): dropped */
+                    }
                 }
             }
         }

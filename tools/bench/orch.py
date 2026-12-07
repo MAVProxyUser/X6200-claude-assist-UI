@@ -7769,7 +7769,7 @@ TESTS = [
     Test("dv-ysf", "both RX", "a YSF call of the test speech: CQCQCQ from N0CALL shown, its voice heard (r >= 0.7)",
          lambda o: dv_voice(o, "ysf"), 60),
     Test("dv-nxdn", "both RX", "an NXDN48 call of the test speech: TG 100 from 1234 shown, its voice heard "
-         "(r >= 0.75)", lambda o: dv_voice(o, "nxdn"), 60),
+         "(r >= 0.85)", lambda o: dv_voice(o, "nxdn"), 60),
     Test("dv-p25", "both RX", "a P25 phase 1 call (1 kHz IMBE frames): TG 4321 from 1234567 shown; the tone heard "
          "where the chip has DVSI's P25 option, silence where it has not", lambda o: dv_voice(o, "p25"), 60),
     Test("tci-audio-rate", "both RX", "each radio's TCI receiver audio at 97-103 % of real time", t_tci_audio_rate, 15),
@@ -8019,9 +8019,14 @@ STICK_RX = re.compile(r"\bRTL\d?\b|RTL<n>|rtlspec|rtl_\w+|\bsticks?\b|kraken|\bS
 STICK_IDS = ("0bda:2832", "0bda:2838")      # RTL2832U sticks (the KrakenSDR's five are too)
 _stick_need = {}
 _stick_seen = {}                            # radio: (when, sticks lsusb listed)
+# Tests that name the daemon or a stick and need no RTL: ambe-vocoder works the AMBE stick through the daemon's port,
+# which the daemon serves with no SDR plugged in (12-06: NOT RUN with both RTLs pulled and both AMBE sticks in)
+STICK_FREE = {"ambe-vocoder"}
 
 
 def needs_stick(t):
+    if t.name in STICK_FREE:
+        return False
     if t.name not in _stick_need:
         import inspect
         import interaction as ia
