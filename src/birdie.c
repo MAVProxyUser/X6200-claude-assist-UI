@@ -218,8 +218,17 @@ typedef struct {
     bool done;
 } progress_t;
 
+/* The scan looks at the widest zoom whatever the mode's: a step is three quarters of the spectrum's width, so at x8 it
+ * took eight times the steps, some 20 minutes where x1 took under 3 (the bench, 2026-12-07); the zoom set comes back
+ * as it ends. Held and let go on the GUI's thread (the start, the scan's last progress) */
+static bool zoom_held;
+
 static void progress_post_cb(void *arg) {
     progress_t *p = arg;
+    if (p->done && zoom_held) {
+        radio_zoom_wide(false);
+        zoom_held = false;
+    }
     if (progress_fn) progress_fn(p->text, p->done, progress_arg);
     if (p->done) spot_marks_refresh();
 }
@@ -367,8 +376,11 @@ bool birdie_scan_start(birdie_progress_fn fn, void *arg) {
     progress_arg = arg;
     atomic_store(&stop_req, false);
     atomic_store(&scanning, true);
+    if (!zoom_held) zoom_held = radio_zoom_wide(true);
     if (pthread_create(&th, NULL, scan_thread, NULL) != 0) {
         atomic_store(&scanning, false);
+        if (zoom_held) radio_zoom_wide(false);
+        zoom_held = false;
         return false;
     }
     pthread_detach(th);

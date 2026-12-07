@@ -2808,8 +2808,8 @@ int32_t radio_zoom_effective(void) {
 bool radio_zoom_wide(bool on) {
     uint32_t caps = radio_caps();
 
-    if ((caps & HW_CAP_PSD) || !(caps & HW_CAP_ZOOM))
-        return false;                   /* the X6200 has radio_psd_wide; a base that cannot zoom shows 100 kHz anyway */
+    if (!(caps & HW_CAP_ZOOM))
+        return false;                   /* a base that cannot zoom shows 100 kHz anyway */
     int n = on ? atomic_fetch_add(&zoom_wide, 1) + 1 : atomic_fetch_sub(&zoom_wide, 1) - 1;
     if (n < 0) {                        /* an off without its on: none */
         atomic_store(&zoom_wide, 0);

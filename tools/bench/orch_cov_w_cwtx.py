@@ -2242,9 +2242,15 @@ def _vfo_b(r):
 def t_birdie_hold(o):
     """Birdie Cal's scan on both at once (their dials declared apart while it steps the bands): no 't' frame and
     nothing keyed through it; the X6200's base log shuts its TX table as it starts and opens it as it ends; both VFOs
-    of each radio back where they were. The birdie list put back after (its file, the GUI restarted to read it)"""
+    of each radio back where they were. At a zoom over x1 (the bench's x8) the scan looks at x1, the spectrum's frames
+    wider through it, the zoom's width again after: some 3 minutes, not 20 (12-07: x8 scanned past 900 s, x1 155 s on
+    12-04). The birdie list put back after (its file, the GUI restarted to read it)"""
     res = {}
     keep = {}
+
+    def width(r, since):
+        w = [x[2] for x in list(r.r.spectra) if x[0] >= since and x[3]]
+        return max(w) if w else None
     try:
         with o.step("both on 14.200 USB: their VFOs and base logs read, the birdie lists kept") as st:
             oc.ensure_alike(o, F_USB, USB, agc=2)
@@ -2255,7 +2261,8 @@ def t_birdie_hold(o):
                         keep[n] = {"a": (int(r.state.get("freq") or 0), int(r.state.get("mode") or 0)),
                                    "b": _vfo_b(r),
                                    "md5": oa.ssh(r, f"md5sum {BIRDIE_FILE} 2>/dev/null; true").split()[:1],
-                                   "log": int(oa.ssh(r, f"wc -l < {BASE_LOG} 2>/dev/null || echo 0").strip() or 0)}
+                                   "log": int(oa.ssh(r, f"wc -l < {BASE_LOG} 2>/dev/null || echo 0").strip() or 0),
+                                   "zoom": int(r.state.get("zoom") or 1)}
                         oa.ssh(r, "set -- save\n" + oa.KEEP.format(f=BIRDIE_FILE))
                 finally:
                     o.changing -= 1
@@ -2265,6 +2272,9 @@ def t_birdie_hold(o):
             o.changing += 1
             try:
                 oa.open_both(o, 125, "Birdie Cal", same=False)
+                time.sleep(2.5)
+                for n, r in _both(o):           # the app's own view at the zoom set (the Sentry holds A wide itself)
+                    keep[n]["wid"] = width(r, time.time() - 2)
                 t0 = time.time()
                 for n, r in _both(o):
                     oa.press_label(r, r"^Start", ("Birdie Cal",), rest=1.0)
@@ -2272,19 +2282,41 @@ def t_birdie_hold(o):
                     for n, r in _both(o):
                         oa.poll(r, f"{n}'s scan under way", lambda r=r: oa.fkey_of(r, r"^Stop") is not None, 6)
                     end = time.time() + 900
-                    while time.time() < end and any(oa.fkey_of(r, r"^Stop") for r in o.r.values()):
+                    during = {n: set() for n in o.r}    # widths seen while each one's scan runs (a scan that ends
+                    while time.time() < end:            # first has only the zoom's frames left by the other's end)
+                        busy = [n for n, r in _both(o) if oa.fkey_of(r, r"^Stop")]
+                        if not busy:
+                            break
+                        for n in busy:
+                            w = width(o.r[n], time.time() - 2)
+                            if w:
+                                during[n].add(w)
                         time.sleep(5.0)
                     t1 = time.time()
                     for n, r in _both(o):
                         res[n] = {"scan_s": round(t1 - t0), "keyed": len(oc.tx_spans(r, t0)),
-                                  "frames": len(oc.t_frames(r, t0))}
+                                  "frames": len(oc.t_frames(r, t0)), "zoom": keep[n]["zoom"],
+                                  "wid": (keep[n]["wid"], max(during[n]) if during[n] else None)}
                     if any(oa.fkey_of(r, r"^Stop") for r in o.r.values()):
                         raise Refused(f"Birdie Cal still scanning after 900 s ({res})")
                     if any(res[n]["keyed"] or res[n]["frames"] for n in o.r):
                         raise Refused(f"something keyed under Birdie Cal: {res}")
+                    narrow = [n for n in o.r if keep[n]["zoom"] > 1 and keep[n]["wid"] and
+                              not (res[n]["wid"][1] or 0) > keep[n]["wid"] * 1.5]
+                    if narrow:
+                        raise Refused(f"{narrow}: the scan at the zoom set, not x1 (the spectrum's width before, in it: "
+                                      f"{({n: res[n]['wid'] for n in o.r})})")
                     st.confirm(str(res))
+                time.sleep(3.0)
+                for n, r in _both(o):           # done, the app still open: the zoom's width again
+                    res[n]["wid_after"] = width(r, time.time() - 1.5)
                 for r in o.r.values():
                     bench.close_apps(r)
+                back = [n for n in o.r if keep[n]["wid"] and res[n]["wid_after"] and
+                        abs(res[n]["wid_after"] - keep[n]["wid"]) > keep[n]["wid"] * 0.1]
+                if back:
+                    raise Refused(f"{back}: the zoom's width not back after the scan: "
+                                  f"{({n: (keep[n]['wid'], res[n]['wid_after']) for n in o.r})}")
             finally:
                 o.changing -= 1
         with o.step("both VFOs back where they were; the X6200's table shut and opened around the scan") as st:
@@ -3678,7 +3710,8 @@ SINGLES = [
     ("tx-trainer-table x6200", t_tx_trainer_table, 90, "X6200 keyed at 0 W (train), X6100 RX", "the X6200's base table "
      "open for its trainer on 9.500, shut on 100.000 where Start is refused"),
     ("birdie-cal-hold", t_birdie_hold, 900, "both RX (receivers stepped, declared)", "Birdie Cal holds both bases: "
-     "nothing keyed, VFOs back, the X6200's table shut and opened"),
+     "nothing keyed, VFOs back, the X6200's table shut and opened; the scan at x1 whatever the zoom, its width back "
+     "after"),
     ("tx-no-base-data", t_tx_no_base_data, 240, "each in turn, keyed at 0 W if not refused (the Sentry's hold)",
      "right after a GUI restart: PTT, TUNE, rigctl T 1 refused for no data from the base (LOOK if the window is "
      "missed)"),

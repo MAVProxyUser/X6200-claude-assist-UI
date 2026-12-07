@@ -8620,7 +8620,9 @@ APP > Birdie Cal finds them. Disconnect the antenna, press **Start**: the scan
 steps the receiver across every active band, a spectrum width at a time, and
 keeps every narrow carrier that stays put between two looks: a few minutes,
 every band the radio transmits on (a transverter's too; not the receive-only
-bands). **Stop** ends it early; what
+bands). The scan looks at the widest zoom, x1, whatever zoom is set, and the
+zoom set comes back as it ends (up to v0.3.12.49 it scanned at the zoom set: at
+x8 eight times the steps, some 20 minutes). **Stop** ends it early; what
 was found so far is kept. **Clear**
 forgets them. The list is `/mnt/birdies.txt`, one frequency a line. It holds
 2048; a scan that finds more says so at the end ("List full at 2048: ... more not
