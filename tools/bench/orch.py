@@ -8064,7 +8064,7 @@ def stick_gate(o, t):
 
 def sends_gate(o, t):
     """Why t may not run now, when it transmits (its role says so: TX, both ways, keyed) and the owner's word on the
-    radios cable has lapsed (bench.chain_gate's 12 h): such a test is NOT RUN, not failed (2026-11-26: power-steps'
+    radios cable has lapsed (bench.chain_gate's 3 days): such a test is NOT RUN, not failed (2026-11-26: power-steps'
     "flakiness" and rit-xit's first FAILs were that refusal). None: it may run"""
     if not SENDS_RE.search(t.role or ""):
         return None

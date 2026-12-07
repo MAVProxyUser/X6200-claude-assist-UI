@@ -7,7 +7,7 @@ own; SSH (root) only for provisioning, the test callsigns and cleaning the logs.
 
   bench.py provision NAME rx|tx        a remote session for the harness on radio NAME (the GUI restarts once)
   bench.py status [NAME...]            frequency, mode, power, TX, app and S-meter of each radio
-  bench.py chain-ok PROFILE "WORDS"    the owner's word that the cable of PROFILE is in place (12 hours)
+  bench.py chain-ok PROFILE "WORDS"    the owner's word that the cable of PROFILE is in place (3 days)
   bench.py power-ok radios W "WORDS"   the owner's word for W over 5 W, up to each pad's own rating (12 hours)
   bench.py preflight PROFILE           every check before a transmission; nothing sent
   bench.py stop                        the emergency stop: the HackRF ended, every radio unkeyed, apps' TX stopped
@@ -55,7 +55,8 @@ FIRST_PROBE_W = 0.1         # a session's first transmission, whatever the test 
 HACKRF_MAX_X = 40           # the owner's approved maximum TX gain; the amp (-a 1) is never used
 HACKRF_MIN_DB = 70          # the HackRF only into at least this much attenuation
 RADIOS_MIN_DB = 60          # two radios only through at least this much
-CHAIN_VALID_S = 12 * 3600   # the owner's word on the cable holds this long
+CHAIN_VALID_S = 72 * 3600   # the owner's word on the cable holds this long: 3 days, the owner's (2026-12-06)
+POWER_VALID_S = 12 * 3600   # the owner's word for over 5 W (power-ok) holds this long
 MAX_KEY_S = 16              # longer than an FT8 transmission: a radio still on the air after it is stopped
 MAX_SWR = 2.0               # higher on a radio's TX meter: the chain is not the load it should be
 TOO_STRONG_DB = 20          # a receiver hearing this much more than the chain lets through: pads missing
@@ -1527,7 +1528,7 @@ def path_proof(c, total, sender, listener, f, report=None, label=None):
 def power_ok():
     """The power the owner allowed over HARD_MAX_W in the last 12 hours (power-ok), else None"""
     ok = load_json(os.path.join(STATE, "power.json"), {}).get("radios")
-    if not ok or time.time() - ok["at"] > CHAIN_VALID_S:
+    if not ok or time.time() - ok["at"] > POWER_VALID_S:
         return None
     return min(float(ok["w"]), FULL_RATING_MAX_W)
 
@@ -1535,7 +1536,7 @@ def power_ok():
 def chain_gate(c, profile):
     ok = load_json(os.path.join(STATE, "chain.json"), {}).get(profile)
     if not ok or time.time() - ok["at"] > CHAIN_VALID_S:
-        raise Refused(f"the owner has not said the {profile} cable is in place in the last 12 hours: ask, then "
+        raise Refused(f"the owner has not said the {profile} cable is in place in the last 3 days: ask, then "
                       f"bench.py chain-ok {profile} \"their words\"")
     p = c.get("profiles", {}).get(profile)
     if not p:
@@ -2704,7 +2705,7 @@ def cmd_chain_ok(c, a):
     doc = load_json(os.path.join(STATE, "chain.json"), {})
     doc[a.profile] = {"at": time.time(), "words": a.words, "pads": p.get("pads")}
     save_json(os.path.join(STATE, "chain.json"), doc)
-    say(f"{a.profile}: the owner's word recorded ({sum(x['db'] for x in p.get('pads', []))} dB), good for 12 hours")
+    say(f"{a.profile}: the owner's word recorded ({sum(x['db'] for x in p.get('pads', []))} dB), good for 3 days")
 
 
 def cmd_power_ok(c, a):

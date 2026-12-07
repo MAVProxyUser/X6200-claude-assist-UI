@@ -58,7 +58,7 @@ it is restarted (kill it, `nohup python3 -B orch.py console --lan &`).
 - **The bench's configuration** in `~/.config/x6x00-bench/bench.json` (the radios' addresses, the pads of the
   "radios" profile, the limits; [bench.example.json](bench.example.json)) and the remote's tokens there (never in the
   repository).
-- **The owner's word on the cable** within the last 12 hours: `python3 bench.py chain-ok radios "their words"`. Every
+- **The owner's word on the cable** within the last 3 days: `python3 bench.py chain-ok radios "their words"`. Every
   over checks it (`bench.chain_gate`); over 5 W also `power-ok`. Orch transmits at 0.1 W (`W`), 1 W at most.
 - SSH keys on both radios (root), numpy on this computer, and for the AMBE tests the cross compiler and sysroot
   (`tools/cross_x6200/setup.sh`), dsd-fme's sources (`tools/dsdfme/build.sh`), and macOS's `say`/`afconvert`.
@@ -95,7 +95,7 @@ it is restarted (kill it, `nohup python3 -B orch.py console --lan &`).
    to rise 20 dB; the sender's meter under 0.03 W refuses it only when the listener did not hear it either (the
    X6100's meter reads 0.0 W at 0.1 W in many overs: ft8-hold's proof was refused for that, 2026-11-26). A test whose
    role transmits (TX, both ways, keyed) is not started while the owner's word on the
-   radios cable has lapsed (`sends_gate`: `chain_gate`'s 12 h): it is NOT RUN, with the reason, its last real result
+   radios cable has lapsed (`sends_gate`: `chain_gate`'s 3 days): it is NOT RUN, with the reason, its last real result
    kept, never a FAIL (2026-11-26: rit-xit's first two "failures" and most of power-steps' were that refusal). Nor
    while a sender is an X6200 on a supply under 12.0 V with its battery under 7.3 V at rest (`bench.battery_tx_gate`):
    the over would sag it to 7.0 V and its GUI would switch the radio off 30 s later, as it did mid js8-groups
