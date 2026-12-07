@@ -205,15 +205,31 @@ def _label_of(r, pattern):
 
 def _list_pick(o, r, names, button, steps, said):
     """An app's frequency list (freq_list.c: it opens on the dial's row) opened by its button, the MFK steps rows and
-    its press tunes that row ('NAME 7171.0 kHz' said): (the message, the dial, the mode)"""
-    k = _find_label(r, button, names)
-    oa.press(r, k, names, rest=1.2)
-    t0 = time.time()
-    if steps:
-        oa.turn(r, "mfk", steps, names, rest=0.8)
-    oa.press(r, "MFK", names, rest=0.6)
-    msg = oa.wait_msg(r, t0, said, 5)
-    f = oa.settled(r, quiet=0.8)
+    its press tunes that row ('NAME 7171.0 kHz' said): (the message, the dial, the mode). A row not said is picked once
+    more (the list opens on the dial's row again: the same steps); a row said elsewhere than the dial is waited for, up
+    to 5 s: a band change can come after the message (12-07: SSTV's walk, the X6100 still on 24.975 1.3 s after the
+    X6200 was on 28.680, read after a 0.8 s quiet)"""
+    for k in range(2):
+        f0 = r.state.get("freq")
+        key = _find_label(r, button, names)
+        oa.press(r, key, names, rest=1.2)
+        t0 = time.time()
+        if steps:
+            oa.turn(r, "mfk", steps, names, rest=0.8)
+        oa.press(r, "MFK", names, rest=0.6)
+        try:
+            msg = oa.wait_msg(r, t0, said, 5)
+            break
+        except Refused as e:
+            if k:
+                raise
+            o.st.ev(f"{r.name}: {e}: the list's row picked again", "radio")
+            oa.settled(r, quiet=0.8)
+    m = re.search(r"(\d+(?:\.\d+)?) kHz", msg)
+    if m and f0 is not None and abs(float(m.group(1)) * 1000 - int(f0)) > 1500:
+        f = _moved(r, f0, limit=5.0)
+    else:
+        f = oa.settled(r, quiet=0.8)
     return msg, f, _st(r, "mode")
 
 

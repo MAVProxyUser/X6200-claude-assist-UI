@@ -2582,10 +2582,19 @@ def t_needle_lamp(o):
         oa.home_both(o)
 
 
+def _spec_floor(r, secs=3.0):
+    """The median of r's spectrum bins over its frames of the last secs (dB, the waterfall's own scale); None with none"""
+    t0 = time.time() - secs
+    vals = sorted(x for at, _, _, v in list(r.r.spectra) if at >= t0 and v for x in v)
+    return vals[len(vals) // 2] if vals else None
+
+
 def t_wf_levels(o):
     """On each radio's classic screen (the flat waterfall at speed 5): Auto level with offset -10 dB, then +10 dB (the
     web Display page): the waterfall brighter at +10; manual levels (auto off, the band's grid_min/grid_max through the
-    remote's cfg): Min -127 Max -79 brighter than Min -85 Max -33. All as found"""
+    remote's cfg) set by the floor its spectrum frames show: Min 12 dB under it, Max 36 over (lit) brighter than Min 30
+    over it, Max 82 over (dark). Fixed levels (-127/-79 against -85/-33) fit a floor near -115 (12-05: PRE on, zoom x1);
+    the X6100 with PRE off at zoom x8 shows its floor under -127, and both were dark (12-07). All as found"""
     import orch_cable as oc
     import suite_cover_a as ca
     res = {}
@@ -2601,13 +2610,17 @@ def t_wf_levels(o):
                     time.sleep(10.0)
                     hi = _mean(oa.shot(o, r, "wf auto +10"), WF_BOX)
                     ca.disp_set(r.host, "auto_level", 0)
-                    with oa.cfg_kept(r, {"grid_min": -127, "grid_max": -79}):
+                    fl = _spec_floor(r)
+                    if fl is None:
+                        raise Refused(f"{n}: no spectrum frames to set the manual levels by")
+                    lit, dim = (fl - 12, fl + 36), (fl + 30, fl + 82)
+                    with oa.cfg_kept(r, {"grid_min": lit[0], "grid_max": lit[1]}):
                         time.sleep(10.0)
-                        bright = _mean(oa.shot(o, r, "wf manual -127 -79"), WF_BOX)
-                    with oa.cfg_kept(r, {"grid_min": -85, "grid_max": -33}):
+                        bright = _mean(oa.shot(o, r, f"wf manual {lit[0]} {lit[1]}"), WF_BOX)
+                    with oa.cfg_kept(r, {"grid_min": dim[0], "grid_max": dim[1]}):
                         time.sleep(10.0)
-                        dark = _mean(oa.shot(o, r, "wf manual -85 -33"), WF_BOX)
-                out.update({"auto_-10": round(lo, 1), "auto_+10": round(hi, 1), "manual_low": round(bright, 1),
+                        dark = _mean(oa.shot(o, r, f"wf manual {dim[0]} {dim[1]}"), WF_BOX)
+                out.update({"auto_-10": round(lo, 1), "auto_+10": round(hi, 1), "floor": fl, "manual_low": round(bright, 1),
                             "manual_high": round(dark, 1)})
                 if hi < lo + 6 or bright < dark + 6:
                     raise Refused(f"{n}: the waterfall's mean grey: {out}")
@@ -2904,10 +2917,11 @@ def _cal_row(o, r):
 
 def t_smeter_cal(o):
     """Both on 7.150 LSB (40 m SSB): on each radio at once Settings > General > CONTROLS > Per band S-meter cal (the
-    MFK walked to it) edited: the 'S-METER CALIBRATION' panel names 40m CW and 40m SSB; +20 dB, then +4 dB more:
-    params.db's smeter_cal rows of 40m CW and 40m SSB both +20 then +24, Broadcast 41m's untouched, the no-signal
+    MFK walked to it) edited: the 'S-METER CALIBRATION' panel names 40m CW and 40m SSB; +24 dB, then +4 dB more:
+    params.db's smeter_cal rows of 40m CW and 40m SSB both +24 then +28, Broadcast 41m's untouched, the no-signal
     reading 4 dB up between the two. The reading stops at S1 (-121 dBm, smeter.c): a quiet band reads under it, and
-    +4 alone left -121.0 as it was (12-05); +20 puts the noise over it first. Put back"""
+    +4 alone left -121.0 as it was (12-05); +24 puts the noise over it first (+20 left the X6200's 40 m noise at
+    -120.1, 0.9 dB over the clip, its +4 then 4.1 dB up, 12-07). Put back"""
     res = {}
 
     def one(n, r):
@@ -2922,10 +2936,10 @@ def t_smeter_cal(o):
         edited = False
         txt = ""
         try:
-            if start + 24 > 40:
-                raise Refused(f"{n}: 40 m's S-meter cal is {start:+d} dB as found: +24 would pass the panel's +40")
+            if start + 28 > 40:
+                raise Refused(f"{n}: 40 m's S-meter cal is {start:+d} dB as found: +28 would pass the panel's +40")
             meters, rowsets = [], []
-            for k, (up, total) in enumerate(((20, 20), (4, 24))):
+            for k, (up, total) in enumerate(((24, 24), (4, 28))):
                 _cal_row(o, r)
                 oa.press(r, "MFK", SET, rest=0.8)           # editing: the panel
                 edited = True
@@ -2951,8 +2965,8 @@ def t_smeter_cal(o):
                     not oa.ocr_has(txt, "40m SSB"):
                 raise Refused(f"{n}: the panel read {' '.join(txt.split())[:120]!r}")
             if m1 is None or m2 is None or m1 < -121 + 1.0:
-                raise Refused(f"{n}: at +20 dB the no-signal reading {m1}: still at S1 (-121), the band's noise under "
-                              f"-141 dBm?")
+                raise Refused(f"{n}: at +24 dB the no-signal reading {m1}: still at S1 (-121), the band's noise under "
+                              f"-145 dBm?")
             if abs((m2 - m1) - 4) > 1.5:
                 raise Refused(f"{n}: the no-signal reading {m1} -> {m2} with 4 dB more (4 dB up wanted)")
             return out
@@ -3320,8 +3334,8 @@ def tests(Test, A, B):
              t_broadcast_names, 60),
         Test("scr-birdie-marks", "both, one at a time", "Birdies through the web Display page read back; the marks on "
              "the main screen (GUIs restarted for a test list)", t_birdie_marks_web, 200),
-        Test("scr-smeter-cal", "both RX", "Per band S-meter cal: its panel names 40m CW and SSB, both rows +20 then "
-             "+24, 41 m broadcast untouched, the reading 4 dB up over S1", t_smeter_cal, 260),
+        Test("scr-smeter-cal", "both RX", "Per band S-meter cal: its panel names 40m CW and SSB, both rows +24 then "
+             "+28, 41 m broadcast untouched, the reading 4 dB up over S1", t_smeter_cal, 260),
         Test("scr-settings-nav", "both RX", "Settings' tab pages by APP, the MFK's ends on General, TX AUDIO only "
              "where the base has it", t_settings_nav, 150),
         Test("scr-country", "both RX", "Country DE, JP, US: pos_get and Band plan Auto's region follow (no locator)",
