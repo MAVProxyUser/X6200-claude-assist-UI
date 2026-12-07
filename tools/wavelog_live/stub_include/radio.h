@@ -7,5 +7,6 @@
 typedef enum { RADIO_RX = 0, RADIO_TX, RADIO_ATU_START, RADIO_ATU_WAIT, RADIO_ATU_RUN, RADIO_SWRSCAN, RADIO_POWEROFF,
                RADIO_OFF } radio_state_t;
 radio_state_t radio_get_state(void);
+bool radio_on_air(void);
 int32_t radio_tx_freq(void);
 bool radio_digi_cap(void);

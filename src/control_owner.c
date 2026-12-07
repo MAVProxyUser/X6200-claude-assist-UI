@@ -49,7 +49,7 @@ void ctl_init(void) {
 }
 
 bool ctl_transmitting(void) {
-    return radio_get_state() != RADIO_RX;
+    return radio_on_air();
 }
 
 /* Every change of holder forgets the lender: only ctl_claim's takeover names one, after it */

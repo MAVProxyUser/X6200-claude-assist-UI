@@ -13709,6 +13709,19 @@
   "coverage": "partial"
  },
  {
+  "id": "poweroff-not-on-air",
+  "area": "remote",
+  "feature": "A radio switching off (POWER held) is not on the air: the remote's tx 0|1, the state's tx and TCI's trx say nothing of TX on the way (up to v0.3.12.49 they said it was)",
+  "radios": [
+   "x6100",
+   "x6200"
+  ],
+  "needs": "owner",
+  "how_to_confirm": "the owner holds POWER: from then till the link goes no 'tx 1', no state with tx 1, and a TCI client hears no trx:0,true;",
+  "suite_has": null,
+  "manual_ref": "## Browser panel"
+ },
+ {
   "id": "panel-spectrum-frames",
   "area": "remote",
   "feature": "Spectrum as binary frames to a panel client: 16-byte header {u16 0xFFFF, u16 bins, u32 centre Hz, u32 width Hz, u32 sequence} then one int8 dB per bin, about 15 a second",

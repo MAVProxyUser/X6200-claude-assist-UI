@@ -202,9 +202,7 @@ static void light_again(void) {
 
 /* The radio's state as well as its TX events: the SWR scan sends none, and transmits until stopped */
 static bool on_air(void) {
-    radio_state_t s = radio_get_state();
-
-    return s != RADIO_RX && s != RADIO_POWEROFF && s != RADIO_OFF;
+    return radio_on_air();
 }
 
 static void stage_cb(lv_timer_t *t) {

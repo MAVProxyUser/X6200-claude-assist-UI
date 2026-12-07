@@ -137,6 +137,12 @@ bool stub_base_deaf;
 radio_state_t radio_get_state(void) {
     return ptt || (modem && !stub_base_deaf) || atomic_load(&cw_on) ? RADIO_TX : RADIO_RX;
 }
+/* As radio.c's: switching off is not on the air */
+bool radio_on_air(void) {
+    radio_state_t s = radio_get_state();
+
+    return s != RADIO_RX && s != RADIO_POWEROFF && s != RADIO_OFF;
+}
 const char *radio_key_state(char *buf, size_t n) {
     snprintf(buf, n, "the stub's base");
     return buf;

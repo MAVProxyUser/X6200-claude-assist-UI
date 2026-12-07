@@ -74,6 +74,10 @@ radio_state_t radio_get_state(void) {
     return r.transmitting ? RADIO_TX : RADIO_RX;
 }
 
+bool radio_on_air(void) {
+    return radio_get_state() == RADIO_TX;
+}
+
 int32_t radio_tx_freq(void) {
     return r.tx_freq ? r.tx_freq : r.freq;
 }

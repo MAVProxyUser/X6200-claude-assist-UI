@@ -3283,6 +3283,82 @@ def t_battery_5w(o, n):
         oa.home_both(o)
 
 
+# ---- txp-poweroff-not-tx: a radio switching off is not on the air (the owner holds POWER) ----
+
+def t_poweroff_not_tx(o, n):
+    """A radio switched off by its POWER key held is not on the air (radio_on_air: the base's power-off states are not
+    TX). Up to v0.3.12.49 'not RX' was read as on the air: the remote's 'tx 1', the state's tx 1 and TCI's trx:0,true;
+    went out as it switched off, and the orc stopped both for a radio that TRANSMITS (12-07, the owner's POWER on both
+    while a test had the panels dark). The owner holds n's POWER: from then till its link goes n says no 'tx 1', no
+    state with tx 1, and a TCI client connected first hears no trx:0,true;. The owner switches it on again; the orc
+    waits for its GUI and takes it back (its silence planned). Nothing keyed"""
+    import suite_air_a as aa
+    H.owner_gate("hands", f"someone at {n} to hold its POWER key till it switches off, then switch it on")
+    R = o.r[n]
+    res = {}
+    tci = None
+    try:
+        with o.step(f"{n}: off the air, a TCI client on it listening") as st:
+            if R.tx:
+                raise Refused(f"{n} on the air before the test")
+            tci = aa.TciText(R.host)
+            time.sleep(1.5)
+            st.confirm(f"tx {int(bool(R.tx))}, TCI texts {len(tci.texts)}")
+        with o.step(f"{n}: the owner holds POWER: no TX said till its link goes") as st:
+            seen = []
+            t0 = time.time()
+
+            def gone():
+                if R.tx or R.state.get("tx"):
+                    seen.append(round(time.time() - t0, 1))
+                return R.stale(3.0)
+            o.planned[n] = "planned: the owner switches it off"
+            _owner_wait(o, f"HOLD {n.upper()}'S POWER KEY TILL IT SWITCHES OFF", gone, 240, 0.1)
+            res["tx_seen_s"] = seen[:5]
+            res["tx_lines"] = [m for at, m in list(R.lines) if at >= t0 and m.strip() == "tx 1"][:3]
+            res["state_tx"] = [at for at, m in list(R.lines) if at >= t0 and m.startswith("state ")
+                               and '"tx":1' in m][:3]
+            res["tci_trx"] = [m for at, m in tci.after(t0, "trx:0,true")][:3]
+            st.confirm(str(res))
+        with o.step(f"{n}: the owner switches it on again: its GUI back") as st:
+            t1 = time.time()
+
+            def back():
+                try:
+                    R.reconnect()
+                    return True
+                except CATCH:
+                    return False
+            _owner_wait(o, f"SWITCH {n.upper()} ON AGAIN", back, 420, 5.0)
+            res["back_s"] = round(time.time() - t1)
+            R.take_control()
+            other = o.r[H.B if n == H.A else H.A]
+            bench.ensure(R, {"freq": int(other.state.get("freq", 0)), "mode": int(other.state.get("mode", 0))})
+            st.confirm(f"back after {res['back_s']} s")
+        bad = []
+        if res["tx_seen_s"] or res["tx_lines"] or res["state_tx"]:
+            bad.append(f"it said it was on the air as it switched off (at {res['tx_seen_s']} s; lines "
+                       f"{res['tx_lines']}, states with tx 1 {len(res['state_tx'])})")
+        if res["tci_trx"]:
+            bad.append(f"TCI heard {res['tci_trx']} as it switched off")
+        if bad:
+            return False, f"{n}: " + "; ".join(bad), res
+        return True, (f"{n}: switched off by POWER with no TX said (no 'tx 1', no state tx 1, no TCI trx:0,true;); "
+                      f"back after {res['back_s']} s"), res
+    except Refused as e:
+        if _gate(e):
+            raise
+        return False, str(e), res
+    finally:
+        o.planned.pop(n, None)
+        if tci is not None:
+            try:
+                tci.close()
+            except CATCH:
+                pass
+        oa.home_both(o)
+
+
 # ---- txp-patched-x6100 / txp-gcfix5-x6100: the X6100's patched and GoldCorpHF bases ----
 
 def _x6100_base(o):
@@ -4842,6 +4918,7 @@ COVERS = {
     "txp-shift-winlink": (["tx-shift-winlink-refused"], []),
     "txp-moni-ear": (["tx-moni-level"], []),
     "txp-battery-5w": (["tx-power-battery-5w"], []),
+    "txp-poweroff-not-tx": (["poweroff-not-on-air"], []),
     "txp-patched": (["settings-txcal-output-codec-gain", "tx-patched-base-levels", "tx-patched-base-processing"], []),
     "txp-gcfix5": (["settings-txcal-iq-balance", "tx-iq-balance", "tx-x6100-gcfix5-pause-hold"], []),
     "txp-tx-ranges": (["settings-txcal-tx-ranges", "tx-ranges-choice"], []),
@@ -4906,6 +4983,8 @@ EACH = [
      "the speaker, Moni 0 not (the owner's ear); the state's moni follows"),
     ("txp-battery-5w", t_battery_5w, 600, "{n} RX (nothing keyed; the owner pulls its supply)", "on battery PWR stops at "
      "5 W (set, TCI drive), said; the supply back: 5 W kept, 8 W taken"),
+    ("txp-poweroff-not-tx", t_poweroff_not_tx, 600, "{n} RX (nothing keyed; the owner switches it off and on)",
+     "POWER held switches it off with no TX said on the way: no 'tx 1', no state tx 1, no TCI trx:0,true;"),
 ]
 
 # (name, fn(o), est s, role, what)

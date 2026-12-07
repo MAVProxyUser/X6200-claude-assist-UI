@@ -1438,7 +1438,7 @@ static void pstate_read(pstate_t *s) {
     s->vfo   = param_i_get(cfg_band_current_vfo);
     s->atu   = param_i_get(cfg_atu_enabled);
     s->bat   = radio_get_battery();
-    s->tx    = radio_get_state() != RADIO_RX || radio_get_modem();
+    s->tx    = radio_on_air() || radio_get_modem();
     s->btx   = radio_get_state() == RADIO_TX;
     s->lock  = main_screen_freq_locked();
     s->ulock = main_screen_freq_user_locked();

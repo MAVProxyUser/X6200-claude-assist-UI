@@ -674,6 +674,12 @@ radio_state_t radio_get_state() {
     return state;
 }
 
+bool radio_on_air(void) {
+    radio_state_t s = state;
+
+    return s != RADIO_RX && s != RADIO_POWEROFF && s != RADIO_OFF;
+}
+
 void radio_set_freq(int32_t freq) {
     if (!radio_check_freq(freq)) {
         LV_LOG_ERROR("Freq %i incorrect", freq);

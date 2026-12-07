@@ -11463,7 +11463,9 @@ and the radio's `ctl none|local|tci|browser NAME MINE` say who controls the
 radio (while the code shows, the screen mirror of unpaired viewers pauses:
 the code is for the eyes at the radio); an admin's `sessions` lists the paired browsers as JSON and `revoke N`
 ends one; `unpair` forgets the caller's own; `tx 0|1` goes to every client
-when the radio keys or unkeys. A session without TX is refused what sends:
+when the radio keys or unkeys (TX, the ATU, the SWR scan; a radio switching
+off is not on the air: up to v0.3.12.49 a POWER held said `tx 1`, the state's
+`tx` 1 and TCI's `trx:0,true;` till the link went). A session without TX is refused what sends:
 `key PTT`, `tune 1`, and the FT8 app's `cq`, `auto`, `reply` and `txcall`
 (up to v0.3.12.28 those four were let through), and while it controls the
 radio the radio holds itself receive only (its keys and knobs cannot send

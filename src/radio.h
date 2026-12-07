@@ -45,6 +45,9 @@ void radio_set_rx_tx_notify_fn(radio_rx_tx_change_t cb);
 void radio_set_low_power_cb(void(*cb)(bool));
 void radio_bb_reset();
 radio_state_t radio_get_state();
+/* On the air: TX, the ATU and the SWR scan. A radio switching off (POWER held) is not: "not RX" read as on the air
+ * told the remote, TCI and the bench it transmitted while it switched off (12-07) */
+bool radio_on_air(void);
 
 /**
  * Set freq for radio without updating corresponding subject: the active VFO, which receives

@@ -1072,7 +1072,7 @@ static void state_read(rstate_t *s) {
     s->rit   = param_i_get(cfg_rit);
     s->drive = drive_of(param_f_get(cfg_pwr));
     s->wpm   = param_i_get(cfg_key_speed);
-    s->tx    = radio_get_state() != RADIO_RX || radio_get_modem();
+    s->tx    = radio_on_air() || radio_get_modem();
 }
 
 static const char *mode_name(int32_t m) {

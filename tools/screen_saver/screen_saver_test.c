@@ -96,6 +96,10 @@ radio_state_t radio_get_state() {
     return state;
 }
 
+bool radio_on_air(void) {    /* as radio.c's: switching off is not on the air */
+    return state != RADIO_RX && state != RADIO_POWEROFF && state != RADIO_OFF;
+}
+
 void radio_backlight_power(bool on) {
     keys_lit = on;
 }
