@@ -2919,19 +2919,33 @@ COUNTRY_FR = {"DE": "Allemagne"}                # countries_data.inc: the name i
 CB_HEAD = (0, 95, 800, 175)                      # an app's head line under the frequency strip
 
 
+def _cb_plan_sh(v):
+    """The CB app's plan written while the GUI is stopped (it has no remote setting: params.c, not the configurator's)"""
+    return f"sqlite3 /mnt/params.db \"insert into params values('cb_plan',{int(v or 0)})\""
+
+
 def t_country(o):
     """STATION Country whole, on both: none ('-') by default (the default database has no country); Band plan Auto
     (band_region 0) with the locator blank: Country DE, JP, US each set (cfg country): the configurator socket's pos_get
     says that code and the region follows (1, 3, 2) unless a GPS fix decides it; the CB app's plan follows it while no
     plan is chosen there (cb_plan 0: DE 'Germany (80 channels)', GB 'United Kingdom 27/81', US 'USA, Americas (FCC)' on
-    its head); the screen in French (the language set and the GUI started again, one command, each radio): DE named
-    'Allemagne' (CLDR), then the language back. Country, locator, band plan and language put back as found"""
+    its head; a radio with a plan chosen there first started again with none, as a new one, and its plan put back
+    with the language: a plan left chosen by the CB tests made the step a LOOK, 12-07); the screen in French (the
+    language set and the GUI started again, one command, each radio): DE named 'Allemagne' (CLDR), then the language
+    back. Country, locator, band plan, CB plan and language put back as found"""
     import suite_cover_a as ca
     wb = _m("orch_cov_w_btinput")
     res, look = {}, []
     keep = {n: {"country": oa.cfg(r, "country"), "qth": oa.cfg(r, "qth"), "band_region": oa.cfg(r, "band_region")}
             for n, r in _both(o)}
     lang0 = {n: wb._lang(r) for n, r in _both(o)}
+    cleared = set()         # radios started again with no CB plan chosen: theirs put back with the language
+
+    def put_back_sh(n):
+        sh = wb._lang_sh(lang0[n])
+        if n in cleared:
+            sh += "\n" + _cb_plan_sh(res[n]["cb_plan"])
+        return sh
     try:
         with o.step("both: the default country none; the locator blank, Band plan Auto") as s:
             for n, r in _both(o):
@@ -2967,6 +2981,13 @@ def t_country(o):
             res["regions"] = H.in_parallel(o, one, wait=120)
             s.confirm(str(res["regions"]))
         with o.step("both: the CB app's plan follows the country (no plan chosen in it)") as s:
+            for n, r in _both(o):
+                if res[n]["cb_plan"] not in ("", "0"):
+                    cleared.add(n)
+                    wb._restart_with(o, n, f"the CB app with no plan chosen (cb_plan {res[n]['cb_plan']} -> 0)",
+                                     _cb_plan_sh(0))
+                    if _param(r, "cb_plan") not in ("", "0"):
+                        raise Refused(f"{n}: cb_plan {_param(r, 'cb_plan')!r} after a start with none chosen")
             plans = {}
             for cc, name in CB_PLAN_NAME.items():
                 for r in o.r.values():
@@ -2977,7 +2998,7 @@ def t_country(o):
                     for n, r in _both(o):
                         p = oa.shot(o, r, f"cb plan {cc}")
                         txt = oa.ocr(p, box=CB_HEAD, psm=6, scale=2) + oa.ocr(p, box=CB_HEAD, psm=11)
-                        mine = res[n]["cb_plan"] in ("", "0")
+                        mine = res[n]["cb_plan"] in ("", "0") or n in cleared
                         plans.setdefault(n, {})[cc] = oa.ocr_has(txt, name.split(" (")[0].split(" 27")[0])
                         if mine and not plans[n][cc]:
                             raise Refused(f"{n}: Country {cc}: the CB head reads {' '.join(txt.split())[:100]!r} "
@@ -2985,9 +3006,6 @@ def t_country(o):
                 finally:
                     oa.close_both(o)
             res["cb"] = plans
-            chosen = [n for n in o.r if res[n]["cb_plan"] not in ("", "0")]
-            if chosen:
-                look.append(f"{chosen}: a CB plan chosen in the app (cb_plan): the country's plan not shown there")
             s.confirm(str(plans))
         with o.step("each in French (a GUI restart): DE named Allemagne, the language back") as s:
             for n, r in _both(o):
@@ -2998,7 +3016,9 @@ def t_country(o):
                     pos = ca.cfg(r.host, {"cmd": "pos_get"})
                     res[n]["fr"] = pos.get("country")
                 finally:
-                    wb._restart_with(o, n, "the language put back", wb._lang_sh(lang0[n]))
+                    wb._restart_with(o, n, "the language put back" + (" and the CB plan" if n in cleared else ""),
+                                     put_back_sh(n))
+                    cleared.discard(n)
                 if res[n]["fr"] != COUNTRY_FR["DE"]:
                     raise Refused(f"{n}: in French Germany is named {res[n]['fr']!r} ({COUNTRY_FR['DE']!r} wanted)")
             s.confirm(str({n: res[n]["fr"] for n in o.r}))
@@ -3011,8 +3031,9 @@ def t_country(o):
     finally:
         for n, r in _both(o):
             try:
-                if wb._lang(r) != lang0[n]:
-                    wb._restart_with(o, n, "the language put back", wb._lang_sh(lang0[n]))
+                if wb._lang(r) != lang0[n] or n in cleared:
+                    wb._restart_with(o, n, "the language and the CB plan put back", put_back_sh(n))
+                    cleared.discard(n)
                 bench.cfg_set(r, "country", keep[n]["country"] or "")
                 bench.cfg_set(r, "band_region", keep[n]["band_region"])
                 if keep[n]["qth"]:
